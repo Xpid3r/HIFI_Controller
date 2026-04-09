@@ -1,0 +1,9 @@
+# Name,    Type, SubType, Offset,   Size,      Flags
+# 32MB flash layout for the ESP32-S3 hi-fi controller.
+# Keep two large OTA slots and a large data partition for future UI/audio assets.
+nvs,       data, nvs,     0x9000,   0x10000,
+otadata,   data, ota,     ,         0x2000,
+phy_init,  data, phy,     ,         0x1000,
+ota_0,     app,  ota_0,   ,         0x800000,
+ota_1,     app,  ota_1,   ,         0x800000,
+storage,   data, fat,     ,         0xFE0000,
