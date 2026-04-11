@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 #include "driver/gpio.h"
 
 namespace board {
@@ -26,5 +29,64 @@ constexpr gpio_num_t kI2S1Din = GPIO_NUM_18;
 constexpr gpio_num_t kTempSensor0 = GPIO_NUM_1;
 constexpr gpio_num_t kTempSensor1 = GPIO_NUM_2;
 constexpr gpio_num_t kTempSensor2 = GPIO_NUM_3;
+
+namespace status_led {
+
+// Your board behavior matches the ESP32-S3-DevKitC-1 v1.1 mapping, where the
+// onboard addressable RGB LED is driven from GPIO38. Set this back to GPIO48
+// only if you are on the initial board revision.
+constexpr int kData = 38;
+constexpr std::size_t kPixelCount = 1;
+constexpr unsigned int kResolutionHz = 10 * 1000 * 1000;
+
+}  // namespace status_led
+
+namespace display {
+
+// TODO: Replace these placeholder SPI TFT pins with the final wiring for the
+// Adafruit ILI9341 breakout.
+//
+// For conservative bring-up on the Adafruit breakout, leave reset/backlight at
+// -1 first. The board has TFT auto-reset circuitry and the Lite pin is pulled
+// high by default, so the panel can initialize with the backlight always on
+// until we verify SPI communication.
+//
+// Note for this PlatformIO target (`esp32-s3-devkitc-1-n32r16v`): GPIO35/36/37
+// are not safe display pins because the module uses them for Octal flash/PSRAM.
+constexpr int kSpiMosi = 41;
+constexpr int kSpiClock = 42;
+constexpr int kChipSelect = 47;
+constexpr int kDataCommand = 11;
+constexpr int kReset = -1;
+constexpr int kBacklight = -1;
+constexpr int kBacklightOnLevel = 1;
+constexpr bool kSwapXY = false;
+constexpr bool kMirrorX = true;
+constexpr bool kMirrorY = false;
+
+}  // namespace display
+
+namespace touch {
+
+// TODO: Update these capacitive touch pins to match your final FT6206 wiring.
+// GPIO39/GPIO40 are conservative defaults on this ESP32-S3 target because they
+// stay clear of the display pins and the Octal flash/PSRAM pins.
+constexpr int kI2cPort = 0;
+constexpr int kI2cSda = 39;
+constexpr int kI2cScl = 40;
+constexpr int kInterrupt = -1;
+constexpr int kReset = -1;
+
+constexpr int kI2cAddress = 0x38;
+constexpr unsigned int kI2cClockHz = 400000;
+constexpr uint8_t kThreshold = 128;
+
+// The capacitive controller reports Y inverted relative to the corrected panel
+// view, so mirror only the vertical axis for LVGL pointer input.
+constexpr bool kSwapXY = false;
+constexpr bool kMirrorX = false;
+constexpr bool kMirrorY = true;
+
+}  // namespace touch
 
 }  // namespace board

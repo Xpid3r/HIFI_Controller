@@ -16,7 +16,8 @@ constexpr bool kDefaultLightsEnabled = true;
 
 constexpr uint32_t kSupervisorTickMs = 250;
 constexpr uint32_t kAudioLoopMs = 10;
-constexpr uint32_t kUiRefreshMs = 100;
+// The UI task now services LVGL, so run it at a small fixed cadence.
+constexpr uint32_t kUiRefreshMs = 10;
 constexpr uint32_t kBtPollMs = 250;
 constexpr uint32_t kThermalPollMs = 1000;
 
@@ -33,7 +34,7 @@ constexpr std::size_t kAudioBufferBytesPsram = 32768;
 
 constexpr uint32_t kSupervisorTaskStack = 6144;
 constexpr uint32_t kAudioTaskStack = 6144;
-constexpr uint32_t kUiTaskStack = 4096;
+constexpr uint32_t kUiTaskStack = 6144;
 constexpr uint32_t kBtTaskStack = 4096;
 constexpr uint32_t kThermalTaskStack = 4096;
 

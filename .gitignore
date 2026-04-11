@@ -1,5 +1,6 @@
 # PlatformIO
 .pio/
+managed_components/
 
 # ESP-IDF config
 sdkconfig

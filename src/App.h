@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CommandBus.h"
+#include "board/OnboardRgbLed.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -45,6 +46,7 @@ private:
     AppState state_ {};
 
     CommandBus commandBus_ {};
+    OnboardRgbLed onboardRgbLed_ {};
     SettingsManager settingsManager_ {};
     AudioManager audioManager_ {};
     RelayManager relayManager_ {};

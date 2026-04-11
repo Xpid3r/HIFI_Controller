@@ -81,6 +81,10 @@ void App::btLinkTaskEntry(void* context) {
 }
 
 bool App::initializeModules() {
+    if (!onboardRgbLed_.init()) {
+        ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
+    }
+
     if (!relayManager_.init()) {
         return false;
     }
