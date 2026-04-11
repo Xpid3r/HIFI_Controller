@@ -7,6 +7,8 @@
 #include "freertos/task.h"
 #include "managers/AudioManager.h"
 #include "managers/BtLinkManager.h"
+#include "managers/FrontPanelLedManager.h"
+#include "managers/FrontPanelSwitchManager.h"
 #include "managers/RelayManager.h"
 #include "managers/ThermalManager.h"
 #include "managers/UiManager.h"
@@ -41,6 +43,12 @@ private:
     void thermalTask();
     void uiTask();
     void btLinkTask();
+    void pollFrontPanelInputs(TickType_t nowTicks);
+    void updateFrontPanelLed(TickType_t nowTicks);
+    void handleFrontPanelEvent(FrontPanelEvent event);
+    void resetFrontPanelPressSequenceLocked();
+    void registerFrontPanelShortPressLocked(TickType_t nowTicks, PersistentSettings* settingsToSave, bool* shouldSave);
+    [[nodiscard]] FrontPanelLedMode desiredFrontPanelLedModeLocked() const;
 
     void handleCommand(const Command& command);
     void processRelayStateMachine(TickType_t nowTicks);
@@ -66,6 +74,8 @@ private:
     SettingsManager settingsManager_ {};
     AudioManager audioManager_ {};
     RelayManager relayManager_ {};
+    FrontPanelLedManager frontPanelLedManager_ {};
+    FrontPanelSwitchManager frontPanelSwitchManager_ {};
     ThermalManager thermalManager_ {};
     UiManager uiManager_ {};
     BtLinkManager btLinkManager_ {};
@@ -78,5 +88,9 @@ private:
     RelaySequenceState relaySequenceState_ {RelaySequenceState::Idle};
     TickType_t relaySequenceDeadlineTicks_ {0};
     AudioSource pendingSource_ {AudioSource::None};
+    TickType_t frontPanelLedWindowStartTicks_ {0};
+    uint8_t frontPanelLedShortPressCount_ {0};
+    bool frontPanelPowerHoldArmedForStandby_ {false};
+    bool frontPanelPowerLongPressTriggered_ {false};
     bool started_ {false};
 };

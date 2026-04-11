@@ -21,8 +21,10 @@ namespace {
 constexpr const char* TAG = "Display";
 
 constexpr spi_host_device_t kDisplaySpiHost = SPI2_HOST;
-constexpr int kDisplayWidth = 240;
-constexpr int kDisplayHeight = 320;
+constexpr int kPanelNativeWidth = 240;
+constexpr int kPanelNativeHeight = 320;
+constexpr int kDisplayWidth = board::display::kSwapXY ? kPanelNativeHeight : kPanelNativeWidth;
+constexpr int kDisplayHeight = board::display::kSwapXY ? kPanelNativeWidth : kPanelNativeHeight;
 constexpr int kDisplayMaxTransferLines = 40;
 constexpr unsigned int kDisplayPixelClockHz = 10 * 1000 * 1000;
 constexpr int kDisplayCommandBits = 8;
@@ -71,7 +73,8 @@ bool Display::init() {
     busConfig.miso_io_num = -1;
     busConfig.quadwp_io_num = -1;
     busConfig.quadhd_io_num = -1;
-    busConfig.max_transfer_sz = kDisplayWidth * kDisplayMaxTransferLines * sizeof(uint16_t);
+    busConfig.max_transfer_sz =
+        std::max(kDisplayWidth, kDisplayHeight) * kDisplayMaxTransferLines * sizeof(uint16_t);
 
     esp_err_t err = spi_bus_initialize(kDisplaySpiHost, &busConfig, SPI_DMA_CH_AUTO);
     if (err == ESP_ERR_INVALID_STATE) {

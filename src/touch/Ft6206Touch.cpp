@@ -28,8 +28,10 @@ constexpr uint8_t kFt6236uChipId = 0x64;
 
 constexpr int kTouchReadLength = 16;
 constexpr int kTouchTransferTimeoutMs = 100;
-constexpr uint16_t kTouchMaxX = 240;
-constexpr uint16_t kTouchMaxY = 320;
+constexpr uint16_t kTouchRawMaxX = 240;
+constexpr uint16_t kTouchRawMaxY = 320;
+constexpr uint16_t kTouchLogicalMaxX = board::touch::kSwapXY ? kTouchRawMaxY : kTouchRawMaxX;
+constexpr uint16_t kTouchLogicalMaxY = board::touch::kSwapXY ? kTouchRawMaxX : kTouchRawMaxY;
 
 bool isConfiguredPin(const int gpioNum) {
     return gpioNum >= 0;
@@ -244,13 +246,13 @@ void Ft6206Touch::applyOrientation(uint16_t* x, uint16_t* y) const {
         std::swap(*x, *y);
     }
 
-    if (board::touch::kMirrorX && *x < kTouchMaxX) {
-        *x = static_cast<uint16_t>((kTouchMaxX - 1U) - *x);
+    if (board::touch::kMirrorX && *x < kTouchLogicalMaxX) {
+        *x = static_cast<uint16_t>((kTouchLogicalMaxX - 1U) - *x);
     }
-    if (board::touch::kMirrorY && *y < kTouchMaxY) {
-        *y = static_cast<uint16_t>((kTouchMaxY - 1U) - *y);
+    if (board::touch::kMirrorY && *y < kTouchLogicalMaxY) {
+        *y = static_cast<uint16_t>((kTouchLogicalMaxY - 1U) - *y);
     }
 
-    *x = std::min<uint16_t>(*x, kTouchMaxX - 1U);
-    *y = std::min<uint16_t>(*y, kTouchMaxY - 1U);
+    *x = std::min<uint16_t>(*x, kTouchLogicalMaxX - 1U);
+    *y = std::min<uint16_t>(*y, kTouchLogicalMaxY - 1U);
 }

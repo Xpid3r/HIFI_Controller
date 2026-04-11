@@ -26,6 +26,12 @@ constexpr uint32_t kSettingsSaveDelayMs = 2000;
 constexpr uint32_t kSoftStartDelayMs = 200;
 constexpr uint32_t kRelayMuteSettleMs = 75;
 constexpr uint32_t kBtBootDelayMs = 1200;
+constexpr uint32_t kFrontPanelButtonDebounceMs = 30;
+constexpr uint32_t kFrontPanelPowerOffHoldMs = 1000;
+constexpr uint32_t kFrontPanelLedToggleWindowMs = 1500;
+constexpr uint32_t kFrontPanelLedBreathPeriodMs = 1800;
+constexpr uint32_t kFrontPanelLedFaultBlinkMs = 500;
+constexpr uint32_t kFrontPanelLedPwmFrequencyHz = 5000;
 
 constexpr float kOvertempTripC = 85.0f;
 constexpr float kFanEnableC = 55.0f;

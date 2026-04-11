@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "board_pins.h"
 #include "config.h"
 #include "esp_log.h"
 
@@ -81,8 +82,13 @@ void App::btLinkTaskEntry(void* context) {
 }
 
 bool App::initializeModules() {
-    if (!onboardRgbLed_.init()) {
-        ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
+    if (board::status_led::kData != static_cast<int>(board::front_panel::kPowerLed)) {
+        if (!onboardRgbLed_.init()) {
+            ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
+        }
+    } else {
+        ESP_LOGI(TAG, "Skipping onboard RGB LED init because it shares GPIO%d with front-panel LED",
+                 static_cast<int>(board::front_panel::kPowerLed));
     }
 
     if (!relayManager_.init()) {
@@ -103,6 +109,14 @@ bool App::initializeModules() {
     audioManager_.setEqEnabled(settings.eqEnabled);
 
     if (!thermalManager_.init()) {
+        return false;
+    }
+
+    if (!frontPanelLedManager_.init()) {
+        return false;
+    }
+
+    if (!frontPanelSwitchManager_.init()) {
         return false;
     }
 
@@ -127,6 +141,9 @@ bool App::initializeModules() {
         state_.relay.inrushEnabled = relayManager_.inrushEnabled();
         state_.relay.btPowerEnabled = relayManager_.btPowerEnabled();
         state_.relay.fanEnabled = relayManager_.fanEnabled();
+        state_.frontPanel.powerButtonAvailable = frontPanelSwitchManager_.available();
+        state_.frontPanel.powerButtonPressed = frontPanelSwitchManager_.powerButtonPressed();
+        state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
         state_.audioReady = false;
         state_.eqEnabled = settings.eqEnabled;
         state_.volumeDb = settings.volumeDb;
@@ -202,9 +219,12 @@ void App::supervisorTask() {
     for (;;) {
         const TickType_t nowTicks = xTaskGetTickCount();
         processRelayStateMachine(nowTicks);
+        pollFrontPanelInputs(nowTicks);
+        updateFrontPanelLed(nowTicks);
 
         if (commandBus_.receive(command, pdMS_TO_TICKS(config::kControllerTickMs))) {
             handleCommand(command);
+            updateFrontPanelLed(xTaskGetTickCount());
         }
 
         const esp_err_t saveErr = settingsManager_.saveIfDue(xTaskGetTickCount());
@@ -212,6 +232,147 @@ void App::supervisorTask() {
             ESP_LOGW(TAG, "Deferred settings save failed: %s", esp_err_to_name(saveErr));
         }
     }
+}
+
+FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
+    if (state_.powerState == PowerState::Fault) {
+        return FrontPanelLedMode::FaultBlink;
+    }
+
+    if (!state_.settings.lightsEnabled) {
+        return FrontPanelLedMode::Off;
+    }
+
+    switch (state_.powerState) {
+        case PowerState::Standby:
+            return FrontPanelLedMode::Breathing;
+        case PowerState::Starting:
+        case PowerState::Run:
+            return FrontPanelLedMode::SolidOn;
+        case PowerState::Off:
+        default:
+            return FrontPanelLedMode::Off;
+    }
+}
+
+void App::pollFrontPanelInputs(const TickType_t nowTicks) {
+    const FrontPanelEvent event = frontPanelSwitchManager_.poll(nowTicks);
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.frontPanel.powerButtonAvailable = frontPanelSwitchManager_.available();
+        state_.frontPanel.powerButtonPressed = frontPanelSwitchManager_.powerButtonPressed();
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (event != FrontPanelEvent::None) {
+        handleFrontPanelEvent(event);
+    }
+}
+
+void App::updateFrontPanelLed(const TickType_t nowTicks) {
+    FrontPanelLedMode mode = FrontPanelLedMode::Off;
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
+        mode = state_.frontPanel.powerLedMode;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    frontPanelLedManager_.update(mode, nowTicks);
+}
+
+void App::resetFrontPanelPressSequenceLocked() {
+    frontPanelLedWindowStartTicks_ = 0;
+    frontPanelLedShortPressCount_ = 0;
+}
+
+void App::registerFrontPanelShortPressLocked(const TickType_t nowTicks,
+                                             PersistentSettings* const settingsToSave,
+                                             bool* const shouldSave) {
+    const TickType_t windowTicks = pdMS_TO_TICKS(config::kFrontPanelLedToggleWindowMs);
+
+    if (frontPanelLedShortPressCount_ == 0 || (nowTicks - frontPanelLedWindowStartTicks_) > windowTicks) {
+        frontPanelLedWindowStartTicks_ = nowTicks;
+        frontPanelLedShortPressCount_ = 1;
+        return;
+    }
+
+    frontPanelLedShortPressCount_ += 1;
+    if (frontPanelLedShortPressCount_ < 3) {
+        return;
+    }
+
+    state_.settings.lightsEnabled = !state_.settings.lightsEnabled;
+    if (settingsToSave != nullptr) {
+        *settingsToSave = state_.settings;
+    }
+    if (shouldSave != nullptr) {
+        *shouldSave = true;
+    }
+
+    ESP_LOGI(TAG, "Front-panel LED feature %s", state_.settings.lightsEnabled ? "enabled" : "disabled");
+    resetFrontPanelPressSequenceLocked();
+}
+
+void App::handleFrontPanelEvent(const FrontPanelEvent event) {
+    Command command {};
+    bool shouldDispatch = false;
+    bool shouldSaveSettings = false;
+    PersistentSettings settingsToSave {};
+    const TickType_t nowTicks = xTaskGetTickCount();
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) != pdTRUE) {
+        return;
+    }
+
+    switch (event) {
+        case FrontPanelEvent::PowerButtonPressed:
+            frontPanelPowerLongPressTriggered_ = false;
+            if (state_.powerState == PowerState::Run || state_.powerState == PowerState::Starting) {
+                frontPanelPowerHoldArmedForStandby_ = true;
+            } else {
+                command.type = CommandType::PowerOn;
+                shouldDispatch = true;
+                frontPanelPowerHoldArmedForStandby_ = false;
+                resetFrontPanelPressSequenceLocked();
+            }
+            break;
+
+        case FrontPanelEvent::PowerButtonLongPress:
+            if (frontPanelPowerHoldArmedForStandby_) {
+                command.type = CommandType::GoStandby;
+                shouldDispatch = true;
+                frontPanelPowerHoldArmedForStandby_ = false;
+                frontPanelPowerLongPressTriggered_ = true;
+                resetFrontPanelPressSequenceLocked();
+            }
+            break;
+
+        case FrontPanelEvent::PowerButtonReleased:
+            if (state_.powerState == PowerState::Run && !frontPanelPowerLongPressTriggered_) {
+                registerFrontPanelShortPressLocked(nowTicks, &settingsToSave, &shouldSaveSettings);
+            }
+            frontPanelPowerHoldArmedForStandby_ = false;
+            frontPanelPowerLongPressTriggered_ = false;
+            break;
+
+        case FrontPanelEvent::None:
+            break;
+    }
+    xSemaphoreGive(stateMutex_);
+
+    if (shouldSaveSettings) {
+        settingsManager_.markDirty(settingsToSave);
+    }
+
+    if (!shouldDispatch) {
+        return;
+    }
+
+    ESP_LOGI(TAG,
+             "Front-panel power button %s",
+             command.type == CommandType::PowerOn ? "power-on press" : "standby long press");
+    handleCommand(command);
 }
 
 void App::audioTask() {
@@ -579,6 +740,9 @@ void App::transitionToRunning() {
     }
 
     ESP_LOGI(TAG, "Running startup sequence");
+    frontPanelPowerHoldArmedForStandby_ = false;
+    frontPanelPowerLongPressTriggered_ = false;
+    resetFrontPanelPressSequenceLocked();
 
     audioManager_.stop();
     audioManager_.setSource(AudioSource::None);
@@ -600,6 +764,9 @@ void App::transitionToRunning() {
 
 void App::transitionToStandby() {
     ESP_LOGI(TAG, "Entering standby");
+    frontPanelPowerHoldArmedForStandby_ = false;
+    frontPanelPowerLongPressTriggered_ = false;
+    resetFrontPanelPressSequenceLocked();
 
     audioManager_.stop();
     applySpeakerMuteState(true);
@@ -693,6 +860,9 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
 
 void App::enterFault(const FaultFlag flag, const char* reason) {
     ESP_LOGE(TAG, "Entering fault state: %s", reason);
+    frontPanelPowerHoldArmedForStandby_ = false;
+    frontPanelPowerLongPressTriggered_ = false;
+    resetFrontPanelPressSequenceLocked();
 
     audioManager_.setSource(AudioSource::None);
     audioManager_.stop();

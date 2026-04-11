@@ -1,20 +1,27 @@
 # HIFI Controller Architecture
 
 ## Overview
-This project is an ESP32-based hi-fi controller with touchscreen HMI, source selection, standby control, relay control, temperature monitoring, and communication between two ESP32 boards.
+This project is an ESP32-based hi-fi controller with:
+- LVGL touchscreen HMI
+- source selection
+- standby and mute sequencing
+- relay control
+- temperature monitoring
+- Bluetooth sidecar communication
+- a front-panel momentary power switch with indicator LED
 
-The current firmware already follows the intended direction: a central application object owns system state, receives commands, coordinates subsystem managers, and keeps the LVGL UI separate from relay and audio control. Some parts are still placeholders, but the overall structure fits the architecture described below.
+The firmware now follows the intended split between UI, controller logic, and hardware-facing services. The LVGL layer reads shared state and emits commands, while the controller owns sequencing, safety rules, and the real system state.
 
 ## Main hardware
 - Main controller: ESP32-S3-WROOM-2-N32R16V
 - Secondary board: ESP32-DEVKITC-VIE used as Bluetooth interface
-- Display + touch: LVGL-based touchscreen display, already working
+- Display + touch: LVGL-based touchscreen display
 - Audio interface: PMOD I2S2 for wired audio input/output
 - Amplifier: custom class-AB amplifier board
 - Sensors: up to 3 temperature sensors
-- Relay board: used for inrush control, speaker mute, and related switching
+- Relay board: inrush, speaker mute, amp enable, Bluetooth power, fan control
 - Auxiliary PSU: powers ESP boards, fans, relays, and low-voltage logic
-- Front-panel switch: on/standby input
+- Front-panel switch: momentary power/standby input with LED indicator
 
 ## High-level architecture
 The firmware should remain split into clear layers.
@@ -26,7 +33,7 @@ Responsible for:
 - visual status updates
 - user input events
 
-The UI must not directly control relays, power stages, source routing, or hardware drivers.
+The UI must not directly control relays, power stages, source routing, or GPIO drivers.
 
 Current repo mapping:
 - `src/ui/LvglUi.*`
@@ -38,9 +45,11 @@ Current repo mapping:
 Responsible for:
 - central system state
 - command handling
-- state machines
+- power/mute/source state machines
 - validation and interlocks
-- coordination between UI and hardware
+- coordination between UI and services
+- front-panel press-pattern behavior
+- front-panel LED policy
 
 This layer is the brain of the system.
 
@@ -54,111 +63,119 @@ Responsible for:
 - temperature sensor reads
 - relay outputs
 - GPIO input handling
+- PWM LED output
 - I2C/SPI/I2S communication
 - communication with the Bluetooth ESP32 board
+- settings persistence
 
-Drivers and service modules must not contain UI code.
+Drivers and services must not contain UI code.
 
 Current repo mapping:
 - `src/managers/RelayManager.*`
 - `src/managers/ThermalManager.*`
 - `src/managers/AudioManager.*`
 - `src/managers/BtLinkManager.*`
+- `src/managers/FrontPanelSwitchManager.*`
+- `src/managers/FrontPanelLedManager.*`
 - `src/settings/SettingsManager.*`
 - `src/board/OnboardRgbLed.*`
 
 ## Design rules
 - UI reads state and sends commands.
 - UI must never directly toggle relays or change hardware outputs.
-- All real hardware actions must go through the controller layer.
+- All hardware actions must go through the controller layer.
 - Keep modules separated and easy to test.
 - Avoid blocking code where possible.
 - Prefer explicit enums and structs over scattered global flags.
 - Keep changes minimal and localized.
 - Do not rewrite unrelated working code.
 
-## Current status
-- LVGL bring-up works
-- touchscreen works
-- basic display path is functional
-- a central `App` controller already exists
-- shared state already exists in `AppState`
-- controller-to-subsystem coordination already happens through `CommandBus` and manager classes
-
-## Current development priority
-Build out the application skeleton between LVGL and real hardware without breaking the working display/touch bring-up.
-
-## Immediate goal
-Continue toward:
-- central system state
-- command/event path from UI to controller
-- first main screen skeleton using mock data
-
-Do not implement full hardware behavior yet unless explicitly requested.
-
-## Suggested system state contents
-The system state should cover:
+## Current state model
+The current `AppState` covers:
 - power state
 - selected source
 - volume
 - mute state
 - relay state summary
-- up to 3 temperatures
+- up to 3 temperature readings
 - fan state
 - Bluetooth state
 - fault/protection flags
-
-The current `AppState` already contains much of this, including power/system state, source, volume, mute, fan state, Bluetooth status, and three temperatures.
+- front-panel button state
+- front-panel LED mode
 
 ## Power state concept
-Preferred user-facing states:
+User-facing states:
 - OFF
 - STANDBY
 - STARTING
 - RUN
 - FAULT
 
-Current implementation detail:
-- the code currently uses `Boot`, `Standby`, `Starting`, `Running`, `Muting`, `Fault`, and `ShuttingDown`
-- `Muting` and `ShuttingDown` are controller/internal states beyond the simplified user-facing model
+Current implementation:
+- `PowerState::Off`
+- `PowerState::Standby`
+- `PowerState::Starting`
+- `PowerState::Run`
+- `PowerState::Fault`
+
+The controller also owns internal relay-sequence states for startup, source changes, Bluetooth warmup, standby mute hold, and fault latch behavior.
 
 ## Source concept
-Preferred user-facing examples:
+Current modeled sources:
 - Bluetooth
 - Line In 1
 - Line In 2
 - Line In 3
+- None
 
-Current implementation detail:
-- the code currently supports `Bluetooth`, `LineIn`, and `None`
-- multiple wired line inputs are not modeled yet
+The source enum is already structured for later real routing work, even though the actual audio hardware path is still partly placeholder-backed.
 
-## Current fit and incoherences
-This note fits the current architecture overall, but a few parts are still aspirational or slightly inconsistent with the codebase today.
+## Front-panel behavior
+The front-panel power path now lives outside the UI:
+- short press powers on from `Off` or `Standby`
+- long press while running enters standby
+- triple short press while running toggles the switch LED feature
+
+The front-panel LED policy is controller-owned:
+- `Standby`: breathing
+- `Starting` / `Run`: solid on
+- `Fault`: 500 ms blink
+- disabled when `settings.lightsEnabled` is off
+
+## Current status
+- LVGL bring-up works
+- touchscreen works
+- display is running in landscape orientation
+- UI reads real controller-owned state
+- UI commands flow through `CommandBus`
+- standby/mute relay sequencing is implemented in the controller
+- relay state debug is visible on screen
+- front-panel power button is implemented
+- front-panel indicator LED policy is implemented
+
+## Current fit and remaining incoherences
+The repo now fits the target architecture well overall. The main remaining gaps are in backend completeness rather than structure.
 
 ### Fits well
-- The repo already has a controller layer in `App` that owns state and coordinates subsystems.
-- The UI does not directly toggle relays or power stages.
-- Hardware-facing behavior is already separated into dedicated modules for relays, audio, thermal, Bluetooth link, display, and touch.
-- Shared state is centralized instead of being scattered across unrelated globals.
+- The controller owns shared state, sequencing, and safety interlocks.
+- The UI no longer owns system logic directly.
+- GPIO input handling and PWM LED handling live in service modules, not in LVGL code.
+- Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
-### Incoherences to keep in mind
-- The UI command path is not finished yet. `UiManager` and `LvglUi` still have TODOs for converting widget events into `CommandBus` commands.
-- The current screen is still a bring-up dashboard, not the first real application screen.
-- The source model in code is smaller than the proposed architecture: only one wired line input exists today.
-- The power-state naming in code is richer than the simplified state list proposed above.
-- Some modules in `src/managers/` are still placeholders rather than full hardware drivers, especially audio, thermal, and Bluetooth transport.
-- The note refers to a front-panel switch input, but this is not yet represented as a dedicated input-handling module in the current repo.
-- `App` currently performs some blocking delays during transitions. That is acceptable for bring-up, but it is not fully aligned with the "avoid blocking code where possible" rule and may need cleanup later.
+### Remaining gaps
+- Relay outputs, audio routing, Bluetooth transport, and thermal inputs are still partly placeholder-backed.
+- Several board pin assignments are still provisional and should be updated to the final PCB netlist.
+- The current screen is still a bring-up/status screen, not the final product UI.
+- The Bluetooth sidecar behavior is modeled, but not yet a finished transport/control integration.
 
-## Coding expectations for Codex
-- preserve working LVGL/touch code
-- add only the requested layer
-- prefer clean new modules instead of mixing concerns into display bring-up files
-- summarize changed files at the end
-- list assumptions clearly
+## Coding expectations
+- preserve working display and touch code
+- add new behavior in isolated modules when practical
+- keep UI and hardware concerns separated
+- summarize changed files after implementation
+- list assumptions clearly when hardware details are provisional
 
 ## Assumptions
-- The current `App` + `CommandBus` + manager structure is the intended foundation, not something to replace.
-- The architecture note should describe the present repo honestly while still steering future development.
-- User-facing architecture terms may be cleaner than some current internal enum names, as long as the mismatch is documented.
+- The existing `App` + `CommandBus` + manager structure is the long-term foundation.
+- The architecture document should describe the code honestly as it exists today, while still guiding future refactors and hardware integration.

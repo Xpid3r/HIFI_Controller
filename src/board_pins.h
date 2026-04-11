@@ -30,6 +30,26 @@ constexpr gpio_num_t kTempSensor0 = GPIO_NUM_1;
 constexpr gpio_num_t kTempSensor1 = GPIO_NUM_2;
 constexpr gpio_num_t kTempSensor2 = GPIO_NUM_3;
 
+namespace front_panel {
+
+// Default front-panel power switch assumption: a momentary switch from GPIO21
+// to GND using the ESP32-S3 internal pull-up. Change these values if your
+// switch is wired differently on the final unit.
+constexpr gpio_num_t kPowerButton = GPIO_NUM_21;
+constexpr bool kPowerButtonActiveLow = true;
+constexpr bool kPowerButtonUsePullup = true;
+constexpr bool kPowerButtonUsePulldown = false;
+
+// GPIO38 is a 3.3 V-capable output on ESP32-S3-WROOM-2 and is a safer
+// front-panel LED choice than GPIO47/48, which belong to the 1.8 V domain on
+// that module. On some DevKitC revisions GPIO38 also feeds the onboard RGB LED
+// data input, so we skip owning that onboard LED when this front-panel LED is
+// enabled on the same pin.
+constexpr gpio_num_t kPowerLed = GPIO_NUM_38;
+constexpr bool kPowerLedActiveHigh = true;
+
+}  // namespace front_panel
+
 namespace status_led {
 
 // Your board behavior matches the ESP32-S3-DevKitC-1 v1.1 mapping, where the
@@ -60,8 +80,8 @@ constexpr int kDataCommand = 11;
 constexpr int kReset = -1;
 constexpr int kBacklight = -1;
 constexpr int kBacklightOnLevel = 1;
-constexpr bool kSwapXY = false;
-constexpr bool kMirrorX = true;
+constexpr bool kSwapXY = true;
+constexpr bool kMirrorX = false;
 constexpr bool kMirrorY = false;
 
 }  // namespace display
@@ -83,9 +103,9 @@ constexpr uint8_t kThreshold = 128;
 
 // Match touch orientation to the corrected panel view so left/right button
 // presses line up with the rendered UI.
-constexpr bool kSwapXY = false;
+constexpr bool kSwapXY = true;
 constexpr bool kMirrorX = true;
-constexpr bool kMirrorY = true;
+constexpr bool kMirrorY = false;
 
 }  // namespace touch
 

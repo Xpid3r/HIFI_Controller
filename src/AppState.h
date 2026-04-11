@@ -43,6 +43,13 @@ enum class FanState : uint8_t {
     ForcedOn
 };
 
+enum class FrontPanelLedMode : uint8_t {
+    Off = 0,
+    SolidOn,
+    Breathing,
+    FaultBlink
+};
+
 enum class FaultFlag : uint32_t {
     None = 0,
     Overtemperature = 1U << 0,
@@ -125,6 +132,12 @@ struct RelaySummary {
     bool fanEnabled {false};
 };
 
+struct FrontPanelState {
+    bool powerButtonAvailable {false};
+    bool powerButtonPressed {false};
+    FrontPanelLedMode powerLedMode {FrontPanelLedMode::Off};
+};
+
 struct PersistentSettings {
     AudioSource preferredSource {AudioSource::LineIn1};
     float volumeDb {-24.0f};
@@ -142,6 +155,7 @@ struct AppState {
     FaultStatus faults {};
     TemperatureStatus temperatures {};
     RelaySummary relay {};
+    FrontPanelState frontPanel {};
     bool audioReady {false};
     bool eqEnabled {false};
     float volumeDb {-24.0f};
@@ -166,7 +180,7 @@ inline const char* toString(const PowerState state) {
         case PowerState::Off:
             return "Off";
         case PowerState::Standby:
-            return "Standby";
+            return "Stndby";
         case PowerState::Starting:
             return "Starting";
         case PowerState::Run:
@@ -233,6 +247,21 @@ inline const char* toString(const FanState state) {
             return "Forced";
         default:
             return "Unknown";
+    }
+}
+
+inline const char* toString(const FrontPanelLedMode mode) {
+    switch (mode) {
+        case FrontPanelLedMode::Off:
+            return "off";
+        case FrontPanelLedMode::SolidOn:
+            return "on";
+        case FrontPanelLedMode::Breathing:
+            return "brth";
+        case FrontPanelLedMode::FaultBlink:
+            return "flt";
+        default:
+            return "unk";
     }
 }
 

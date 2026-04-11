@@ -14,6 +14,16 @@ constexpr const char* TAG = "LvglUi";
 
 constexpr std::size_t kDrawBufferLines = 20;
 constexpr int kTickPeriodMs = 5;
+constexpr int kScreenMargin = 10;
+constexpr int kHeaderTop = 8;
+constexpr int kHeaderGap = 8;
+constexpr int kCardTop = 36;
+constexpr int kCardPadding = 10;
+constexpr int kButtonWidth = 78;
+constexpr int kButtonHeight = 44;
+constexpr int kButtonGap = 10;
+constexpr int kButtonTopOffset = 16;
+constexpr int kButtonFooterGap = 10;
 constexpr int kStatusLineSpacing = 19;
 
 }  // namespace
@@ -134,20 +144,6 @@ void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
-void LvglUi::onPowerButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = (self->lastState_.powerState == PowerState::Run || self->lastState_.powerState == PowerState::Starting)
-                       ? CommandType::GoStandby
-                       : CommandType::PowerOn;
-    self->postCommand(command);
-    self->recordUiAction("Power");
-}
-
 void LvglUi::onSourceButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -233,6 +229,16 @@ bool LvglUi::createWidgets() {
         return false;
     }
 
+    const int screenWidth = display_ != nullptr ? display_->width() : 320;
+    const int screenHeight = display_ != nullptr ? display_->height() : 240;
+    const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
+    const int cardWidth = buttonColumnX - (kScreenMargin * 2);
+    const int cardHeight = screenHeight - kCardTop - kScreenMargin;
+    const int statusLabelWidth = cardWidth - (kCardPadding * 2);
+    const int buttonStackHeight = (kButtonHeight * 2) + kButtonGap;
+    const int buttonTop = kCardTop + kButtonTopOffset;
+    const int footerTop = buttonTop + buttonStackHeight + kButtonFooterGap;
+
     lv_theme_default_init(
         lvDisplay_, lv_color_hex(0xDF8F22), lv_color_hex(0x3AA7D8), true, LV_FONT_DEFAULT);
 
@@ -243,63 +249,64 @@ bool LvglUi::createWidgets() {
     lv_obj_t* title = lv_label_create(screen);
     lv_label_set_text_static(title, "HIFI Controller");
     lv_obj_set_style_text_font(title, LV_FONT_DEFAULT, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, kScreenMargin, kHeaderTop);
 
     lv_obj_t* subtitle = lv_label_create(screen);
     lv_label_set_text_static(subtitle, "Controller skeleton");
     lv_obj_set_style_text_color(subtitle, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align(subtitle, LV_ALIGN_TOP_MID, 0, 30);
+    lv_obj_align_to(subtitle, title, LV_ALIGN_OUT_RIGHT_MID, kHeaderGap, 0);
 
     lv_obj_t* statusCard = lv_obj_create(screen);
-    lv_obj_set_size(statusCard, 220, 172);
-    lv_obj_align(statusCard, LV_ALIGN_TOP_MID, 0, 58);
+    lv_obj_set_size(statusCard, cardWidth, cardHeight);
+    lv_obj_align(statusCard, LV_ALIGN_TOP_LEFT, kScreenMargin, kCardTop);
     lv_obj_set_style_radius(statusCard, 18, 0);
     lv_obj_set_style_border_width(statusCard, 1, 0);
     lv_obj_set_style_border_color(statusCard, lv_color_hex(0x27313B), 0);
     lv_obj_set_style_bg_color(statusCard, lv_color_hex(0x141D26), 0);
     lv_obj_set_style_bg_opa(statusCard, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(statusCard, 10, 0);
+    lv_obj_set_style_pad_all(statusCard, kCardPadding, 0);
     lv_obj_set_scrollbar_mode(statusCard, LV_SCROLLBAR_MODE_OFF);
     lv_obj_clear_flag(statusCard, LV_OBJ_FLAG_SCROLLABLE);
 
     powerLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(powerLabel_, statusLabelWidth);
     lv_obj_align(powerLabel_, LV_ALIGN_TOP_LEFT, 0, 0);
 
     sourceLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(sourceLabel_, statusLabelWidth);
     lv_obj_align(sourceLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 1);
 
     volumeLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(volumeLabel_, statusLabelWidth);
     lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 2);
 
     temperatureLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(temperatureLabel_, statusLabelWidth);
     lv_obj_align(temperatureLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 3);
 
     btLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(btLabel_, statusLabelWidth);
     lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 4);
 
     faultLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(faultLabel_, statusLabelWidth);
     lv_obj_align(faultLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 5);
 
     relayLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(relayLabel_, statusLabelWidth);
     lv_obj_align(relayLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 6);
 
+    frontPanelLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(frontPanelLabel_, statusLabelWidth);
+    lv_obj_align(frontPanelLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
+
     touchLabel_ = lv_label_create(statusCard);
-    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
-
-    lv_obj_t* powerButton = lv_button_create(screen);
-    lv_obj_set_size(powerButton, 64, 40);
-    lv_obj_align(powerButton, LV_ALIGN_BOTTOM_LEFT, 16, -24);
-    lv_obj_set_style_radius(powerButton, 20, 0);
-    lv_obj_set_style_shadow_width(powerButton, 0, 0);
-    lv_obj_add_event_cb(powerButton, &LvglUi::onPowerButtonClicked, LV_EVENT_PRESSED, this);
-
-    lv_obj_t* powerButtonLabel = lv_label_create(powerButton);
-    lv_label_set_text_static(powerButtonLabel, "Power");
-    lv_obj_center(powerButtonLabel);
+    lv_obj_set_width(touchLabel_, statusLabelWidth);
+    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 8);
 
     lv_obj_t* sourceButton = lv_button_create(screen);
-    lv_obj_set_size(sourceButton, 64, 40);
-    lv_obj_align(sourceButton, LV_ALIGN_BOTTOM_MID, 0, -24);
+    lv_obj_set_size(sourceButton, kButtonWidth, kButtonHeight);
+    lv_obj_align(sourceButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop);
     lv_obj_set_style_radius(sourceButton, 20, 0);
     lv_obj_set_style_shadow_width(sourceButton, 0, 0);
     lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_PRESSED, this);
@@ -309,8 +316,8 @@ bool LvglUi::createWidgets() {
     lv_obj_center(sourceButtonLabel);
 
     lv_obj_t* muteButton = lv_button_create(screen);
-    lv_obj_set_size(muteButton, 64, 40);
-    lv_obj_align(muteButton, LV_ALIGN_BOTTOM_RIGHT, -16, -24);
+    lv_obj_set_size(muteButton, kButtonWidth, kButtonHeight);
+    lv_obj_align(muteButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + kButtonHeight + kButtonGap);
     lv_obj_set_style_radius(muteButton, 20, 0);
     lv_obj_set_style_shadow_width(muteButton, 0, 0);
     lv_obj_add_event_cb(muteButton, &LvglUi::onMuteButtonClicked, LV_EVENT_PRESSED, this);
@@ -320,29 +327,32 @@ bool LvglUi::createWidgets() {
     lv_obj_center(muteButtonLabel);
 
     footerLabel_ = lv_label_create(screen);
-    lv_label_set_text_static(footerLabel_, "UI actions: 0");
+    lv_label_set_text_static(footerLabel_, "UI\nactions\n0");
     lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align(footerLabel_, LV_ALIGN_BOTTOM_MID, 0, -4);
+    lv_obj_set_style_text_align(footerLabel_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(footerLabel_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(footerLabel_, kButtonWidth);
+    lv_obj_align(footerLabel_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, footerTop);
 
     return true;
 }
 
 void LvglUi::updateStateLabels(const AppState& state) {
     if (powerLabel_ == nullptr || sourceLabel_ == nullptr || volumeLabel_ == nullptr || temperatureLabel_ == nullptr ||
-        btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr) {
+        btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr || frontPanelLabel_ == nullptr) {
         return;
     }
 
     char text[96] = {};
 
-    std::snprintf(text, sizeof(text), "Power: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
+    std::snprintf(text, sizeof(text), "Pwr: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
     lv_label_set_text(powerLabel_, text);
 
-    std::snprintf(text, sizeof(text), "Source: %s", toString(state.selectedSource));
+    std::snprintf(text, sizeof(text), "Src: %s", toString(state.selectedSource));
     lv_label_set_text(sourceLabel_, text);
 
     std::snprintf(
-        text, sizeof(text), "Volume: %.1f dB  EQ: %s", static_cast<double>(state.volumeDb), state.eqEnabled ? "on" : "off");
+        text, sizeof(text), "Vol: %.1f dB  EQ:%s", static_cast<double>(state.volumeDb), state.eqEnabled ? "on" : "off");
     lv_label_set_text(volumeLabel_, text);
 
     const auto& sensors = state.temperatures.sensors;
@@ -363,33 +373,42 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "Bluetooth: %s  Fan: %s",
+                  "BT: %s  Fan: %s",
                   toString(state.bluetooth.status),
                   toString(state.fanState));
     lv_label_set_text(btLabel_, text);
 
     if (!state.faults.any()) {
-        std::snprintf(text, sizeof(text), "Faults: none");
+        std::snprintf(text, sizeof(text), "Fault: none");
     } else if (state.faults.has(FaultFlag::Overtemperature)) {
-        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::Overtemperature));
+        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::Overtemperature));
     } else if (state.faults.has(FaultFlag::SensorFault)) {
-        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::SensorFault));
+        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::SensorFault));
     } else if (state.faults.has(FaultFlag::BluetoothLink)) {
-        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::BluetoothLink));
+        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::BluetoothLink));
     } else {
-        std::snprintf(text, sizeof(text), "Faults: active");
+        std::snprintf(text, sizeof(text), "Fault: active");
     }
     lv_label_set_text(faultLabel_, text);
 
     std::snprintf(text,
                   sizeof(text),
-                  "Relays A:%d M:%d I:%d B:%d F:%d",
+                  "Relays: A%d M%d I%d B%d F%d",
                   state.relay.ampEnabled ? 1 : 0,
                   state.relay.speakerMuted ? 1 : 0,
                   state.relay.inrushEnabled ? 1 : 0,
                   state.relay.btPowerEnabled ? 1 : 0,
                   state.relay.fanEnabled ? 1 : 0);
     lv_label_set_text(relayLabel_, text);
+
+    std::snprintf(text,
+                  sizeof(text),
+                  "Sw:%s Led:%s",
+                  !state.frontPanel.powerButtonAvailable
+                      ? "na"
+                      : (state.frontPanel.powerButtonPressed ? "prs" : "idle"),
+                  toString(state.frontPanel.powerLedMode));
+    lv_label_set_text(frontPanelLabel_, text);
 }
 
 void LvglUi::postCommand(const Command& command) {
@@ -410,7 +429,7 @@ void LvglUi::recordUiAction(const char* actionName) {
     char text[64] = {};
     std::snprintf(text,
                   sizeof(text),
-                  "UI actions: %u (%s)",
+                  "UI\nactions\n%u\n%s",
                   static_cast<unsigned>(uiActionCount_),
                   actionName == nullptr ? "tap" : actionName);
     lv_label_set_text(footerLabel_, text);

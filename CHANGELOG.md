@@ -1,0 +1,55 @@
+# Changelog
+
+This project is being developed incrementally on versioned branches.
+
+The entries below are reconstructed from git history for `0.1a` through `0.1e`, plus the current `0.1f` worktree changes before branching to `0.1g`.
+
+## 0.1f - 2026-04-11
+- Reworked the LVGL screen for landscape operation with a wide status card and a right-side button column.
+- Corrected display and touch orientation so touch coordinates match the rendered landscape UI.
+- Added controller-owned standby and mute relay sequencing with non-blocking state-machine steps.
+- Replaced the on-screen power button with a debounced front-panel momentary switch path through the controller.
+- Added long-press standby behavior on the front-panel power button.
+- Added front-panel LED control with PWM-based breathing in standby, solid-on in run/starting, and fault blinking.
+- Added triple-press toggle of the front-panel LED feature and persisted it through the existing `lightsEnabled` setting.
+- Added on-screen relay and front-panel debug status so unfinished hardware can be verified from the display.
+- Polished the status layout, moved `UI actions` below the buttons, and shortened tight labels for the landscape layout.
+
+## 0.1e - 2026-04-11
+- Added the first repo architecture note in `docs/architecture.md`.
+- Expanded the controller-owned state model in `AppState` with clearer enums and structured status fields.
+- Connected the main LVGL screen to real shared app state instead of UI-local placeholders.
+- Added a typed command path between UI and controller through `CommandBus`.
+- Added relay debug information to the display for pre-hardware validation.
+
+Reference commit:
+- `f96c7db` `Add controller skeleton and relay debug UI`
+
+## 0.1d - 2026-04-11
+- Stabilized LVGL display flush handling.
+- Simplified the UI/touch bring-up layout and touch counter presentation.
+
+Reference commit:
+- `c301178` `Stabilize LVGL flush and touch counter layout for 0.1d`
+
+## 0.1c - 2026-04-11
+- Added the LVGL bring-up checkpoint.
+- Added the display driver, touch controller driver, LVGL UI module, board pin definitions, and onboard RGB helper.
+- Integrated the display/touch path into the app through `UiManager`.
+
+Reference commit:
+- `ef1758e` `Add LVGL bring-up checkpoint for 0.1c`
+
+## 0.1b - 2026-04-09
+- Cleaned up `.gitignore` for the PlatformIO / ESP-IDF workflow.
+
+Reference commit:
+- `72d83e2` `Update .gitignore`
+
+## 0.1a - 2026-04-09
+- Bootstrapped the repository and ESP-IDF / PlatformIO project structure.
+- Added the original `App`, `AppState`, `CommandBus`, manager modules, settings manager, and board configuration baseline.
+- Added the custom board definition, partitions, SDK config defaults, and workspace tooling.
+
+Reference commit:
+- `9bda9ac` `Initial commit`
