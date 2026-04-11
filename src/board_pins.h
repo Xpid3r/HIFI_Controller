@@ -40,12 +40,11 @@ constexpr bool kPowerButtonActiveLow = true;
 constexpr bool kPowerButtonUsePullup = true;
 constexpr bool kPowerButtonUsePulldown = false;
 
-// GPIO38 is a 3.3 V-capable output on ESP32-S3-WROOM-2 and is a safer
-// front-panel LED choice than GPIO47/48, which belong to the 1.8 V domain on
-// that module. On some DevKitC revisions GPIO38 also feeds the onboard RGB LED
-// data input, so we skip owning that onboard LED when this front-panel LED is
-// enabled on the same pin.
-constexpr gpio_num_t kPowerLed = GPIO_NUM_38;
+// GPIO20 is exposed on the DevKitC-1 header as pin label `20`, is unused by
+// the current project, and avoids the onboard RGB LED line on GPIO38 plus the
+// 1.8 V-only GPIO47/48 domain. Avoid it only if you later decide to use the
+// ESP32-S3 native USB D+ pin for USB OTG / USB device features.
+constexpr gpio_num_t kPowerLed = GPIO_NUM_20;
 constexpr bool kPowerLedActiveHigh = true;
 
 }  // namespace front_panel

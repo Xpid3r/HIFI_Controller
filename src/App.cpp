@@ -82,13 +82,8 @@ void App::btLinkTaskEntry(void* context) {
 }
 
 bool App::initializeModules() {
-    if (board::status_led::kData != static_cast<int>(board::front_panel::kPowerLed)) {
-        if (!onboardRgbLed_.init()) {
-            ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
-        }
-    } else {
-        ESP_LOGI(TAG, "Skipping onboard RGB LED init because it shares GPIO%d with front-panel LED",
-                 static_cast<int>(board::front_panel::kPowerLed));
+    if (!onboardRgbLed_.init()) {
+        ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
     }
 
     if (!relayManager_.init()) {
