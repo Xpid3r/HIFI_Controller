@@ -19,6 +19,15 @@ public:
     [[nodiscard]] AppState snapshotState() const;
 
 private:
+    enum class RelaySequenceState : uint8_t {
+        Idle = 0,
+        StartupInrush,
+        SourceChangeMuteHold,
+        BluetoothWarmup,
+        StandbyMuteHold,
+        FaultLatched
+    };
+
     static void supervisorTaskEntry(void* context);
     static void audioTaskEntry(void* context);
     static void thermalTaskEntry(void* context);
@@ -34,13 +43,20 @@ private:
     void btLinkTask();
 
     void handleCommand(const Command& command);
+    void processRelayStateMachine(TickType_t nowTicks);
     void transitionToRunning();
     void transitionToStandby();
-    void applySourceSelection(AudioSource source);
+    void queueSourceSelection(AudioSource source, TickType_t nowTicks);
+    void commitPendingSourceSelection(TickType_t nowTicks);
+    void setMuteState(MuteState muteState);
     void setVolume(float volumeDb);
     void setEqEnabled(bool enabled);
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
-    void enterFault(const char* reason);
+    void enterFault(FaultFlag flag, const char* reason);
+    void setRelaySequenceState(RelaySequenceState state, TickType_t nowTicks, uint32_t delayMs = 0);
+    [[nodiscard]] bool controllerForcesMute() const;
+    bool updateMuteStateLocked();
+    void applySpeakerMuteState(bool shouldMute);
 
     mutable SemaphoreHandle_t stateMutex_ {nullptr};
     AppState state_ {};
@@ -59,5 +75,8 @@ private:
     TaskHandle_t thermalTaskHandle_ {nullptr};
     TaskHandle_t uiTaskHandle_ {nullptr};
     TaskHandle_t btLinkTaskHandle_ {nullptr};
+    RelaySequenceState relaySequenceState_ {RelaySequenceState::Idle};
+    TickType_t relaySequenceDeadlineTicks_ {0};
+    AudioSource pendingSource_ {AudioSource::None};
     bool started_ {false};
 };

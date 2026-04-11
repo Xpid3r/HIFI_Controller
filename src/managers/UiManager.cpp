@@ -22,14 +22,12 @@ bool UiManager::init(CommandBus* commandBus) {
         ESP_LOGW(TAG, "Touch controller not available, continuing without touch");
     }
 
-    if (!lvglUi_.init(&display_, touchAvailable_ ? &touch_ : nullptr)) {
+    if (!lvglUi_.init(&display_, touchAvailable_ ? &touch_ : nullptr, commandBus_)) {
         ESP_LOGE(TAG, "LVGL bring-up failed");
         return false;
     }
 
     ESP_LOGI(TAG, "Display and LVGL bring-up complete");
-    // TODO(step 4): Route LVGL widget events into the command bus once screen actions exist.
-    // TODO(step 4): Replace the bring-up dashboard with real UI screens and navigation.
     return true;
 }
 
@@ -38,13 +36,12 @@ void UiManager::update(const AppState& state) {
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(2000)) {
         lastLogTick_ = now;
         ESP_LOGI(TAG,
-                 "UI state: system=%s source=%s volume=%.1f eq=%d btPower=%d btConnected=%d",
-                 toString(state.systemState),
-                 toString(state.currentSource),
-                 static_cast<double>(state.volumeDb),
-                 state.eqEnabled,
-                 state.btPowerEnabled,
-                 state.btConnected);
+                 "UI state: power=%s source=%s mute=%s bt=%s fault=%u",
+                 toString(state.powerState),
+                 toString(state.selectedSource),
+                 toString(state.mute.state),
+                 toString(state.bluetooth.status),
+                 static_cast<unsigned>(state.faults.activeFlags));
     }
 
     lvglUi_.updateState(state);
@@ -52,7 +49,4 @@ void UiManager::update(const AppState& state) {
 
 void UiManager::pollInput() {
     lvglUi_.process();
-
-    // TODO(step 4): Convert UI gestures and widget events into app commands.
-    (void)commandBus_;
 }

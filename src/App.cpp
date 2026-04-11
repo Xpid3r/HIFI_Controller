@@ -1,6 +1,6 @@
 #include "App.h"
 
-#include <algorithm>
+#include <cmath>
 
 #include "config.h"
 #include "esp_log.h"
@@ -116,14 +116,18 @@ bool App::initializeModules() {
     btLinkManager_.setPowered(false);
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Boot;
-        state_.currentSource = AudioSource::None;
-        state_.btConnected = false;
-        state_.audioValid = false;
-        state_.ampEnabled = relayManager_.ampEnabled();
-        state_.speakerMuted = relayManager_.speakerMuted();
-        state_.btPowerEnabled = relayManager_.btPowerEnabled();
-        state_.fanEnabled = relayManager_.fanEnabled();
+        state_.powerState = PowerState::Off;
+        state_.selectedSource = settings.preferredSource;
+        state_.mute.state = relayManager_.speakerMuted() ? MuteState::AutoMuted : MuteState::Unmuted;
+        state_.mute.userRequested = false;
+        state_.bluetooth.status = BluetoothStatus::Off;
+        state_.fanState = relayManager_.fanEnabled() ? FanState::Cooling : FanState::Off;
+        state_.relay.ampEnabled = relayManager_.ampEnabled();
+        state_.relay.speakerMuted = relayManager_.speakerMuted();
+        state_.relay.inrushEnabled = relayManager_.inrushEnabled();
+        state_.relay.btPowerEnabled = relayManager_.btPowerEnabled();
+        state_.relay.fanEnabled = relayManager_.fanEnabled();
+        state_.audioReady = false;
         state_.eqEnabled = settings.eqEnabled;
         state_.volumeDb = settings.volumeDb;
         state_.settings = settings;
@@ -196,7 +200,10 @@ void App::supervisorTask() {
     Command command {};
 
     for (;;) {
-        if (commandBus_.receive(command, pdMS_TO_TICKS(config::kSupervisorTickMs))) {
+        const TickType_t nowTicks = xTaskGetTickCount();
+        processRelayStateMachine(nowTicks);
+
+        if (commandBus_.receive(command, pdMS_TO_TICKS(config::kControllerTickMs))) {
             handleCommand(command);
         }
 
@@ -266,6 +273,177 @@ void App::btLinkTask() {
     }
 }
 
+void App::setRelaySequenceState(const RelaySequenceState state, const TickType_t nowTicks, const uint32_t delayMs) {
+    relaySequenceState_ = state;
+    relaySequenceDeadlineTicks_ = nowTicks + pdMS_TO_TICKS(delayMs);
+}
+
+bool App::controllerForcesMute() const {
+    switch (relaySequenceState_) {
+        case RelaySequenceState::Idle:
+            break;
+        case RelaySequenceState::FaultLatched:
+        case RelaySequenceState::StartupInrush:
+        case RelaySequenceState::SourceChangeMuteHold:
+        case RelaySequenceState::BluetoothWarmup:
+        case RelaySequenceState::StandbyMuteHold:
+            return true;
+    }
+
+    return state_.powerState != PowerState::Run || state_.selectedSource == AudioSource::None || !state_.audioReady ||
+           !state_.relay.ampEnabled || state_.faults.any();
+}
+
+bool App::updateMuteStateLocked() {
+    const bool shouldMute = state_.mute.userRequested || controllerForcesMute();
+    state_.mute.state = state_.mute.userRequested ? MuteState::Muted : (shouldMute ? MuteState::AutoMuted : MuteState::Unmuted);
+    state_.relay.speakerMuted = shouldMute;
+    return shouldMute;
+}
+
+void App::applySpeakerMuteState(const bool shouldMute) {
+    relayManager_.setSpeakerMute(shouldMute);
+}
+
+void App::queueSourceSelection(const AudioSource source, const TickType_t nowTicks) {
+    pendingSource_ = source;
+
+    audioManager_.stop();
+    audioManager_.setSource(AudioSource::None);
+
+    bool shouldMute = true;
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.selectedSource = source;
+        state_.audioReady = false;
+        shouldMute = updateMuteStateLocked();
+        xSemaphoreGive(stateMutex_);
+    }
+    applySpeakerMuteState(shouldMute);
+
+    setRelaySequenceState(RelaySequenceState::SourceChangeMuteHold, nowTicks, config::kRelayMuteSettleMs);
+}
+
+void App::commitPendingSourceSelection(const TickType_t nowTicks) {
+    const AudioSource source = pendingSource_;
+
+    audioManager_.setSource(source);
+
+    switch (source) {
+        case AudioSource::Bluetooth:
+            relayManager_.setBtPowerEnabled(true);
+            btLinkManager_.setPowered(true);
+            audioManager_.start();
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.status = BluetoothStatus::Starting;
+                state_.relay.btPowerEnabled = true;
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+            setRelaySequenceState(RelaySequenceState::BluetoothWarmup, nowTicks, config::kBtBootDelayMs);
+            break;
+
+        case AudioSource::LineIn1:
+        case AudioSource::LineIn2:
+        case AudioSource::LineIn3:
+            relayManager_.setBtPowerEnabled(false);
+            btLinkManager_.setPowered(false);
+            audioManager_.start();
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.status = BluetoothStatus::Off;
+                state_.relay.btPowerEnabled = false;
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+            break;
+
+        case AudioSource::None:
+        default:
+            relayManager_.setBtPowerEnabled(false);
+            btLinkManager_.setPowered(false);
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.status = BluetoothStatus::Off;
+                state_.relay.btPowerEnabled = false;
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+            break;
+    }
+}
+
+void App::processRelayStateMachine(const TickType_t nowTicks) {
+    if (relaySequenceState_ == RelaySequenceState::Idle || relaySequenceState_ == RelaySequenceState::FaultLatched) {
+        return;
+    }
+
+    if (nowTicks < relaySequenceDeadlineTicks_) {
+        return;
+    }
+
+    switch (relaySequenceState_) {
+        case RelaySequenceState::StartupInrush: {
+            relayManager_.setAmpEnabled(true);
+            relayManager_.setInrushEnabled(false);
+
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.powerState = PowerState::Run;
+                state_.relay.ampEnabled = true;
+                state_.relay.inrushEnabled = false;
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+
+            queueSourceSelection(pendingSource_, nowTicks);
+            break;
+        }
+
+        case RelaySequenceState::SourceChangeMuteHold:
+            commitPendingSourceSelection(nowTicks);
+            break;
+
+        case RelaySequenceState::BluetoothWarmup: {
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                if (state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::Bluetooth &&
+                    state_.bluetooth.status == BluetoothStatus::Starting) {
+                    state_.bluetooth.status = BluetoothStatus::Disconnected;
+                }
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+            break;
+        }
+
+        case RelaySequenceState::StandbyMuteHold: {
+            relayManager_.setAmpEnabled(false);
+            relayManager_.setInrushEnabled(false);
+            relayManager_.setBtPowerEnabled(false);
+            relayManager_.setFanEnabled(false);
+            btLinkManager_.setPowered(false);
+            audioManager_.setSource(AudioSource::None);
+
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.status = BluetoothStatus::Off;
+                state_.fanState = FanState::Off;
+                state_.relay.ampEnabled = false;
+                state_.relay.inrushEnabled = false;
+                state_.relay.btPowerEnabled = false;
+                state_.relay.fanEnabled = false;
+                updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+
+            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+            break;
+        }
+
+        case RelaySequenceState::Idle:
+        case RelaySequenceState::FaultLatched:
+            break;
+    }
+}
+
 void App::handleCommand(const Command& command) {
     switch (command.type) {
         case CommandType::PowerOn:
@@ -278,13 +456,16 @@ void App::handleCommand(const Command& command) {
 
         case CommandType::SetSource: {
             bool shouldSwitchNow = false;
+            bool deferUntilRun = false;
             PersistentSettings settings {};
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.selectedSource = command.source;
                 if (command.source != AudioSource::None) {
                     state_.settings.preferredSource = command.source;
                     settings = state_.settings;
                 }
-                shouldSwitchNow = (state_.systemState == SystemState::Running);
+                shouldSwitchNow = (state_.powerState == PowerState::Run);
+                deferUntilRun = (state_.powerState == PowerState::Starting);
                 xSemaphoreGive(stateMutex_);
             }
 
@@ -293,10 +474,16 @@ void App::handleCommand(const Command& command) {
             }
 
             if (shouldSwitchNow) {
-                applySourceSelection(command.source);
+                queueSourceSelection(command.source, xTaskGetTickCount());
+            } else if (deferUntilRun) {
+                pendingSource_ = command.source;
             }
             break;
         }
+
+        case CommandType::SetMuteState:
+            setMuteState(command.muteState);
+            break;
 
         case CommandType::SetVolume:
             setVolume(command.volumeDb);
@@ -306,64 +493,64 @@ void App::handleCommand(const Command& command) {
             setEqEnabled(command.enabled);
             break;
 
-        case CommandType::BtConnected:
+        case CommandType::BtConnected: {
+            bool shouldMute = true;
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.btConnected = true;
-                if (state_.systemState == SystemState::Running && state_.btPowerEnabled &&
-                    state_.settings.preferredSource == AudioSource::Bluetooth &&
-                    state_.currentSource == AudioSource::None) {
-                    audioManager_.setSource(AudioSource::Bluetooth);
-                    audioManager_.start();
-                    state_.currentSource = AudioSource::Bluetooth;
-                }
+                state_.bluetooth.status = BluetoothStatus::Connected;
+                shouldMute = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
+
+            applySpeakerMuteState(shouldMute);
             ESP_LOGI(TAG, "Bluetooth appliance reports connected");
             break;
+        }
 
-        case CommandType::BtDisconnected:
-            {
-                bool shouldDropBtSource = false;
-                if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                    shouldDropBtSource = (state_.currentSource == AudioSource::Bluetooth) ||
-                                         (state_.currentSource == AudioSource::None && state_.btPowerEnabled &&
-                                          state_.settings.preferredSource == AudioSource::Bluetooth);
-                    state_.btConnected = false;
-                    if (state_.currentSource == AudioSource::Bluetooth) {
-                        relayManager_.setSpeakerMute(true);
-                        state_.currentSource = AudioSource::None;
-                        state_.speakerMuted = true;
-                        state_.audioValid = false;
-                    }
-                    xSemaphoreGive(stateMutex_);
+        case CommandType::BtDisconnected: {
+            bool wasBtSource = false;
+            bool shouldMute = true;
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.status =
+                    state_.relay.btPowerEnabled ? BluetoothStatus::Disconnected : BluetoothStatus::Off;
+                wasBtSource = (state_.selectedSource == AudioSource::Bluetooth);
+                if (wasBtSource) {
+                    state_.audioReady = false;
                 }
-
-                if (shouldDropBtSource) {
-                    audioManager_.stop();
-                    audioManager_.setSource(AudioSource::None);
-                }
+                shouldMute = updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
             }
+
+            applySpeakerMuteState(shouldMute);
+            if (wasBtSource) {
+                audioManager_.stop();
+                audioManager_.setSource(AudioSource::Bluetooth);
+            }
+
             ESP_LOGI(TAG, "Bluetooth appliance reports disconnected");
             break;
+        }
 
-        case CommandType::AudioReady:
+        case CommandType::AudioReady: {
+            bool shouldMute = true;
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.audioValid = true;
-                if (state_.systemState == SystemState::Running && state_.currentSource != AudioSource::None &&
-                    state_.ampEnabled) {
-                    relayManager_.setSpeakerMute(false);
-                    state_.speakerMuted = false;
-                }
+                state_.audioReady = true;
+                shouldMute = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
+
+            applySpeakerMuteState(shouldMute);
             break;
+        }
 
         case CommandType::AudioLost:
-            relayManager_.setSpeakerMute(true);
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.audioValid = false;
-                state_.speakerMuted = true;
-                xSemaphoreGive(stateMutex_);
+            {
+                bool shouldMute = true;
+                if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                    state_.audioReady = false;
+                    shouldMute = updateMuteStateLocked();
+                    xSemaphoreGive(stateMutex_);
+                }
+                applySpeakerMuteState(shouldMute);
             }
             break;
 
@@ -372,7 +559,7 @@ void App::handleCommand(const Command& command) {
             break;
 
         case CommandType::FaultOvertemp:
-            enterFault("Overtemperature");
+            enterFault(FaultFlag::Overtemperature, "Overtemperature");
             ESP_LOGE(TAG,
                      "FaultOvertemp: sensor=%u temperature=%.1f C",
                      command.sensorIndex,
@@ -383,63 +570,49 @@ void App::handleCommand(const Command& command) {
 
 void App::transitionToRunning() {
     const AppState snapshot = snapshotState();
-    if (snapshot.systemState == SystemState::Fault) {
+    if (snapshot.powerState == PowerState::Fault) {
         ESP_LOGW(TAG, "Ignoring PowerOn while faulted");
         return;
     }
-    if (snapshot.systemState == SystemState::Running || snapshot.systemState == SystemState::Starting) {
+    if (snapshot.powerState == PowerState::Run || snapshot.powerState == PowerState::Starting) {
         return;
     }
 
     ESP_LOGI(TAG, "Running startup sequence");
 
-    relayManager_.setSpeakerMute(true);
+    audioManager_.stop();
+    audioManager_.setSource(AudioSource::None);
+    pendingSource_ = snapshot.settings.preferredSource;
+
     relayManager_.setInrushEnabled(true);
+    applySpeakerMuteState(true);
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Starting;
-        state_.speakerMuted = true;
-        state_.audioValid = false;
-        state_.currentSource = AudioSource::None;
+        state_.powerState = PowerState::Starting;
+        state_.audioReady = false;
+        state_.relay.ampEnabled = false;
+        state_.relay.inrushEnabled = true;
+        updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
 
-    vTaskDelay(pdMS_TO_TICKS(config::kSoftStartDelayMs));
-
-    relayManager_.setAmpEnabled(true);
-    relayManager_.setInrushEnabled(false);
-
-    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Running;
-        state_.ampEnabled = true;
-        xSemaphoreGive(stateMutex_);
-    }
-
-    applySourceSelection(snapshot.settings.preferredSource);
+    setRelaySequenceState(RelaySequenceState::StartupInrush, xTaskGetTickCount(), config::kSoftStartDelayMs);
 }
 
 void App::transitionToStandby() {
     ESP_LOGI(TAG, "Entering standby");
 
-    audioManager_.setSource(AudioSource::None);
     audioManager_.stop();
-    relayManager_.setSpeakerMute(true);
-    relayManager_.setAmpEnabled(false);
-    relayManager_.setInrushEnabled(false);
-    relayManager_.setBtPowerEnabled(false);
-    relayManager_.setFanEnabled(false);
-    btLinkManager_.setPowered(false);
+    applySpeakerMuteState(true);
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Standby;
-        state_.currentSource = AudioSource::None;
-        state_.btConnected = false;
-        state_.audioValid = false;
-        state_.ampEnabled = false;
-        state_.speakerMuted = true;
-        state_.btPowerEnabled = false;
-        state_.fanEnabled = false;
+        state_.powerState = PowerState::Standby;
+        state_.audioReady = false;
+        updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
+
+    pendingSource_ = AudioSource::None;
+    setRelaySequenceState(RelaySequenceState::StandbyMuteHold, xTaskGetTickCount(), config::kRelayMuteSettleMs);
 
     const esp_err_t flushErr = settingsManager_.flush();
     if (flushErr != ESP_OK) {
@@ -447,65 +620,16 @@ void App::transitionToStandby() {
     }
 }
 
-void App::applySourceSelection(const AudioSource source) {
-    ESP_LOGI(TAG, "Applying source selection -> %s", toString(source));
-
-    relayManager_.setSpeakerMute(true);
-    audioManager_.stop();
-    audioManager_.setSource(AudioSource::None);
+void App::setMuteState(const MuteState muteState) {
+    bool shouldMuteRelay = true;
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Muting;
-        state_.speakerMuted = true;
-        state_.audioValid = false;
-        state_.currentSource = AudioSource::None;
+        state_.mute.userRequested = (muteState == MuteState::Muted);
+        shouldMuteRelay = updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
 
-    switch (source) {
-        case AudioSource::Bluetooth:
-            relayManager_.setBtPowerEnabled(true);
-            btLinkManager_.setPowered(true);
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.btPowerEnabled = true;
-                state_.btConnected = false;
-                xSemaphoreGive(stateMutex_);
-            }
-            vTaskDelay(pdMS_TO_TICKS(config::kBtBootDelayMs));
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.currentSource = AudioSource::None;
-                state_.systemState = SystemState::Running;
-                xSemaphoreGive(stateMutex_);
-            }
-            break;
-
-        case AudioSource::LineIn:
-            relayManager_.setBtPowerEnabled(false);
-            btLinkManager_.setPowered(false);
-            audioManager_.setSource(AudioSource::LineIn);
-            audioManager_.start();
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.btPowerEnabled = false;
-                state_.btConnected = false;
-                state_.currentSource = AudioSource::LineIn;
-                state_.systemState = SystemState::Running;
-                xSemaphoreGive(stateMutex_);
-            }
-            break;
-
-        case AudioSource::None:
-        default:
-            relayManager_.setBtPowerEnabled(false);
-            btLinkManager_.setPowered(false);
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.btPowerEnabled = false;
-                state_.btConnected = false;
-                state_.currentSource = AudioSource::None;
-                state_.systemState = SystemState::Running;
-                xSemaphoreGive(stateMutex_);
-            }
-            break;
-    }
+    applySpeakerMuteState(shouldMuteRelay);
 }
 
 void App::setVolume(const float volumeDb) {
@@ -542,29 +666,37 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
     }
 
     bool fanEnabled = false;
-    float maxTemp = temperatureC;
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.temperaturesC[sensorIndex] = temperatureC;
-        maxTemp = *std::max_element(state_.temperaturesC.begin(), state_.temperaturesC.end());
-        if (!state_.fanEnabled && maxTemp >= config::kFanEnableC) {
-            state_.fanEnabled = true;
-        } else if (state_.fanEnabled && maxTemp <= config::kFanDisableC) {
-            state_.fanEnabled = false;
+        state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
+        state_.temperatures.sensors[sensorIndex].valid = true;
+
+        if (state_.powerState == PowerState::Fault || state_.faults.any()) {
+            state_.fanState = FanState::ForcedOn;
+        } else {
+            const float maxTempC = state_.temperatures.maxCelsius();
+            if (!std::isnan(maxTempC)) {
+                if (maxTempC >= config::kFanEnableC) {
+                    state_.fanState = FanState::Cooling;
+                } else if (maxTempC <= config::kFanDisableC) {
+                    state_.fanState = FanState::Off;
+                }
+            }
         }
-        fanEnabled = state_.fanEnabled;
+        fanEnabled = (state_.fanState != FanState::Off);
+        state_.relay.fanEnabled = fanEnabled;
         xSemaphoreGive(stateMutex_);
     }
 
     relayManager_.setFanEnabled(fanEnabled);
 }
 
-void App::enterFault(const char* reason) {
+void App::enterFault(const FaultFlag flag, const char* reason) {
     ESP_LOGE(TAG, "Entering fault state: %s", reason);
 
     audioManager_.setSource(AudioSource::None);
     audioManager_.stop();
-    relayManager_.setSpeakerMute(true);
+    applySpeakerMuteState(true);
     relayManager_.setAmpEnabled(false);
     relayManager_.setInrushEnabled(false);
     relayManager_.setBtPowerEnabled(false);
@@ -572,16 +704,25 @@ void App::enterFault(const char* reason) {
     btLinkManager_.setPowered(false);
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.systemState = SystemState::Fault;
-        state_.currentSource = AudioSource::None;
-        state_.btConnected = false;
-        state_.audioValid = false;
-        state_.ampEnabled = false;
-        state_.speakerMuted = true;
-        state_.btPowerEnabled = false;
-        state_.fanEnabled = true;
+        state_.powerState = PowerState::Fault;
+        state_.bluetooth.status = BluetoothStatus::Off;
+        state_.audioReady = false;
+        state_.mute.state = state_.mute.userRequested ? MuteState::Muted : MuteState::AutoMuted;
+        state_.fanState = FanState::ForcedOn;
+        state_.faults.activeFlags |= toMask(flag);
+        state_.faults.protectionLatched = true;
+        state_.relay.ampEnabled = false;
+        state_.relay.speakerMuted = true;
+        state_.relay.inrushEnabled = false;
+        state_.relay.btPowerEnabled = false;
+        state_.relay.fanEnabled = true;
+        updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
+
+    pendingSource_ = AudioSource::None;
+    relaySequenceState_ = RelaySequenceState::FaultLatched;
+    relaySequenceDeadlineTicks_ = xTaskGetTickCount();
 
     const esp_err_t flushErr = settingsManager_.flush();
     if (flushErr != ESP_OK) {

@@ -15,6 +15,7 @@ constexpr bool kDefaultEqEnabled = false;
 constexpr bool kDefaultLightsEnabled = true;
 
 constexpr uint32_t kSupervisorTickMs = 250;
+constexpr uint32_t kControllerTickMs = 20;
 constexpr uint32_t kAudioLoopMs = 10;
 // The UI task now services LVGL, so run it at a small fixed cadence.
 constexpr uint32_t kUiRefreshMs = 10;
@@ -23,6 +24,7 @@ constexpr uint32_t kThermalPollMs = 1000;
 
 constexpr uint32_t kSettingsSaveDelayMs = 2000;
 constexpr uint32_t kSoftStartDelayMs = 200;
+constexpr uint32_t kRelayMuteSettleMs = 75;
 constexpr uint32_t kBtBootDelayMs = 1200;
 
 constexpr float kOvertempTripC = 85.0f;

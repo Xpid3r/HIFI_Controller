@@ -45,7 +45,7 @@ void AudioManager::setEqEnabled(const bool enabled) {
 }
 
 AudioLoopEvent AudioManager::process(const AppState& state) {
-    if (state.systemState != SystemState::Running || activeSource_ == AudioSource::None) {
+    if (state.powerState != PowerState::Run || activeSource_ == AudioSource::None) {
         writeSilence();
         processingActive_ = false;
         if (lastAudioValid_) {
@@ -56,17 +56,19 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
 
     processingActive_ = true;
-    if (activeSource_ != state.currentSource) {
-        activeSource_ = state.currentSource;
+    if (activeSource_ != state.selectedSource) {
+        activeSource_ = state.selectedSource;
     }
 
     bool hasInput = false;
     switch (activeSource_) {
-        case AudioSource::LineIn:
+        case AudioSource::LineIn1:
+        case AudioSource::LineIn2:
+        case AudioSource::LineIn3:
             hasInput = readLineIn();
             break;
         case AudioSource::Bluetooth:
-            hasInput = state.btPowerEnabled && state.btConnected && readBluetoothIn();
+            hasInput = state.bluetooth.status == BluetoothStatus::Connected && readBluetoothIn();
             break;
         case AudioSource::None:
         default:

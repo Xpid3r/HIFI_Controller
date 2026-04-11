@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "CommandBus.h"
 #include "display/Display.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -13,10 +14,11 @@ constexpr const char* TAG = "LvglUi";
 
 constexpr std::size_t kDrawBufferLines = 20;
 constexpr int kTickPeriodMs = 5;
+constexpr int kStatusLineSpacing = 19;
 
 }  // namespace
 
-bool LvglUi::init(Display* display, Ft6206Touch* touch) {
+bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) {
     if (initialized_) {
         return true;
     }
@@ -27,6 +29,7 @@ bool LvglUi::init(Display* display, Ft6206Touch* touch) {
 
     display_ = display;
     touch_ = touch;
+    commandBus_ = commandBus;
 
     lv_init();
 
@@ -57,7 +60,8 @@ bool LvglUi::init(Display* display, Ft6206Touch* touch) {
         return false;
     }
 
-    updateStateLabels(AppState {});
+    lastState_ = AppState {};
+    updateStateLabels(lastState_);
     updateTouchStatusLabel();
 
     initialized_ = true;
@@ -70,7 +74,8 @@ void LvglUi::updateState(const AppState& state) {
         return;
     }
 
-    updateStateLabels(state);
+    lastState_ = state;
+    updateStateLabels(lastState_);
 }
 
 void LvglUi::process() {
@@ -129,17 +134,44 @@ void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
-void LvglUi::onTouchTestClicked(lv_event_t* event) {
+void LvglUi::onPowerButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr || self->footerLabel_ == nullptr) {
+    if (self == nullptr) {
         return;
     }
 
-    self->touchTestCount_ += 1;
+    Command command {};
+    command.type = (self->lastState_.powerState == PowerState::Run || self->lastState_.powerState == PowerState::Starting)
+                       ? CommandType::GoStandby
+                       : CommandType::PowerOn;
+    self->postCommand(command);
+    self->recordUiAction("Power");
+}
 
-    char text[48] = {};
-    std::snprintf(text, sizeof(text), "Touch test taps: %u", static_cast<unsigned>(self->touchTestCount_));
-    lv_label_set_text(self->footerLabel_, text);
+void LvglUi::onSourceButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetSource;
+    command.source = self->nextSelectableSource(self->lastState_.selectedSource);
+    self->postCommand(command);
+    self->recordUiAction("Source");
+}
+
+void LvglUi::onMuteButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetMuteState;
+    command.muteState = self->lastState_.mute.userRequested ? MuteState::Unmuted : MuteState::Muted;
+    self->postCommand(command);
+    self->recordUiAction("Mute");
 }
 
 void LvglUi::incrementTick(void* userContext) {
@@ -211,82 +243,194 @@ bool LvglUi::createWidgets() {
     lv_obj_t* title = lv_label_create(screen);
     lv_label_set_text_static(title, "HIFI Controller");
     lv_obj_set_style_text_font(title, LV_FONT_DEFAULT, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
     lv_obj_t* subtitle = lv_label_create(screen);
-    lv_label_set_text_static(subtitle, "LVGL bring-up 0.1c");
+    lv_label_set_text_static(subtitle, "Controller skeleton");
     lv_obj_set_style_text_color(subtitle, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align(subtitle, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_align(subtitle, LV_ALIGN_TOP_MID, 0, 30);
 
     lv_obj_t* statusCard = lv_obj_create(screen);
-    lv_obj_set_size(statusCard, 220, 154);
-    lv_obj_align(statusCard, LV_ALIGN_TOP_MID, 0, 74);
+    lv_obj_set_size(statusCard, 220, 172);
+    lv_obj_align(statusCard, LV_ALIGN_TOP_MID, 0, 58);
     lv_obj_set_style_radius(statusCard, 18, 0);
     lv_obj_set_style_border_width(statusCard, 1, 0);
     lv_obj_set_style_border_color(statusCard, lv_color_hex(0x27313B), 0);
     lv_obj_set_style_bg_color(statusCard, lv_color_hex(0x141D26), 0);
     lv_obj_set_style_bg_opa(statusCard, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(statusCard, 14, 0);
+    lv_obj_set_style_pad_all(statusCard, 10, 0);
+    lv_obj_set_scrollbar_mode(statusCard, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(statusCard, LV_OBJ_FLAG_SCROLLABLE);
 
-    systemLabel_ = lv_label_create(statusCard);
-    lv_obj_align(systemLabel_, LV_ALIGN_TOP_LEFT, 0, 0);
+    powerLabel_ = lv_label_create(statusCard);
+    lv_obj_align(powerLabel_, LV_ALIGN_TOP_LEFT, 0, 0);
 
     sourceLabel_ = lv_label_create(statusCard);
-    lv_obj_align(sourceLabel_, LV_ALIGN_TOP_LEFT, 0, 28);
+    lv_obj_align(sourceLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 1);
 
     volumeLabel_ = lv_label_create(statusCard);
-    lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, 56);
+    lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 2);
+
+    temperatureLabel_ = lv_label_create(statusCard);
+    lv_obj_align(temperatureLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 3);
 
     btLabel_ = lv_label_create(statusCard);
-    lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, 84);
+    lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 4);
+
+    faultLabel_ = lv_label_create(statusCard);
+    lv_obj_align(faultLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 5);
+
+    relayLabel_ = lv_label_create(statusCard);
+    lv_obj_align(relayLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 6);
 
     touchLabel_ = lv_label_create(statusCard);
-    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, 112);
+    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
 
-    lv_obj_t* button = lv_button_create(screen);
-    lv_obj_set_size(button, 156, 46);
-    lv_obj_align(button, LV_ALIGN_BOTTOM_MID, 0, -28);
-    lv_obj_set_style_radius(button, 23, 0);
-    lv_obj_set_style_shadow_width(button, 0, 0);
-    lv_obj_add_event_cb(button, &LvglUi::onTouchTestClicked, LV_EVENT_PRESSED, this);
+    lv_obj_t* powerButton = lv_button_create(screen);
+    lv_obj_set_size(powerButton, 64, 40);
+    lv_obj_align(powerButton, LV_ALIGN_BOTTOM_LEFT, 16, -24);
+    lv_obj_set_style_radius(powerButton, 20, 0);
+    lv_obj_set_style_shadow_width(powerButton, 0, 0);
+    lv_obj_add_event_cb(powerButton, &LvglUi::onPowerButtonClicked, LV_EVENT_PRESSED, this);
 
-    lv_obj_t* buttonLabel = lv_label_create(button);
-    lv_label_set_text_static(buttonLabel, "Touch Test");
-    lv_obj_center(buttonLabel);
+    lv_obj_t* powerButtonLabel = lv_label_create(powerButton);
+    lv_label_set_text_static(powerButtonLabel, "Power");
+    lv_obj_center(powerButtonLabel);
+
+    lv_obj_t* sourceButton = lv_button_create(screen);
+    lv_obj_set_size(sourceButton, 64, 40);
+    lv_obj_align(sourceButton, LV_ALIGN_BOTTOM_MID, 0, -24);
+    lv_obj_set_style_radius(sourceButton, 20, 0);
+    lv_obj_set_style_shadow_width(sourceButton, 0, 0);
+    lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_PRESSED, this);
+
+    lv_obj_t* sourceButtonLabel = lv_label_create(sourceButton);
+    lv_label_set_text_static(sourceButtonLabel, "Source");
+    lv_obj_center(sourceButtonLabel);
+
+    lv_obj_t* muteButton = lv_button_create(screen);
+    lv_obj_set_size(muteButton, 64, 40);
+    lv_obj_align(muteButton, LV_ALIGN_BOTTOM_RIGHT, -16, -24);
+    lv_obj_set_style_radius(muteButton, 20, 0);
+    lv_obj_set_style_shadow_width(muteButton, 0, 0);
+    lv_obj_add_event_cb(muteButton, &LvglUi::onMuteButtonClicked, LV_EVENT_PRESSED, this);
+
+    lv_obj_t* muteButtonLabel = lv_label_create(muteButton);
+    lv_label_set_text_static(muteButtonLabel, "Mute");
+    lv_obj_center(muteButtonLabel);
 
     footerLabel_ = lv_label_create(screen);
-    lv_label_set_text_static(footerLabel_, "Touch test taps: 0");
+    lv_label_set_text_static(footerLabel_, "UI actions: 0");
     lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align_to(footerLabel_, button, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
+    lv_obj_align(footerLabel_, LV_ALIGN_BOTTOM_MID, 0, -4);
 
-    // TODO(step 4): Split this single bring-up screen into real screens and navigation.
-    // TODO(step 4): Bind buttons and gestures to the command bus once control actions are finalized.
     return true;
 }
 
 void LvglUi::updateStateLabels(const AppState& state) {
-    if (systemLabel_ == nullptr || sourceLabel_ == nullptr || volumeLabel_ == nullptr || btLabel_ == nullptr) {
+    if (powerLabel_ == nullptr || sourceLabel_ == nullptr || volumeLabel_ == nullptr || temperatureLabel_ == nullptr ||
+        btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr) {
         return;
     }
 
-    char text[64] = {};
+    char text[96] = {};
 
-    std::snprintf(text, sizeof(text), "System: %s", toString(state.systemState));
-    lv_label_set_text(systemLabel_, text);
+    std::snprintf(text, sizeof(text), "Power: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
+    lv_label_set_text(powerLabel_, text);
 
-    std::snprintf(text, sizeof(text), "Source: %s", toString(state.currentSource));
+    std::snprintf(text, sizeof(text), "Source: %s", toString(state.selectedSource));
     lv_label_set_text(sourceLabel_, text);
 
     std::snprintf(
         text, sizeof(text), "Volume: %.1f dB  EQ: %s", static_cast<double>(state.volumeDb), state.eqEnabled ? "on" : "off");
     lv_label_set_text(volumeLabel_, text);
 
+    const auto& sensors = state.temperatures.sensors;
+    char sensor0[12] = "--";
+    char sensor1[12] = "--";
+    char sensor2[12] = "--";
+    if (sensors[0].valid) {
+        std::snprintf(sensor0, sizeof(sensor0), "%.1f", static_cast<double>(sensors[0].celsius));
+    }
+    if (sensors[1].valid) {
+        std::snprintf(sensor1, sizeof(sensor1), "%.1f", static_cast<double>(sensors[1].celsius));
+    }
+    if (sensors[2].valid) {
+        std::snprintf(sensor2, sizeof(sensor2), "%.1f", static_cast<double>(sensors[2].celsius));
+    }
+    std::snprintf(text, sizeof(text), "Temps: %s / %s / %s C", sensor0, sensor1, sensor2);
+    lv_label_set_text(temperatureLabel_, text);
+
     std::snprintf(text,
                   sizeof(text),
-                  "Bluetooth: %s  Link: %s",
-                  state.btPowerEnabled ? "on" : "off",
-                  state.btConnected ? "up" : "down");
+                  "Bluetooth: %s  Fan: %s",
+                  toString(state.bluetooth.status),
+                  toString(state.fanState));
     lv_label_set_text(btLabel_, text);
+
+    if (!state.faults.any()) {
+        std::snprintf(text, sizeof(text), "Faults: none");
+    } else if (state.faults.has(FaultFlag::Overtemperature)) {
+        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::Overtemperature));
+    } else if (state.faults.has(FaultFlag::SensorFault)) {
+        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::SensorFault));
+    } else if (state.faults.has(FaultFlag::BluetoothLink)) {
+        std::snprintf(text, sizeof(text), "Faults: %s", toString(FaultFlag::BluetoothLink));
+    } else {
+        std::snprintf(text, sizeof(text), "Faults: active");
+    }
+    lv_label_set_text(faultLabel_, text);
+
+    std::snprintf(text,
+                  sizeof(text),
+                  "Relays A:%d M:%d I:%d B:%d F:%d",
+                  state.relay.ampEnabled ? 1 : 0,
+                  state.relay.speakerMuted ? 1 : 0,
+                  state.relay.inrushEnabled ? 1 : 0,
+                  state.relay.btPowerEnabled ? 1 : 0,
+                  state.relay.fanEnabled ? 1 : 0);
+    lv_label_set_text(relayLabel_, text);
+}
+
+void LvglUi::postCommand(const Command& command) {
+    if (commandBus_ == nullptr) {
+        return;
+    }
+
+    (void)commandBus_->post(command, 0);
+}
+
+void LvglUi::recordUiAction(const char* actionName) {
+    if (footerLabel_ == nullptr) {
+        return;
+    }
+
+    uiActionCount_ += 1;
+
+    char text[64] = {};
+    std::snprintf(text,
+                  sizeof(text),
+                  "UI actions: %u (%s)",
+                  static_cast<unsigned>(uiActionCount_),
+                  actionName == nullptr ? "tap" : actionName);
+    lv_label_set_text(footerLabel_, text);
+}
+
+AudioSource LvglUi::nextSelectableSource(const AudioSource source) const {
+    switch (source) {
+        case AudioSource::None:
+            return AudioSource::LineIn1;
+        case AudioSource::Bluetooth:
+            return AudioSource::LineIn1;
+        case AudioSource::LineIn1:
+            return AudioSource::LineIn2;
+        case AudioSource::LineIn2:
+            return AudioSource::LineIn3;
+        case AudioSource::LineIn3:
+            return AudioSource::Bluetooth;
+        default:
+            return AudioSource::LineIn1;
+    }
 }
 
 void LvglUi::updateTouchStatusLabel() {

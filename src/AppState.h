@@ -1,38 +1,132 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 
-enum class SystemState : uint8_t {
-    Boot = 0,
+constexpr std::size_t kTemperatureSensorCount = 3;
+
+enum class PowerState : uint8_t {
+    Off = 0,
     Standby,
     Starting,
-    Running,
-    Muting,
-    Fault,
-    ShuttingDown
+    Run,
+    Fault
 };
 
 enum class AudioSource : uint8_t {
     None = 0,
-    LineIn,
-    Bluetooth
+    LineIn1,
+    Bluetooth,
+    LineIn2,
+    LineIn3
 };
 
-constexpr std::size_t kTemperatureSensorCount = 3;
+enum class MuteState : uint8_t {
+    AutoMuted = 0,
+    Muted,
+    Unmuted
+};
 
-inline std::array<float, kTemperatureSensorCount> makeInvalidTemperatureArray() {
-    return {
-        std::numeric_limits<float>::quiet_NaN(),
-        std::numeric_limits<float>::quiet_NaN(),
-        std::numeric_limits<float>::quiet_NaN()
-    };
+enum class BluetoothStatus : uint8_t {
+    Off = 0,
+    Starting,
+    Disconnected,
+    Connected
+};
+
+enum class FanState : uint8_t {
+    Off = 0,
+    Cooling,
+    ForcedOn
+};
+
+enum class FaultFlag : uint32_t {
+    None = 0,
+    Overtemperature = 1U << 0,
+    SensorFault = 1U << 1,
+    BluetoothLink = 1U << 2
+};
+
+inline constexpr FaultFlag operator|(const FaultFlag left, const FaultFlag right) {
+    return static_cast<FaultFlag>(static_cast<uint32_t>(left) | static_cast<uint32_t>(right));
 }
 
+inline constexpr uint32_t toMask(const FaultFlag flag) {
+    return static_cast<uint32_t>(flag);
+}
+
+struct TemperatureReading {
+    float celsius {std::numeric_limits<float>::quiet_NaN()};
+    bool valid {false};
+};
+
+inline std::array<TemperatureReading, kTemperatureSensorCount> makeDefaultTemperatureReadings() {
+    return {TemperatureReading {}, TemperatureReading {}, TemperatureReading {}};
+}
+
+struct TemperatureStatus {
+    std::array<TemperatureReading, kTemperatureSensorCount> sensors {makeDefaultTemperatureReadings()};
+
+    [[nodiscard]] bool anyValid() const {
+        for (const TemperatureReading& reading : sensors) {
+            if (reading.valid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] float maxCelsius() const {
+        float maxTempC = std::numeric_limits<float>::quiet_NaN();
+        bool foundValid = false;
+        for (const TemperatureReading& reading : sensors) {
+            if (!reading.valid) {
+                continue;
+            }
+            if (!foundValid || reading.celsius > maxTempC) {
+                maxTempC = reading.celsius;
+                foundValid = true;
+            }
+        }
+        return maxTempC;
+    }
+};
+
+struct MuteStatus {
+    MuteState state {MuteState::AutoMuted};
+    bool userRequested {false};
+};
+
+struct BluetoothState {
+    BluetoothStatus status {BluetoothStatus::Off};
+};
+
+struct FaultStatus {
+    uint32_t activeFlags {0};
+    bool protectionLatched {false};
+
+    [[nodiscard]] bool any() const {
+        return activeFlags != 0U;
+    }
+
+    [[nodiscard]] bool has(const FaultFlag flag) const {
+        return (activeFlags & toMask(flag)) != 0U;
+    }
+};
+
+struct RelaySummary {
+    bool ampEnabled {false};
+    bool speakerMuted {true};
+    bool inrushEnabled {false};
+    bool btPowerEnabled {false};
+    bool fanEnabled {false};
+};
+
 struct PersistentSettings {
-    AudioSource preferredSource {AudioSource::LineIn};
+    AudioSource preferredSource {AudioSource::LineIn1};
     float volumeDb {-24.0f};
     bool eqEnabled {false};
     uint8_t screenBrightness {80};
@@ -40,36 +134,45 @@ struct PersistentSettings {
 };
 
 struct AppState {
-    SystemState systemState {SystemState::Boot};
-    AudioSource currentSource {AudioSource::None};
-    bool btConnected {false};
-    bool audioValid {false};
-    bool ampEnabled {false};
-    bool speakerMuted {true};
-    bool btPowerEnabled {false};
-    bool fanEnabled {false};
+    PowerState powerState {PowerState::Off};
+    AudioSource selectedSource {AudioSource::None};
+    MuteStatus mute {};
+    BluetoothState bluetooth {};
+    FanState fanState {FanState::Off};
+    FaultStatus faults {};
+    TemperatureStatus temperatures {};
+    RelaySummary relay {};
+    bool audioReady {false};
     bool eqEnabled {false};
     float volumeDb {-24.0f};
-    std::array<float, kTemperatureSensorCount> temperaturesC {makeInvalidTemperatureArray()};
     PersistentSettings settings {};
 };
 
-inline const char* toString(const SystemState state) {
+inline bool isLineSource(const AudioSource source) {
+    switch (source) {
+        case AudioSource::LineIn1:
+        case AudioSource::LineIn2:
+        case AudioSource::LineIn3:
+            return true;
+        case AudioSource::None:
+        case AudioSource::Bluetooth:
+        default:
+            return false;
+    }
+}
+
+inline const char* toString(const PowerState state) {
     switch (state) {
-        case SystemState::Boot:
-            return "Boot";
-        case SystemState::Standby:
+        case PowerState::Off:
+            return "Off";
+        case PowerState::Standby:
             return "Standby";
-        case SystemState::Starting:
+        case PowerState::Starting:
             return "Starting";
-        case SystemState::Running:
-            return "Running";
-        case SystemState::Muting:
-            return "Muting";
-        case SystemState::Fault:
+        case PowerState::Run:
+            return "Run";
+        case PowerState::Fault:
             return "Fault";
-        case SystemState::ShuttingDown:
-            return "ShuttingDown";
         default:
             return "Unknown";
     }
@@ -79,10 +182,70 @@ inline const char* toString(const AudioSource source) {
     switch (source) {
         case AudioSource::None:
             return "None";
-        case AudioSource::LineIn:
-            return "LineIn";
+        case AudioSource::LineIn1:
+            return "Line In 1";
+        case AudioSource::LineIn2:
+            return "Line In 2";
+        case AudioSource::LineIn3:
+            return "Line In 3";
         case AudioSource::Bluetooth:
             return "Bluetooth";
+        default:
+            return "Unknown";
+    }
+}
+
+inline const char* toString(const MuteState state) {
+    switch (state) {
+        case MuteState::AutoMuted:
+            return "Auto";
+        case MuteState::Muted:
+            return "Muted";
+        case MuteState::Unmuted:
+            return "Live";
+        default:
+            return "Unknown";
+    }
+}
+
+inline const char* toString(const BluetoothStatus status) {
+    switch (status) {
+        case BluetoothStatus::Off:
+            return "Off";
+        case BluetoothStatus::Starting:
+            return "Starting";
+        case BluetoothStatus::Disconnected:
+            return "Idle";
+        case BluetoothStatus::Connected:
+            return "Connected";
+        default:
+            return "Unknown";
+    }
+}
+
+inline const char* toString(const FanState state) {
+    switch (state) {
+        case FanState::Off:
+            return "Off";
+        case FanState::Cooling:
+            return "Cooling";
+        case FanState::ForcedOn:
+            return "Forced";
+        default:
+            return "Unknown";
+    }
+}
+
+inline const char* toString(const FaultFlag flag) {
+    switch (flag) {
+        case FaultFlag::None:
+            return "None";
+        case FaultFlag::Overtemperature:
+            return "Overtemp";
+        case FaultFlag::SensorFault:
+            return "Sensor";
+        case FaultFlag::BluetoothLink:
+            return "BT Link";
         default:
             return "Unknown";
     }

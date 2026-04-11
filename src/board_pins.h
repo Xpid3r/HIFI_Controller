@@ -81,10 +81,10 @@ constexpr int kI2cAddress = 0x38;
 constexpr unsigned int kI2cClockHz = 400000;
 constexpr uint8_t kThreshold = 128;
 
-// The capacitive controller reports Y inverted relative to the corrected panel
-// view, so mirror only the vertical axis for LVGL pointer input.
+// Match touch orientation to the corrected panel view so left/right button
+// presses line up with the rendered UI.
 constexpr bool kSwapXY = false;
-constexpr bool kMirrorX = false;
+constexpr bool kMirrorX = true;
 constexpr bool kMirrorY = true;
 
 }  // namespace touch

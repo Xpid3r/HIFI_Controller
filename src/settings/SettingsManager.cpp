@@ -68,7 +68,7 @@ PersistentSettings SettingsManager::loadSettings() {
     }
 
     settings.preferredSource =
-        static_cast<AudioSource>(readU8OrDefault(handle, kKeyPreferredSource, static_cast<uint8_t>(AudioSource::LineIn)));
+        static_cast<AudioSource>(readU8OrDefault(handle, kKeyPreferredSource, static_cast<uint8_t>(AudioSource::LineIn1)));
     settings.volumeDb = static_cast<float>(readI32OrDefault(
                             handle,
                             kKeyVolumeTenthDb,

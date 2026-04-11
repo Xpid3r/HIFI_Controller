@@ -10,6 +10,7 @@ enum class CommandType : uint8_t {
     PowerOn = 0,
     GoStandby,
     SetSource,
+    SetMuteState,
     SetVolume,
     SetEqEnabled,
     BtConnected,
@@ -23,6 +24,7 @@ enum class CommandType : uint8_t {
 struct Command {
     CommandType type {CommandType::PowerOn};
     AudioSource source {AudioSource::None};
+    MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     bool enabled {false};
     uint8_t sensorIndex {0};
