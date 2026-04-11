@@ -12,7 +12,6 @@ public:
     bool fillColor(uint16_t color565);
     bool runTestPattern();
     bool drawBitmap(int x1, int y1, int x2, int y2, const void* pixels);
-    bool registerColorTransferDoneCallback(esp_lcd_panel_io_color_trans_done_cb_t callback, void* userContext);
     void* allocateDmaBuffer(std::size_t bytes) const;
     [[nodiscard]] int width() const;
     [[nodiscard]] int height() const;

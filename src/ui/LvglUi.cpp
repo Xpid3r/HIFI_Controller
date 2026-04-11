@@ -82,19 +82,6 @@ void LvglUi::process() {
     updateTouchStatusLabel();
 }
 
-bool LvglUi::handleFlushDone(esp_lcd_panel_io_handle_t panelIo,
-                             esp_lcd_panel_io_event_data_t* eventData,
-                             void* userContext) {
-    (void)panelIo;
-    (void)eventData;
-
-    auto* display = static_cast<lv_display_t*>(userContext);
-    if (display != nullptr) {
-        lv_display_flush_ready(display);
-    }
-    return false;
-}
-
 void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t* pixelMap) {
     auto* self = static_cast<LvglUi*>(lv_display_get_user_data(display));
     if (self == nullptr || self->display_ == nullptr) {
@@ -110,7 +97,10 @@ void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t*
 
     if (!self->display_->drawBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
         lv_display_flush_ready(display);
+        return;
     }
+
+    lv_display_flush_ready(display);
 }
 
 void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
@@ -184,10 +174,6 @@ bool LvglUi::createDisplayDriver() {
     lv_display_set_user_data(lvDisplay_, this);
     lv_display_set_flush_cb(lvDisplay_, &LvglUi::flushDisplay);
 
-    if (!display_->registerColorTransferDoneCallback(&LvglUi::handleFlushDone, lvDisplay_)) {
-        return false;
-    }
-
     return true;
 }
 
@@ -257,11 +243,6 @@ bool LvglUi::createWidgets() {
     touchLabel_ = lv_label_create(statusCard);
     lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, 112);
 
-    footerLabel_ = lv_label_create(screen);
-    lv_label_set_text_static(footerLabel_, "Touch test taps: 0");
-    lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align(footerLabel_, LV_ALIGN_BOTTOM_MID, 0, -84);
-
     lv_obj_t* button = lv_button_create(screen);
     lv_obj_set_size(button, 156, 46);
     lv_obj_align(button, LV_ALIGN_BOTTOM_MID, 0, -28);
@@ -272,6 +253,11 @@ bool LvglUi::createWidgets() {
     lv_obj_t* buttonLabel = lv_label_create(button);
     lv_label_set_text_static(buttonLabel, "Touch Test");
     lv_obj_center(buttonLabel);
+
+    footerLabel_ = lv_label_create(screen);
+    lv_label_set_text_static(footerLabel_, "Touch test taps: 0");
+    lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
+    lv_obj_align_to(footerLabel_, button, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
 
     // TODO(step 4): Split this single bring-up screen into real screens and navigation.
     // TODO(step 4): Bind buttons and gestures to the command bus once control actions are finalized.

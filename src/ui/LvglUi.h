@@ -3,7 +3,6 @@
 #include <cstdint>
 
 #include "AppState.h"
-#include "esp_lcd_types.h"
 #include "esp_timer.h"
 #include "lvgl.h"
 
@@ -17,9 +16,6 @@ public:
     void process();
 
 private:
-    static bool handleFlushDone(esp_lcd_panel_io_handle_t panelIo,
-                                esp_lcd_panel_io_event_data_t* eventData,
-                                void* userContext);
     static void flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t* pixelMap);
     static void readTouch(lv_indev_t* indev, lv_indev_data_t* data);
     static void onTouchTestClicked(lv_event_t* event);

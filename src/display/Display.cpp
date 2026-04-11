@@ -202,6 +202,10 @@ bool Display::drawBitmap(const int x1, const int y1, const int x2, const int y2,
         ESP_LOGE(TAG, "drawBitmap called with null pixel data");
         return false;
     }
+    if (x1 < 0 || y1 < 0 || x2 > kDisplayWidth || y2 > kDisplayHeight || x1 >= x2 || y1 >= y2) {
+        ESP_LOGE(TAG, "drawBitmap bounds invalid: (%d,%d)-(%d,%d)", x1, y1, x2, y2);
+        return false;
+    }
 
     const esp_err_t err = esp_lcd_panel_draw_bitmap(panelHandle_, x1, y1, x2, y2, pixels);
     if (err != ESP_OK) {
@@ -209,26 +213,7 @@ bool Display::drawBitmap(const int x1, const int y1, const int x2, const int y2,
         return false;
     }
 
-    return true;
-}
-
-bool Display::registerColorTransferDoneCallback(const esp_lcd_panel_io_color_trans_done_cb_t callback,
-                                                void* const userContext) {
-    if (ioHandle_ == nullptr) {
-        ESP_LOGE(TAG, "Display IO handle not initialized");
-        return false;
-    }
-
-    esp_lcd_panel_io_callbacks_t callbacks {};
-    callbacks.on_color_trans_done = callback;
-
-    const esp_err_t err = esp_lcd_panel_io_register_event_callbacks(ioHandle_, &callbacks, userContext);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register LCD color transfer callback: %s", esp_err_to_name(err));
-        return false;
-    }
-
-    return true;
+    return flushPendingTransfers();
 }
 
 void* Display::allocateDmaBuffer(const std::size_t bytes) const {
