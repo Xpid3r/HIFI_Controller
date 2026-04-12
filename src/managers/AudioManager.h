@@ -56,8 +56,8 @@ private:
     uint32_t lastDebugLogMs_ {0};
     uint32_t testToneFramesRemaining_ {0};
     float testTonePhaseRad_ {0.0f};
-    std::array<std::int32_t, config::kAudioTransferBlockBytes / sizeof(std::int32_t)> toneBuffer_ {};
-    std::array<std::int32_t, config::kAudioTransferBlockBytes / sizeof(std::int32_t)> silentBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> toneBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> silentBuffer_ {};
     audio::AudioI2s lineI2s_ {};
     mutable SemaphoreHandle_t mutex_ {nullptr};
 };

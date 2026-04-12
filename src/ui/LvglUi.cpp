@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "CommandBus.h"
+#include "config.h"
 #include "display/Display.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -33,8 +34,6 @@ constexpr int kMainButtonHeight = 36;
 constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 14;
 constexpr int kMainSliderInset = 4;
-constexpr float kUiVolumeMinDb = -80.0f;
-constexpr float kUiVolumeMaxDb = 0.0f;
 
 bool floatEquals(const float left, const float right) {
     return left == right || (std::isnan(left) && std::isnan(right));
@@ -649,15 +648,16 @@ void LvglUi::refreshMainVolumeLabel() {
 }
 
 int LvglUi::volumeDbToSliderValue(const float volumeDb) const {
-    const float clampedVolume = std::clamp(volumeDb, kUiVolumeMinDb, kUiVolumeMaxDb);
-    const float normalized = (clampedVolume - kUiVolumeMinDb) / (kUiVolumeMaxDb - kUiVolumeMinDb);
+    const float clampedVolume = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    const float normalized =
+        (clampedVolume - config::kVolumeMinDb) / (config::kVolumeMaxDb - config::kVolumeMinDb);
     return static_cast<int>(std::lround(normalized * 100.0f));
 }
 
 float LvglUi::sliderValueToVolumeDb(const int sliderValue) const {
     const int clampedValue = std::clamp(sliderValue, 0, 100);
     const float normalized = static_cast<float>(clampedValue) / 100.0f;
-    return kUiVolumeMinDb + (normalized * (kUiVolumeMaxDb - kUiVolumeMinDb));
+    return config::kVolumeMinDb + (normalized * (config::kVolumeMaxDb - config::kVolumeMinDb));
 }
 
 void LvglUi::updateStateLabels(const AppState& state) {

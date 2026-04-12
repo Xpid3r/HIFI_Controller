@@ -1,5 +1,6 @@
 #include "App.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "board_pins.h"
@@ -94,7 +95,8 @@ bool App::initializeModules() {
         return false;
     }
 
-    const PersistentSettings settings = settingsManager_.loadSettings();
+    PersistentSettings settings = settingsManager_.loadSettings();
+    settings.volumeDb = std::clamp(settings.volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
 
     if (!audioManager_.init()) {
         return false;
@@ -872,12 +874,13 @@ void App::setMuteState(const MuteState muteState) {
 }
 
 void App::setVolume(const float volumeDb) {
-    audioManager_.setVolumeDb(volumeDb);
+    const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    audioManager_.setVolumeDb(clampedVolumeDb);
 
     PersistentSettings settings {};
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.volumeDb = volumeDb;
-        state_.settings.volumeDb = volumeDb;
+        state_.volumeDb = clampedVolumeDb;
+        state_.settings.volumeDb = clampedVolumeDb;
         settings = state_.settings;
         xSemaphoreGive(stateMutex_);
     }

@@ -13,6 +13,9 @@ constexpr const char* TAG = "AudioManager";
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 2.0f * kPi;
 constexpr std::int32_t kAudioFullScale24 = 0x7FFFFF;
+constexpr std::uint32_t kUnityGainQ16 = 1U << 16;
+constexpr std::size_t kPackedSampleBytes = config::kAudioSampleBits / 8U;
+constexpr std::size_t kPackedFrameBytes = config::kAudioChannelCount * kPackedSampleBytes;
 constexpr uint32_t kAudioTestToneFrames =
     (config::kAudioSampleRateHz * config::kAudioTestToneDurationMs) / 1000U;
 constexpr float kAudioTestTonePhaseStep =
@@ -23,6 +26,28 @@ constexpr std::int32_t kAudioTestToneAmplitude24 =
 
 bool sourceUsesPmodPassthrough(const AudioSource source) {
     return source == AudioSource::LineIn1;
+}
+
+std::uint32_t volumeDbToGainQ16(const float volumeDb) {
+    const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    if (clampedVolumeDb >= config::kVolumeMaxDb) {
+        return kUnityGainQ16;
+    }
+
+    if (clampedVolumeDb <= config::kVolumeMinDb) {
+        return 0;
+    }
+
+    const float gainLinear = std::pow(10.0f, clampedVolumeDb / 20.0f);
+    const float gainQ16 = gainLinear * static_cast<float>(kUnityGainQ16);
+    return static_cast<std::uint32_t>(std::clamp(std::lround(gainQ16), 0L, static_cast<long>(kUnityGainQ16)));
+}
+
+void packSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
+    const std::uint32_t raw24 = static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU;
+    bytes[0] = static_cast<std::uint8_t>(raw24 & 0xFFU);
+    bytes[1] = static_cast<std::uint8_t>((raw24 >> 8U) & 0xFFU);
+    bytes[2] = static_cast<std::uint8_t>((raw24 >> 16U) & 0xFFU);
 }
 
 }  // namespace
@@ -65,7 +90,7 @@ bool AudioManager::init() {
              static_cast<unsigned>(workingBufferBytes_),
              static_cast<unsigned>(config::kAudioDmaRingBytes),
              psramAvailable_);
-    ESP_LOGI(TAG, "Bluetooth, EQ, volume, and routing remain disabled in this bring-up step");
+    ESP_LOGI(TAG, "Bluetooth, EQ, and routing remain disabled in this bring-up step; digital volume is active");
     unlock();
     return true;
 }
@@ -191,18 +216,20 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         return AudioLoopEvent::None;
     }
 
-    const std::int32_t* txOverrideSamples = nullptr;
+    const std::uint8_t* txOverrideBytes = nullptr;
+    const std::uint32_t txGainQ16 = volumeDbToGainQ16(volumeDb_);
     if (testToneFramesRemaining_ > 0 && !softwareMuted) {
         fillTestToneBuffer(config::kAudioTransferBlockBytes);
-        txOverrideSamples = toneBuffer_.data();
+        txOverrideBytes = toneBuffer_.data();
     } else if (softwareMuted || !shouldRunPassthrough) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
-        txOverrideSamples = silentBuffer_.data();
+        txOverrideBytes = silentBuffer_.data();
     }
 
     std::size_t bytesTransferred = 0;
     uint16_t blockPeakPermille = 0;
-    const esp_err_t transferErr = lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideSamples);
+    const esp_err_t transferErr =
+        lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideBytes, txGainQ16);
     if (transferErr != ESP_OK) {
         if (transferErr == ESP_ERR_TIMEOUT) {
             rxTimeoutCount_ += 1;
@@ -336,38 +363,31 @@ void AudioManager::clearTestTone() {
 }
 
 void AudioManager::fillTestToneBuffer(const std::size_t bytesToWrite) {
-    const std::size_t frameCount = bytesToWrite / config::kAudioFrameBytes;
+    const std::size_t frameCount = bytesToWrite / kPackedFrameBytes;
     const std::size_t activeFrames = std::min<std::size_t>(frameCount, testToneFramesRemaining_);
+    std::fill_n(toneBuffer_.begin(), bytesToWrite, 0U);
 
     for (std::size_t frameIndex = 0; frameIndex < activeFrames; ++frameIndex) {
         const float sampleValue = std::sin(testTonePhaseRad_) * static_cast<float>(kAudioTestToneAmplitude24);
         const auto sample24 = static_cast<std::int32_t>(std::lround(sampleValue));
-        const auto slotValue = static_cast<std::int32_t>(sample24 << 8);
-        const std::size_t sampleIndex = frameIndex * config::kAudioChannelCount;
+        const std::size_t frameOffset = frameIndex * kPackedFrameBytes;
 
-        toneBuffer_[sampleIndex] = slotValue;
-        toneBuffer_[sampleIndex + 1] = slotValue;
+        packSample24(toneBuffer_.data() + frameOffset, sample24);
+        packSample24(toneBuffer_.data() + frameOffset + kPackedSampleBytes, sample24);
 
         testTonePhaseRad_ += kAudioTestTonePhaseStep;
         if (testTonePhaseRad_ >= kTwoPi) {
             testTonePhaseRad_ -= kTwoPi;
         }
     }
-
-    for (std::size_t frameIndex = activeFrames; frameIndex < frameCount; ++frameIndex) {
-        const std::size_t sampleIndex = frameIndex * config::kAudioChannelCount;
-        toneBuffer_[sampleIndex] = 0;
-        toneBuffer_[sampleIndex + 1] = 0;
-    }
 }
 
 void AudioManager::fillSilentBuffer(const std::size_t bytesToWrite) {
-    const std::size_t sampleCount = bytesToWrite / sizeof(silentBuffer_[0]);
-    std::fill_n(silentBuffer_.begin(), sampleCount, 0);
+    std::fill_n(silentBuffer_.begin(), bytesToWrite, 0U);
 }
 
 void AudioManager::consumeTestToneFrames(const std::size_t bytesWritten) {
-    const uint32_t framesWritten = static_cast<uint32_t>(bytesWritten / config::kAudioFrameBytes);
+    const uint32_t framesWritten = static_cast<uint32_t>(bytesWritten / kPackedFrameBytes);
     if (framesWritten >= testToneFramesRemaining_) {
         clearTestTone();
         ESP_LOGI(TAG, "Audio test tone complete");

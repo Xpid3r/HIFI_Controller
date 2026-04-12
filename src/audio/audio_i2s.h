@@ -25,7 +25,8 @@ public:
     [[nodiscard]] bool isRunning() const;
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
-                               const std::int32_t* txOverrideSamples = nullptr,
+                               const std::uint8_t* txOverrideBytes = nullptr,
+                               std::uint32_t txGainQ16 = (1U << 16),
                                RxDebugInfo* rxDebugInfo = nullptr);
 
 private:
@@ -36,7 +37,8 @@ private:
     i2s_chan_handle_t txHandle_ {nullptr};
     i2s_chan_handle_t rxHandle_ {nullptr};
     bool running_ {false};
-    std::array<std::int32_t, config::kAudioTransferBlockBytes / sizeof(std::int32_t)> transferBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> transferBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> txBuffer_ {};
 };
 
 }  // namespace audio

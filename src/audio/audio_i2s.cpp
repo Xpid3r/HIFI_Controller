@@ -10,8 +10,13 @@
 namespace {
 constexpr const char* TAG = "audio_i2s";
 constexpr std::uint32_t kAudioFullScale24 = 0x7FFFFF;
+constexpr std::uint32_t kUnityGainQ16 = 1U << 16;
+constexpr std::int32_t kAudioMinSample24 = -0x800000;
+constexpr std::int32_t kAudioMaxSample24 = 0x7FFFFF;
+constexpr std::size_t kPackedSampleBytes = config::kAudioSampleBits / 8U;
 constexpr i2s_mclk_multiple_t kAudioMclkMultiple =
     (config::kAudioSlotBits == 32U) ? I2S_MCLK_MULTIPLE_256 : I2S_MCLK_MULTIPLE_384;
+std::uint32_t gLastVolumeDebugMs = 0;
 
 esp_err_t logI2sError(const char* const step, const esp_err_t err) {
     if (err != ESP_OK) {
@@ -32,6 +37,18 @@ std::int32_t signExtend24(const std::uint32_t raw24) {
                                        : static_cast<std::int32_t>(raw24);
 }
 
+std::uint32_t unpackSample24(const std::uint8_t* const bytes) {
+    return static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8U) |
+           (static_cast<std::uint32_t>(bytes[2]) << 16U);
+}
+
+void packSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
+    const std::uint32_t raw24 = static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU;
+    bytes[0] = static_cast<std::uint8_t>(raw24 & 0xFFU);
+    bytes[1] = static_cast<std::uint8_t>((raw24 >> 8U) & 0xFFU);
+    bytes[2] = static_cast<std::uint8_t>((raw24 >> 16U) & 0xFFU);
+}
+
 std::uint16_t magnitudeToPermille(std::uint32_t magnitude) {
     if (magnitude > kAudioFullScale24) {
         magnitude = kAudioFullScale24;
@@ -39,16 +56,26 @@ std::uint16_t magnitudeToPermille(std::uint32_t magnitude) {
     return static_cast<std::uint16_t>((magnitude * 1000U + (kAudioFullScale24 / 2U)) / kAudioFullScale24);
 }
 
-audio::RxDebugInfo buildRxDebugInfo(const std::int32_t* const samples, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / sizeof(samples[0]);
+std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint32_t gainQ16) {
+    const std::int64_t product = static_cast<std::int64_t>(sample24) * static_cast<std::int64_t>(gainQ16);
+    std::int64_t scaledSample24 = product >= 0 ? ((product + 0x8000LL) >> 16) : ((product - 0x8000LL) >> 16);
+    if (scaledSample24 > kAudioMaxSample24) {
+        scaledSample24 = kAudioMaxSample24;
+    } else if (scaledSample24 < kAudioMinSample24) {
+        scaledSample24 = kAudioMinSample24;
+    }
+    return static_cast<std::int32_t>(scaledSample24);
+}
+
+audio::RxDebugInfo buildRxDebugInfo(const std::uint8_t* const bytes, const std::size_t bytesRead) {
+    const std::size_t sampleCount = bytesRead / kPackedSampleBytes;
     audio::RxDebugInfo debugInfo {};
     debugInfo.bytesRead = bytesRead;
 
-    std::uint32_t peakLeftAligned = 0;
-    std::uint32_t peakLsb24 = 0;
+    std::uint32_t peakSample = 0;
 
     for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint32_t rawWord = static_cast<std::uint32_t>(samples[index]);
+        const std::uint32_t rawWord = unpackSample24(bytes + (index * kPackedSampleBytes));
         if (index < debugInfo.firstWords.size()) {
             debugInfo.firstWords[index] = rawWord;
         }
@@ -56,24 +83,14 @@ audio::RxDebugInfo buildRxDebugInfo(const std::int32_t* const samples, const std
             debugInfo.nonZeroWordCount += 1;
         }
 
-        // With 24-bit data in 32-bit slots and the ESP-IDF standard-slot helper
-        // on ESP32-S3, the valid signed sample is left-aligned in each 32-bit
-        // word. Shift it back down before measuring amplitude.
-        const std::int32_t sample24 = samples[index] >> 8;
-        const std::uint32_t leftAlignedMagnitude = absoluteSampleMagnitude(sample24);
-        if (leftAlignedMagnitude > peakLeftAligned) {
-            peakLeftAligned = leftAlignedMagnitude;
-        }
-
-        const std::int32_t lsb24Sample = signExtend24(rawWord & 0x00FFFFFFU);
-        const std::uint32_t lsb24Magnitude = absoluteSampleMagnitude(lsb24Sample);
-        if (lsb24Magnitude > peakLsb24) {
-            peakLsb24 = lsb24Magnitude;
+        const std::uint32_t magnitude = absoluteSampleMagnitude(signExtend24(rawWord));
+        if (magnitude > peakSample) {
+            peakSample = magnitude;
         }
     }
 
-    debugInfo.peakLeftAlignedPermille = magnitudeToPermille(peakLeftAligned);
-    debugInfo.peakLsb24Permille = magnitudeToPermille(peakLsb24);
+    debugInfo.peakLeftAlignedPermille = magnitudeToPermille(peakSample);
+    debugInfo.peakLsb24Permille = debugInfo.peakLeftAlignedPermille;
     return debugInfo;
 }
 
@@ -152,7 +169,8 @@ bool AudioI2s::isRunning() const {
 
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                      std::uint16_t* const rxPeakPermille,
-                                     const std::int32_t* const txOverrideSamples,
+                                     const std::uint8_t* const txOverrideBytes,
+                                     const std::uint32_t txGainQ16,
                                      RxDebugInfo* const rxDebugInfo) {
     if (bytesTransferred != nullptr) {
         *bytesTransferred = 0;
@@ -191,13 +209,42 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         }
     }
 
+    const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
+    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16) {
+        const std::size_t sampleCount = bytesRead / kPackedSampleBytes;
+        for (std::size_t index = 0; index < sampleCount; ++index) {
+            const std::size_t offset = index * kPackedSampleBytes;
+            std::int32_t sample24 = signExtend24(unpackSample24(txBytes + offset));
+            if (txGainQ16 != kUnityGainQ16) {
+                sample24 = applyGainQ16ToSample24(sample24, txGainQ16);
+            }
+            packSample24(txBuffer_.data() + offset, sample24);
+        }
+        txBytes = txBuffer_.data();
+
+        const std::uint32_t nowMs = esp_log_timestamp();
+        if ((nowMs - gLastVolumeDebugMs) >= config::kAudioDebugLogPeriodMs && bytesRead >= (kPackedSampleBytes * 4U)) {
+            ESP_LOGI(TAG,
+                     "Volume TX debug: gain_q16=%" PRIu32 " raw24=%06" PRIX32 " %06" PRIX32 " %06" PRIX32 " %06" PRIX32
+                     " tx24=%06" PRIX32 " %06" PRIX32 " %06" PRIX32 " %06" PRIX32,
+                     txGainQ16,
+                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 0U)),
+                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 1U)),
+                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 2U)),
+                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 3U)),
+                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 0U)),
+                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 1U)),
+                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 2U)),
+                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 3U)));
+            gLastVolumeDebugMs = nowMs;
+        }
+    }
+
     std::size_t totalBytesWritten = 0;
-    const std::int32_t* const txSamples = txOverrideSamples != nullptr ? txOverrideSamples : transferBuffer_.data();
-    const auto* const transferBytes = reinterpret_cast<const std::uint8_t*>(txSamples);
     while (totalBytesWritten < bytesRead) {
         std::size_t bytesWritten = 0;
         const esp_err_t writeErr = i2s_channel_write(txHandle_,
-                                                     transferBytes + totalBytesWritten,
+                                                     txBytes + totalBytesWritten,
                                                      bytesRead - totalBytesWritten,
                                                      &bytesWritten,
                                                      config::kAudioTransferTimeoutMs);
@@ -302,6 +349,7 @@ void AudioI2s::destroyChannels() {
 
 void AudioI2s::clearTransferBuffer() {
     transferBuffer_.fill(0);
+    txBuffer_.fill(0);
 }
 
 }  // namespace audio
