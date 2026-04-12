@@ -129,7 +129,38 @@ Current modeled sources:
 - Line In 3
 - None
 
-The source enum is already structured for later real routing work, even though the actual audio hardware path is still partly placeholder-backed.
+The source enum is already structured for later real routing work. The current `0.1g` UI flow intentionally cycles between `Line In` and `Bluetooth`, while the wired audio path is only implemented for `Line In`.
+
+## Current audio subsystem
+The repo now contains a real step-1 wired audio path for the Digilent Pmod I2S2.
+
+### Current behavior
+- The main ESP32-S3 is the only I2S clock master.
+- The wired path runs at 48 kHz, stereo, 24-bit samples in 32-bit slots, standard Philips I2S.
+- `Line In` uses a minimal passthrough path: Pmod ADC input -> ESP32 RX buffer -> ESP32 TX buffer -> Pmod DAC output.
+- Bluetooth audio transport is not implemented yet. The Bluetooth source is still a controller/UI placeholder for later work.
+- The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
+
+### Current repo mapping
+- `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
+- `src/managers/AudioManager.*`: audio task-facing control, passthrough servicing, input metering, and test tone handling
+- `src/App.*`: source sequencing, mute interlocks, standby/run behavior, and audio-task scheduling
+- `src/board_pins.h`: centralized Pmod I2S2 pin placeholders and board notes
+
+### Pmod I2S2 pin assumptions
+Current placeholder mapping for the bring-up build:
+- ESP32 `GPIO19` -> Pmod `1 D/A MCLK` and `7 A/D MCLK`
+- ESP32 `GPIO13` -> Pmod `2 D/A LRCK` and `8 A/D LRCK`
+- ESP32 `GPIO12` -> Pmod `3 D/A SCLK` and `9 A/D SCLK`
+- ESP32 `GPIO15` -> Pmod `4 D/A SDIN`
+- ESP32 `GPIO14` <- Pmod `10 A/D SDOUT`
+
+The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
+
+### Current diagnostics
+- The UI shows audio readiness, signal-present status, and a simple input peak meter.
+- The serial log reports the active audio configuration, first-live transitions, and low-rate control/debug events.
+- The screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ## Front-panel behavior
 The front-panel power path now lives outside the UI:
@@ -150,6 +181,7 @@ The front-panel LED policy is controller-owned:
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
+- a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - relay state debug is visible on screen
 - front-panel power button is implemented
 - front-panel indicator LED policy is implemented
@@ -164,10 +196,11 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Relay outputs, audio routing, Bluetooth transport, and thermal inputs are still partly placeholder-backed.
+- Relay outputs, full audio routing, Bluetooth audio transport, and thermal inputs are still partly placeholder-backed.
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is still a bring-up/status screen, not the final product UI.
 - The Bluetooth sidecar behavior is modeled, but not yet a finished transport/control integration.
+- Software mute, source routing, relay-coordinated audio transitions, and later DSP/volume work still need to be layered onto the now-working wired-audio foundation.
 
 ## Coding expectations
 - preserve working display and touch code

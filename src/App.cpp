@@ -140,6 +140,7 @@ bool App::initializeModules() {
         state_.frontPanel.powerButtonPressed = frontPanelSwitchManager_.powerButtonPressed();
         state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
         state_.audioReady = false;
+        state_.audioTestToneActive = false;
         state_.eqEnabled = settings.eqEnabled;
         state_.volumeDb = settings.volumeDb;
         state_.settings = settings;
@@ -150,57 +151,62 @@ bool App::initializeModules() {
 }
 
 bool App::createTasks() {
-    BaseType_t ok = xTaskCreate(
+    BaseType_t ok = xTaskCreatePinnedToCore(
         &App::supervisorTaskEntry,
         "supervisor_task",
         config::kSupervisorTaskStack,
         this,
         config::kSupervisorTaskPriority,
-        &supervisorTaskHandle_);
+        &supervisorTaskHandle_,
+        config::kSupervisorTaskCore);
     if (ok != pdPASS) {
         return false;
     }
 
-    ok = xTaskCreate(
+    ok = xTaskCreatePinnedToCore(
         &App::audioTaskEntry,
         "audio_task",
         config::kAudioTaskStack,
         this,
         config::kAudioTaskPriority,
-        &audioTaskHandle_);
+        &audioTaskHandle_,
+        config::kAudioTaskCore);
     if (ok != pdPASS) {
         return false;
     }
 
-    ok = xTaskCreate(
+    ok = xTaskCreatePinnedToCore(
         &App::uiTaskEntry,
         "ui_task",
         config::kUiTaskStack,
         this,
         config::kUiTaskPriority,
-        &uiTaskHandle_);
+        &uiTaskHandle_,
+        config::kUiTaskCore);
     if (ok != pdPASS) {
         return false;
     }
 
-    ok = xTaskCreate(
+    ok = xTaskCreatePinnedToCore(
         &App::btLinkTaskEntry,
         "btlink_task",
         config::kBtTaskStack,
         this,
         config::kBtTaskPriority,
-        &btLinkTaskHandle_);
+        &btLinkTaskHandle_,
+        config::kBtTaskCore);
     if (ok != pdPASS) {
         return false;
     }
 
-    ok = xTaskCreate(
+    ok = xTaskCreatePinnedToCore(
         &App::thermalTaskEntry,
         "thermal_task",
         config::kThermalTaskStack,
         this,
         config::kThermalTaskPriority,
-        &thermalTaskHandle_);
+        &thermalTaskHandle_,
+        config::kThermalTaskCore);
     if (ok != pdPASS) {
         return false;
     }
@@ -322,6 +328,7 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
 
     switch (event) {
         case FrontPanelEvent::PowerButtonPressed:
+            ESP_LOGI(TAG, "Front-panel event: pressed");
             frontPanelPowerLongPressTriggered_ = false;
             if (state_.powerState == PowerState::Run || state_.powerState == PowerState::Starting) {
                 frontPanelPowerHoldArmedForStandby_ = true;
@@ -334,6 +341,7 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
             break;
 
         case FrontPanelEvent::PowerButtonLongPress:
+            ESP_LOGI(TAG, "Front-panel event: long press");
             if (frontPanelPowerHoldArmedForStandby_) {
                 command.type = CommandType::GoStandby;
                 shouldDispatch = true;
@@ -344,6 +352,7 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
             break;
 
         case FrontPanelEvent::PowerButtonReleased:
+            ESP_LOGI(TAG, "Front-panel event: released");
             if (state_.powerState == PowerState::Run && !frontPanelPowerLongPressTriggered_) {
                 registerFrontPanelShortPressLocked(nowTicks, &settingsToSave, &shouldSaveSettings);
             }
@@ -371,6 +380,11 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
 }
 
 void App::audioTask() {
+    const TickType_t idleDelayTicks = []() -> TickType_t {
+        const TickType_t ticks = pdMS_TO_TICKS(config::kAudioIdleLoopMs);
+        return ticks > 0 ? ticks : 1;
+    }();
+
     for (;;) {
         const AppState snapshot = snapshotState();
         const AudioLoopEvent event = audioManager_.process(snapshot);
@@ -385,7 +399,18 @@ void App::audioTask() {
             (void)commandBus_.post(command, 0);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(config::kAudioLoopMs));
+        if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+            state_.audioSignalPresent = audioManager_.signalPresent();
+            state_.audioInputPeakPermille = audioManager_.inputPeakPermille();
+            state_.audioTestToneActive = audioManager_.testToneActive();
+            xSemaphoreGive(stateMutex_);
+        }
+
+        if (audioManager_.wantsRealtimeService()) {
+            taskYIELD();
+        } else {
+            vTaskDelay(idleDelayTicks);
+        }
     }
 }
 
@@ -464,7 +489,6 @@ void App::applySpeakerMuteState(const bool shouldMute) {
 void App::queueSourceSelection(const AudioSource source, const TickType_t nowTicks) {
     pendingSource_ = source;
 
-    audioManager_.stop();
     audioManager_.setSource(AudioSource::None);
 
     bool shouldMute = true;
@@ -611,13 +635,20 @@ void App::handleCommand(const Command& command) {
             break;
 
         case CommandType::SetSource: {
+            const AudioSource requestedSource = normalizeSelectableAudioSource(command.source);
+            if (!isSelectableAudioSource(command.source)) {
+                ESP_LOGW(TAG, "Ignoring inactive source selection request: %s", toString(command.source));
+                break;
+            }
+            ESP_LOGI(TAG, "UI/command source request -> %s", toString(requestedSource));
+
             bool shouldSwitchNow = false;
             bool deferUntilRun = false;
             PersistentSettings settings {};
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                state_.selectedSource = command.source;
-                if (command.source != AudioSource::None) {
-                    state_.settings.preferredSource = command.source;
+                state_.selectedSource = requestedSource;
+                if (requestedSource != AudioSource::None) {
+                    state_.settings.preferredSource = requestedSource;
                     settings = state_.settings;
                 }
                 shouldSwitchNow = (state_.powerState == PowerState::Run);
@@ -625,19 +656,20 @@ void App::handleCommand(const Command& command) {
                 xSemaphoreGive(stateMutex_);
             }
 
-            if (command.source != AudioSource::None) {
+            if (requestedSource != AudioSource::None) {
                 settingsManager_.markDirty(settings);
             }
 
             if (shouldSwitchNow) {
-                queueSourceSelection(command.source, xTaskGetTickCount());
+                queueSourceSelection(requestedSource, xTaskGetTickCount());
             } else if (deferUntilRun) {
-                pendingSource_ = command.source;
+                pendingSource_ = requestedSource;
             }
             break;
         }
 
         case CommandType::SetMuteState:
+            ESP_LOGI(TAG, "UI/command mute request");
             setMuteState(command.muteState);
             break;
 
@@ -678,7 +710,6 @@ void App::handleCommand(const Command& command) {
 
             applySpeakerMuteState(shouldMute);
             if (wasBtSource) {
-                audioManager_.stop();
                 audioManager_.setSource(AudioSource::Bluetooth);
             }
 
@@ -703,10 +734,22 @@ void App::handleCommand(const Command& command) {
                 bool shouldMute = true;
                 if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                     state_.audioReady = false;
+                    state_.audioTestToneActive = audioManager_.testToneActive();
                     shouldMute = updateMuteStateLocked();
                     xSemaphoreGive(stateMutex_);
                 }
                 applySpeakerMuteState(shouldMute);
+            }
+            break;
+
+        case CommandType::PlayAudioTestTone:
+            ESP_LOGI(TAG, "UI/command test-tone request");
+            if (!audioManager_.triggerTestTone()) {
+                ESP_LOGW(TAG, "Ignoring UI tone request because the Pmod audio path is not active");
+            }
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.audioTestToneActive = audioManager_.testToneActive();
+                xSemaphoreGive(stateMutex_);
             }
             break;
 
@@ -739,7 +782,6 @@ void App::transitionToRunning() {
     frontPanelPowerLongPressTriggered_ = false;
     resetFrontPanelPressSequenceLocked();
 
-    audioManager_.stop();
     audioManager_.setSource(AudioSource::None);
     pendingSource_ = snapshot.settings.preferredSource;
 
@@ -748,6 +790,7 @@ void App::transitionToRunning() {
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.powerState = PowerState::Starting;
         state_.audioReady = false;
+        state_.audioTestToneActive = false;
         state_.relay.ampEnabled = false;
         state_.relay.inrushEnabled = true;
         updateMuteStateLocked();
@@ -763,12 +806,18 @@ void App::transitionToStandby() {
     frontPanelPowerLongPressTriggered_ = false;
     resetFrontPanelPressSequenceLocked();
 
-    audioManager_.stop();
+    // Keep the wired I2S engine alive in standby so the Pmod clocks/data path
+    // stay in a known silent state from boot onward. That avoids the first
+    // post-start transition behaving differently from later source/standby
+    // cycles.
+    audioManager_.setSource(AudioSource::None);
+    audioManager_.start();
     applySpeakerMuteState(true);
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.powerState = PowerState::Standby;
         state_.audioReady = false;
+        state_.audioTestToneActive = false;
         updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
@@ -792,6 +841,11 @@ void App::setMuteState(const MuteState muteState) {
     }
 
     applySpeakerMuteState(shouldMuteRelay);
+    ESP_LOGI(TAG,
+             "Mute request -> %s (relay target=%d actual=%d)",
+             muteState == MuteState::Muted ? "Muted" : "Unmuted",
+             shouldMuteRelay ? 1 : 0,
+             relayManager_.speakerMuted() ? 1 : 0);
 }
 
 void App::setVolume(const float volumeDb) {
@@ -872,6 +926,7 @@ void App::enterFault(const FaultFlag flag, const char* reason) {
         state_.powerState = PowerState::Fault;
         state_.bluetooth.status = BluetoothStatus::Off;
         state_.audioReady = false;
+        state_.audioTestToneActive = false;
         state_.mute.state = state_.mute.userRequested ? MuteState::Muted : MuteState::AutoMuted;
         state_.fanState = FanState::ForcedOn;
         state_.faults.activeFlags |= toMask(flag);

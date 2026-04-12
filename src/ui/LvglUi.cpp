@@ -20,8 +20,8 @@ constexpr int kHeaderGap = 8;
 constexpr int kCardTop = 36;
 constexpr int kCardPadding = 10;
 constexpr int kButtonWidth = 78;
-constexpr int kButtonHeight = 44;
-constexpr int kButtonGap = 10;
+constexpr int kButtonHeight = 36;
+constexpr int kButtonGap = 8;
 constexpr int kButtonTopOffset = 16;
 constexpr int kButtonFooterGap = 10;
 constexpr int kStatusLineSpacing = 19;
@@ -149,6 +149,7 @@ void LvglUi::onSourceButtonClicked(lv_event_t* event) {
     if (self == nullptr) {
         return;
     }
+    ESP_LOGI(TAG, "LVGL source button clicked");
 
     Command command {};
     command.type = CommandType::SetSource;
@@ -162,12 +163,26 @@ void LvglUi::onMuteButtonClicked(lv_event_t* event) {
     if (self == nullptr) {
         return;
     }
+    ESP_LOGI(TAG, "LVGL mute button clicked (state=%s)", toString(self->lastState_.mute.state));
 
     Command command {};
     command.type = CommandType::SetMuteState;
-    command.muteState = self->lastState_.mute.userRequested ? MuteState::Unmuted : MuteState::Muted;
+    command.muteState = self->lastState_.mute.state == MuteState::Muted ? MuteState::Unmuted : MuteState::Muted;
     self->postCommand(command);
     self->recordUiAction("Mute");
+}
+
+void LvglUi::onToneButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+    ESP_LOGI(TAG, "LVGL tone button clicked");
+
+    Command command {};
+    command.type = CommandType::PlayAudioTestTone;
+    self->postCommand(command);
+    self->recordUiAction("Tone");
 }
 
 void LvglUi::incrementTick(void* userContext) {
@@ -235,7 +250,7 @@ bool LvglUi::createWidgets() {
     const int cardWidth = buttonColumnX - (kScreenMargin * 2);
     const int cardHeight = screenHeight - kCardTop - kScreenMargin;
     const int statusLabelWidth = cardWidth - (kCardPadding * 2);
-    const int buttonStackHeight = (kButtonHeight * 2) + kButtonGap;
+    const int buttonStackHeight = (kButtonHeight * 3) + (kButtonGap * 2);
     const int buttonTop = kCardTop + kButtonTopOffset;
     const int footerTop = buttonTop + buttonStackHeight + kButtonFooterGap;
 
@@ -276,40 +291,44 @@ bool LvglUi::createWidgets() {
     lv_obj_set_width(sourceLabel_, statusLabelWidth);
     lv_obj_align(sourceLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 1);
 
+    audioLabel_ = lv_label_create(statusCard);
+    lv_obj_set_width(audioLabel_, statusLabelWidth);
+    lv_obj_align(audioLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 2);
+
     volumeLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(volumeLabel_, statusLabelWidth);
-    lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 2);
+    lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 3);
 
     temperatureLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(temperatureLabel_, statusLabelWidth);
-    lv_obj_align(temperatureLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 3);
+    lv_obj_align(temperatureLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 4);
 
     btLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(btLabel_, statusLabelWidth);
-    lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 4);
+    lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 5);
 
     faultLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(faultLabel_, statusLabelWidth);
-    lv_obj_align(faultLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 5);
+    lv_obj_align(faultLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 6);
 
     relayLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(relayLabel_, statusLabelWidth);
-    lv_obj_align(relayLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 6);
+    lv_obj_align(relayLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
 
     frontPanelLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(frontPanelLabel_, statusLabelWidth);
-    lv_obj_align(frontPanelLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
+    lv_obj_align(frontPanelLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 8);
 
     touchLabel_ = lv_label_create(statusCard);
     lv_obj_set_width(touchLabel_, statusLabelWidth);
-    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 8);
+    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 9);
 
     lv_obj_t* sourceButton = lv_button_create(screen);
     lv_obj_set_size(sourceButton, kButtonWidth, kButtonHeight);
     lv_obj_align(sourceButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop);
     lv_obj_set_style_radius(sourceButton, 20, 0);
     lv_obj_set_style_shadow_width(sourceButton, 0, 0);
-    lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_CLICKED, this);
 
     lv_obj_t* sourceButtonLabel = lv_label_create(sourceButton);
     lv_label_set_text_static(sourceButtonLabel, "Source");
@@ -320,11 +339,23 @@ bool LvglUi::createWidgets() {
     lv_obj_align(muteButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + kButtonHeight + kButtonGap);
     lv_obj_set_style_radius(muteButton, 20, 0);
     lv_obj_set_style_shadow_width(muteButton, 0, 0);
-    lv_obj_add_event_cb(muteButton, &LvglUi::onMuteButtonClicked, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(muteButton, &LvglUi::onMuteButtonClicked, LV_EVENT_CLICKED, this);
 
     lv_obj_t* muteButtonLabel = lv_label_create(muteButton);
     lv_label_set_text_static(muteButtonLabel, "Mute");
     lv_obj_center(muteButtonLabel);
+
+    toneButton_ = lv_button_create(screen);
+    lv_obj_set_size(toneButton_, kButtonWidth, kButtonHeight);
+    lv_obj_align(
+        toneButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + ((kButtonHeight + kButtonGap) * 2));
+    lv_obj_set_style_radius(toneButton_, 20, 0);
+    lv_obj_set_style_shadow_width(toneButton_, 0, 0);
+    lv_obj_add_event_cb(toneButton_, &LvglUi::onToneButtonClicked, LV_EVENT_CLICKED, this);
+
+    toneButtonLabel_ = lv_label_create(toneButton_);
+    lv_label_set_text_static(toneButtonLabel_, "Tone 1s");
+    lv_obj_center(toneButtonLabel_);
 
     footerLabel_ = lv_label_create(screen);
     lv_label_set_text_static(footerLabel_, "UI\nactions\n0");
@@ -338,8 +369,9 @@ bool LvglUi::createWidgets() {
 }
 
 void LvglUi::updateStateLabels(const AppState& state) {
-    if (powerLabel_ == nullptr || sourceLabel_ == nullptr || volumeLabel_ == nullptr || temperatureLabel_ == nullptr ||
-        btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr || frontPanelLabel_ == nullptr) {
+    if (powerLabel_ == nullptr || sourceLabel_ == nullptr || audioLabel_ == nullptr || volumeLabel_ == nullptr ||
+        temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
+        frontPanelLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr) {
         return;
     }
 
@@ -350,6 +382,14 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text, sizeof(text), "Src: %s", toString(state.selectedSource));
     lv_label_set_text(sourceLabel_, text);
+
+    std::snprintf(text,
+                  sizeof(text),
+                  "Aud: %s Sig:%s Pk:%u%%",
+                  state.audioReady ? "ready" : "idle",
+                  state.audioSignalPresent ? "yes" : "no",
+                  static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U));
+    lv_label_set_text(audioLabel_, text);
 
     std::snprintf(
         text, sizeof(text), "Vol: %.1f dB  EQ:%s", static_cast<double>(state.volumeDb), state.eqEnabled ? "on" : "off");
@@ -409,6 +449,19 @@ void LvglUi::updateStateLabels(const AppState& state) {
                       : (state.frontPanel.powerButtonPressed ? "prs" : "idle"),
                   toString(state.frontPanel.powerLedMode));
     lv_label_set_text(frontPanelLabel_, text);
+
+    const bool toneAvailable =
+        state.powerState == PowerState::Run && state.selectedSource == AudioSource::LineIn1 && !state.faults.any();
+    if (toneAvailable && !state.audioTestToneActive) {
+        lv_obj_clear_state(toneButton_, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(toneButton_, LV_STATE_DISABLED);
+    }
+
+    lv_obj_set_style_bg_color(
+        toneButton_, state.audioTestToneActive ? lv_color_hex(0xD96C06) : lv_color_hex(0x3AA7D8), 0);
+    lv_obj_set_style_bg_opa(toneButton_, LV_OPA_COVER, 0);
+    lv_label_set_text(toneButtonLabel_, state.audioTestToneActive ? "Tone..." : "Tone 1s");
 }
 
 void LvglUi::postCommand(const Command& command) {
@@ -416,7 +469,10 @@ void LvglUi::postCommand(const Command& command) {
         return;
     }
 
-    (void)commandBus_->post(command, 0);
+    if (!commandBus_->post(command, 1)) {
+        ESP_LOGW(TAG, "Dropping UI command type %u because the command queue is full",
+                 static_cast<unsigned>(command.type));
+    }
 }
 
 void LvglUi::recordUiAction(const char* actionName) {
@@ -436,19 +492,15 @@ void LvglUi::recordUiAction(const char* actionName) {
 }
 
 AudioSource LvglUi::nextSelectableSource(const AudioSource source) const {
-    switch (source) {
-        case AudioSource::None:
-            return AudioSource::LineIn1;
+    switch (normalizeSelectableAudioSource(source)) {
         case AudioSource::Bluetooth:
             return AudioSource::LineIn1;
         case AudioSource::LineIn1:
-            return AudioSource::LineIn2;
+        case AudioSource::None:
         case AudioSource::LineIn2:
-            return AudioSource::LineIn3;
         case AudioSource::LineIn3:
-            return AudioSource::Bluetooth;
         default:
-            return AudioSource::LineIn1;
+            return AudioSource::Bluetooth;
     }
 }
 

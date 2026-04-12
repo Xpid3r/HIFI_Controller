@@ -157,6 +157,9 @@ struct AppState {
     RelaySummary relay {};
     FrontPanelState frontPanel {};
     bool audioReady {false};
+    bool audioSignalPresent {false};
+    uint16_t audioInputPeakPermille {0};
+    bool audioTestToneActive {false};
     bool eqEnabled {false};
     float volumeDb {-24.0f};
     PersistentSettings settings {};
@@ -173,6 +176,23 @@ inline bool isLineSource(const AudioSource source) {
         default:
             return false;
     }
+}
+
+inline bool isSelectableAudioSource(const AudioSource source) {
+    switch (source) {
+        case AudioSource::LineIn1:
+        case AudioSource::Bluetooth:
+            return true;
+        case AudioSource::None:
+        case AudioSource::LineIn2:
+        case AudioSource::LineIn3:
+        default:
+            return false;
+    }
+}
+
+inline AudioSource normalizeSelectableAudioSource(const AudioSource source) {
+    return isSelectableAudioSource(source) ? source : AudioSource::LineIn1;
 }
 
 inline const char* toString(const PowerState state) {
@@ -197,7 +217,7 @@ inline const char* toString(const AudioSource source) {
         case AudioSource::None:
             return "None";
         case AudioSource::LineIn1:
-            return "Line In 1";
+            return "Line In";
         case AudioSource::LineIn2:
             return "Line In 2";
         case AudioSource::LineIn3:

@@ -1,8 +1,12 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 
 #include "AppState.h"
+#include "audio/audio_i2s.h"
+#include "freertos/semphr.h"
 
 enum class AudioLoopEvent : uint8_t {
     None = 0,
@@ -18,17 +22,26 @@ public:
     void setSource(AudioSource source);
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
+    bool triggerTestTone();
     AudioLoopEvent process(const AppState& state);
+    [[nodiscard]] bool wantsRealtimeService() const;
+    [[nodiscard]] bool signalPresent() const;
+    [[nodiscard]] uint16_t inputPeakPermille() const;
+    [[nodiscard]] bool testToneActive() const;
 
     [[nodiscard]] bool psramAvailable() const;
     [[nodiscard]] std::size_t workingBufferBytes() const;
 
 private:
-    bool readLineIn();
-    bool readBluetoothIn();
-    void dspProcess();
-    void writeOutput();
-    void writeSilence();
+    bool lock() const;
+    void unlock() const;
+    void clearInputMeter();
+    void clearTestTone();
+    void fillTestToneBuffer(std::size_t bytesToWrite);
+    void fillSilentBuffer(std::size_t bytesToWrite);
+    void consumeTestToneFrames(std::size_t bytesWritten);
+    void updateInputMeter(uint16_t blockPeakPermille);
+    void maybeLogTransferWarning(esp_err_t transferErr);
 
     AudioSource activeSource_ {AudioSource::None};
     float volumeDb_ {-24.0f};
@@ -37,4 +50,14 @@ private:
     bool lastAudioValid_ {false};
     bool psramAvailable_ {false};
     std::size_t workingBufferBytes_ {0};
+    bool signalPresent_ {false};
+    uint16_t inputPeakPermille_ {0};
+    uint32_t rxTimeoutCount_ {0};
+    uint32_t lastDebugLogMs_ {0};
+    uint32_t testToneFramesRemaining_ {0};
+    float testTonePhaseRad_ {0.0f};
+    std::array<std::int32_t, config::kAudioTransferBlockBytes / sizeof(std::int32_t)> toneBuffer_ {};
+    std::array<std::int32_t, config::kAudioTransferBlockBytes / sizeof(std::int32_t)> silentBuffer_ {};
+    audio::AudioI2s lineI2s_ {};
+    mutable SemaphoreHandle_t mutex_ {nullptr};
 };

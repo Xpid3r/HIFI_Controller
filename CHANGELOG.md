@@ -4,6 +4,18 @@ This project is being developed incrementally on versioned branches.
 
 The entries below are reconstructed from git history for `0.1a` through `0.1e`, plus the current `0.1f` worktree changes before branching to `0.1g`.
 
+## 0.1g - 2026-04-12
+- Added the first working wired-audio subsystem for the Digilent Pmod I2S2 on the main ESP32-S3.
+- Added `src/audio/audio_i2s.*` for ESP-IDF standard-mode I2S bring-up at 48 kHz stereo, 24-bit samples in 32-bit slots, with the ESP32-S3 as master.
+- Added a minimal ADC-to-DAC passthrough path for `Line In` without Bluetooth audio, DSP, EQ, mixing, or resampling.
+- Kept the audio logic off the UI task by running streaming in the dedicated audio task.
+- Added centralized Pmod I2S2 pin documentation and placeholders for `MCLK`, `BCLK/SCLK`, `WS/LRCK`, `DIN`, and `DOUT`.
+- Added on-screen and serial audio diagnostics, including `audioReady`, signal-present status, and an input peak meter.
+- Added a touchscreen `Tone 1s` button for a short DAC test tone during bring-up.
+- Stabilized task interaction around audio start/stop, pinned the audio/control tasks to separate cores, and fixed several control-path glitches seen during source changes and standby transitions.
+- Changed the wired-audio path to stay clocked and output silence when inactive so source and standby transitions are more consistent.
+- Stabilized the first standby/source transition so the Pmod enters a known silent state from boot.
+
 ## 0.1f - 2026-04-11
 - Reworked the LVGL screen for landscape operation with a wide status card and a right-side button column.
 - Corrected display and touch orientation so touch coordinates match the rendered landscape UI.

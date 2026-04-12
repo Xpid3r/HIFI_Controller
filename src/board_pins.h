@@ -17,11 +17,44 @@ constexpr gpio_num_t kFanEnable = GPIO_NUM_8;
 constexpr gpio_num_t kBtStatusUartTx = GPIO_NUM_9;
 constexpr gpio_num_t kBtStatusUartRx = GPIO_NUM_10;
 
+// Pmod I2S2 wired-audio test path.
+//
+// Naming translation:
+//   - ESP-IDF `mclk` == Pmod `MCLK`
+//   - ESP-IDF `ws`   == Pmod `LRCK` / `LRCLK`
+//   - ESP-IDF `bclk` == Pmod `SCLK`
+//
+// Step 1 assumes the Digilent Pmod I2S2 line-in converter is strapped for SLV
+// mode so the ESP32-S3 is the only clock master.
+//
+// Digilent Pmod I2S2 J1 pin map:
+//   1  D/A MCLK   <- ESP32 `mclk`
+//   2  D/A LRCK   <- ESP32 `ws`
+//   3  D/A SCLK   <- ESP32 `bclk`
+//   4  D/A SDIN   <- ESP32 `dout`
+//   5  GND
+//   6  VCC
+//   7  A/D MCLK   <- ESP32 `mclk`
+//   8  A/D LRCK   <- ESP32 `ws`
+//   9  A/D SCLK   <- ESP32 `bclk`
+//   10 A/D SDOUT  -> ESP32 `din`
+//   11 GND
+//   12 VCC
+//
+// So the three ESP32 clock outputs must fan out to BOTH codec sides on the
+// module, while the data directions stay separate:
+//   - ESP32 I2S DOUT -> Pmod D/A SDIN
+//   - ESP32 I2S DIN  <- Pmod A/D SDOUT
+//
+// TODO: Verify these placeholder GPIOs against the final PCB netlist before
+// audio bring-up on hardware.
+constexpr gpio_num_t kI2S0Mclk = GPIO_NUM_19;
 constexpr gpio_num_t kI2S0Bclk = GPIO_NUM_12;
 constexpr gpio_num_t kI2S0Ws = GPIO_NUM_13;
 constexpr gpio_num_t kI2S0Din = GPIO_NUM_14;
 constexpr gpio_num_t kI2S0Dout = GPIO_NUM_15;
 
+// Reserved for a later, separate Bluetooth digital-audio input path.
 constexpr gpio_num_t kI2S1Bclk = GPIO_NUM_16;
 constexpr gpio_num_t kI2S1Ws = GPIO_NUM_17;
 constexpr gpio_num_t kI2S1Din = GPIO_NUM_18;

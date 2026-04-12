@@ -22,6 +22,7 @@ private:
     static void readTouch(lv_indev_t* indev, lv_indev_data_t* data);
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
+    static void onToneButtonClicked(lv_event_t* event);
     static void incrementTick(void* userContext);
 
     bool createDisplayDriver();
@@ -44,6 +45,7 @@ private:
     AppState lastState_ {};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};
+    lv_obj_t* audioLabel_ {nullptr};
     lv_obj_t* volumeLabel_ {nullptr};
     lv_obj_t* temperatureLabel_ {nullptr};
     lv_obj_t* btLabel_ {nullptr};
@@ -51,6 +53,8 @@ private:
     lv_obj_t* relayLabel_ {nullptr};
     lv_obj_t* frontPanelLabel_ {nullptr};
     lv_obj_t* touchLabel_ {nullptr};
+    lv_obj_t* toneButton_ {nullptr};
+    lv_obj_t* toneButtonLabel_ {nullptr};
     lv_obj_t* footerLabel_ {nullptr};
     uint16_t lastTouchX_ {0};
     uint16_t lastTouchY_ {0};

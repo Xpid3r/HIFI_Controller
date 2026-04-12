@@ -36,10 +36,14 @@ void UiManager::update(const AppState& state) {
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(2000)) {
         lastLogTick_ = now;
         ESP_LOGI(TAG,
-                 "UI state: power=%s source=%s mute=%s bt=%s fault=%u",
+                 "UI state: power=%s source=%s mute=%s rel_m=%d aud=%s sig=%s pk=%u%% bt=%s fault=%u",
                  toString(state.powerState),
                  toString(state.selectedSource),
                  toString(state.mute.state),
+                 state.relay.speakerMuted ? 1 : 0,
+                 state.audioReady ? "ready" : "idle",
+                 state.audioSignalPresent ? "yes" : "no",
+                 static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U),
                  toString(state.bluetooth.status),
                  static_cast<unsigned>(state.faults.activeFlags));
     }
