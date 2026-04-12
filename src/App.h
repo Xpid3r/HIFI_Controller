@@ -62,7 +62,8 @@ private:
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
     void enterFault(FaultFlag flag, const char* reason);
     void setRelaySequenceState(RelaySequenceState state, TickType_t nowTicks, uint32_t delayMs = 0);
-    [[nodiscard]] bool controllerForcesMute() const;
+    [[nodiscard]] bool controllerForcesRelayMuteLocked() const;
+    [[nodiscard]] bool controllerForcesSoftwareMuteLocked() const;
     bool updateMuteStateLocked();
     void applySpeakerMuteState(bool shouldMute);
 

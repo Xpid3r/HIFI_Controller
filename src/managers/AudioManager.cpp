@@ -162,6 +162,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     const bool shouldRunHardware = processingActive_;
     const bool shouldRunPassthrough =
         shouldRunHardware && state.powerState == PowerState::Run && sourceUsesPmodPassthrough(activeSource_);
+    const bool softwareMuted = state.mute.state != MuteState::Unmuted;
     if (!shouldRunHardware) {
         if (lineI2s_.isRunning()) {
             lineI2s_.stop();
@@ -191,10 +192,10 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
 
     const std::int32_t* txOverrideSamples = nullptr;
-    if (testToneFramesRemaining_ > 0) {
+    if (testToneFramesRemaining_ > 0 && !softwareMuted) {
         fillTestToneBuffer(config::kAudioTransferBlockBytes);
         txOverrideSamples = toneBuffer_.data();
-    } else if (!shouldRunPassthrough) {
+    } else if (softwareMuted || !shouldRunPassthrough) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
         txOverrideSamples = silentBuffer_.data();
     }
@@ -269,8 +270,11 @@ bool AudioManager::wantsRealtimeService() const {
     if (!lock()) {
         return false;
     }
-    const bool wants = processingActive_ && sourceUsesPmodPassthrough(activeSource_) && lineI2s_.isRunning() &&
-                       (lastAudioValid_ || testToneFramesRemaining_ > 0);
+    // Keep servicing the I2S engine whenever it is running, even if we are
+    // intentionally outputting silence. If we only stay "realtime" during live
+    // passthrough or a tone burst, the TX DMA can underrun in standby/Bluetooth
+    // silence modes and produce audible ticks or rattling.
+    const bool wants = processingActive_ && lineI2s_.isRunning();
     unlock();
     return wants;
 }

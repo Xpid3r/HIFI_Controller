@@ -451,7 +451,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
     lv_label_set_text(frontPanelLabel_, text);
 
     const bool toneAvailable =
-        state.powerState == PowerState::Run && state.selectedSource == AudioSource::LineIn1 && !state.faults.any();
+        state.powerState == PowerState::Run && state.selectedSource == AudioSource::LineIn1 && !state.faults.any() &&
+        state.mute.state == MuteState::Unmuted;
     if (toneAvailable && !state.audioTestToneActive) {
         lv_obj_clear_state(toneButton_, LV_STATE_DISABLED);
     } else {
