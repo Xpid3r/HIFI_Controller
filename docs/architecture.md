@@ -3,6 +3,7 @@
 ## Overview
 This project is an ESP32-based hi-fi controller with:
 - LVGL touchscreen HMI
+- a main control screen with a separate debug/status view
 - source selection
 - standby and mute sequencing
 - relay control
@@ -95,6 +96,7 @@ The current `AppState` covers:
 - power state
 - selected source
 - volume
+- audio clip warning state
 - mute state
 - relay state summary
 - up to 3 temperature readings
@@ -132,7 +134,7 @@ Current modeled sources:
 The source enum is already structured for later real routing work. The current `0.1g` UI flow intentionally cycles between `Line In` and `Bluetooth`, while the wired audio path is only implemented for `Line In`.
 
 ## Current audio subsystem
-The repo now contains a real step-1 wired audio path for the Digilent Pmod I2S2.
+The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S2 plus the first practical listening-level controls built on top of it.
 
 ### Current behavior
 - The main ESP32-S3 is the only I2S clock master.
@@ -140,11 +142,15 @@ The repo now contains a real step-1 wired audio path for the Digilent Pmod I2S2.
 - `Line In` uses a minimal passthrough path: Pmod ADC input -> ESP32 RX buffer -> ESP32 TX buffer -> Pmod DAC output.
 - Bluetooth audio transport is not implemented yet. The Bluetooth source is still a controller/UI placeholder for later work.
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
+- Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
+- The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
+- Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
+- A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 
 ### Current repo mapping
 - `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
-- `src/managers/AudioManager.*`: audio task-facing control, passthrough servicing, input metering, and test tone handling
-- `src/App.*`: source sequencing, mute interlocks, standby/run behavior, and audio-task scheduling
+- `src/managers/AudioManager.*`: audio task-facing control, passthrough servicing, metering, clip-event detection, and test tone handling
+- `src/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
 - `src/board_pins.h`: centralized Pmod I2S2 pin placeholders and board notes
 
 ### Pmod I2S2 pin assumptions
@@ -159,8 +165,9 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 
 ### Current diagnostics
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
-- The serial log reports the active audio configuration, first-live transitions, and low-rate control/debug events.
-- The screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
+- The main screen shows the current volume and `CLIP!` when the input stage is saturating.
+- The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
+- The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ## Front-panel behavior
 The front-panel power path now lives outside the UI:
@@ -178,10 +185,14 @@ The front-panel LED policy is controller-owned:
 - LVGL bring-up works
 - touchscreen works
 - display is running in landscape orientation
+- the main UI now presents a simplified control screen with a separate debug view
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
+- software mute now works independently from relay mute
+- the main volume slider is live, persisted, and now provides the complete listening-level range including positive gain
+- clip indication and automatic one-step clip backoff are implemented on the wired line-input path
 - relay state debug is visible on screen
 - front-panel power button is implemented
 - front-panel indicator LED policy is implemented
@@ -198,9 +209,9 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 ### Remaining gaps
 - Relay outputs, full audio routing, Bluetooth audio transport, and thermal inputs are still partly placeholder-backed.
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
-- The current screen is still a bring-up/status screen, not the final product UI.
+- The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar behavior is modeled, but not yet a finished transport/control integration.
-- Software mute, source routing, relay-coordinated audio transitions, and later DSP/volume work still need to be layered onto the now-working wired-audio foundation.
+- Final source routing beyond the current wired path, per-source calibration, Bluetooth audio transport, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 
 ## Coding expectations
 - preserve working display and touch code

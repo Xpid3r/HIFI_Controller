@@ -36,24 +36,11 @@ std::uint32_t gainDbToQ16(const float gainDb) {
 
 std::uint32_t volumeDbToGainQ16(const float volumeDb) {
     const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
-    if (clampedVolumeDb >= config::kVolumeMaxDb) {
-        return kUnityGainQ16;
-    }
-
     if (clampedVolumeDb <= config::kVolumeMinDb) {
         return 0;
     }
 
     return gainDbToQ16(clampedVolumeDb);
-}
-
-std::uint32_t lineInTrimDbToGainQ16(const float trimDb) {
-    return gainDbToQ16(std::clamp(trimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb));
-}
-
-std::uint32_t multiplyGainQ16(const std::uint32_t left, const std::uint32_t right) {
-    const std::uint64_t product = static_cast<std::uint64_t>(left) * static_cast<std::uint64_t>(right);
-    return static_cast<std::uint32_t>((product + 0x8000ULL) >> 16);
 }
 
 void packSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
@@ -173,14 +160,6 @@ void AudioManager::setVolumeDb(const float volumeDb) {
     unlock();
 }
 
-void AudioManager::setLineInTrimDb(const float trimDb) {
-    if (!lock()) {
-        return;
-    }
-    lineInTrimDb_ = std::clamp(trimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb);
-    unlock();
-}
-
 void AudioManager::setEqEnabled(const bool enabled) {
     if (!lock()) {
         return;
@@ -263,9 +242,6 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     } else if (softwareMuted || !shouldRunPassthrough) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
         txOverrideBytes = silentBuffer_.data();
-    }
-    if (shouldRunPassthrough && txOverrideBytes == nullptr) {
-        txGainQ16 = multiplyGainQ16(txGainQ16, lineInTrimDbToGainQ16(lineInTrimDb_));
     }
 
     std::size_t bytesTransferred = 0;

@@ -58,7 +58,6 @@ private:
     void commitPendingSourceSelection(TickType_t nowTicks);
     void setMuteState(MuteState muteState);
     void setVolume(float volumeDb);
-    void setLineInTrim(float trimDb);
     void setEqEnabled(bool enabled);
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
     void enterFault(FaultFlag flag, const char* reason);

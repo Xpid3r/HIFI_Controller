@@ -1,5 +1,6 @@
 #include "settings/SettingsManager.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "config.h"
@@ -12,7 +13,7 @@ constexpr const char* TAG = "SettingsManager";
 constexpr const char* kNamespace = "hifi_cfg";
 constexpr const char* kKeyPreferredSource = "pref_src";
 constexpr const char* kKeyVolumeTenthDb = "vol_tenth";
-constexpr const char* kKeyLineInTrimTenthDb = "lin_trim";
+constexpr const char* kKeyLegacyLineInTrimTenthDb = "lin_trim";
 constexpr const char* kKeyEqEnabled = "eq_en";
 constexpr const char* kKeyBrightness = "bright";
 constexpr const char* kKeyLightsEnabled = "lights";
@@ -76,11 +77,9 @@ PersistentSettings SettingsManager::loadSettings() {
                             kKeyVolumeTenthDb,
                             static_cast<int32_t>(config::kDefaultVolumeDb * 10.0f))) /
                         10.0f;
-    settings.lineInTrimDb = static_cast<float>(readI32OrDefault(
-                               handle,
-                               kKeyLineInTrimTenthDb,
-                               static_cast<int32_t>(config::kDefaultLineInTrimDb * 10.0f))) /
-                            10.0f;
+    const float legacyLineInTrimDb =
+        static_cast<float>(readI32OrDefault(handle, kKeyLegacyLineInTrimTenthDb, 0)) / 10.0f;
+    settings.volumeDb = std::clamp(settings.volumeDb + legacyLineInTrimDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     settings.eqEnabled = readU8OrDefault(handle, kKeyEqEnabled, config::kDefaultEqEnabled ? 1U : 0U) != 0U;
     settings.screenBrightness = readU8OrDefault(handle, kKeyBrightness, config::kDefaultScreenBrightness);
     settings.lightsEnabled = readU8OrDefault(handle, kKeyLightsEnabled, config::kDefaultLightsEnabled ? 1U : 0U) != 0U;
@@ -89,13 +88,18 @@ PersistentSettings SettingsManager::loadSettings() {
 
     pendingSettings_ = settings;
     ESP_LOGI(TAG,
-             "Loaded settings: preferred=%s volume=%.1f dB line_trim=%.1f dB eq=%d brightness=%u lights=%d",
+             "Loaded settings: preferred=%s volume=%.1f dB eq=%d brightness=%u lights=%d",
              toString(settings.preferredSource),
              static_cast<double>(settings.volumeDb),
-             static_cast<double>(settings.lineInTrimDb),
              settings.eqEnabled,
              settings.screenBrightness,
              settings.lightsEnabled);
+
+    if (legacyLineInTrimDb != 0.0f) {
+        ESP_LOGI(TAG,
+                 "Folded legacy input boost %.1f dB into main volume",
+                 static_cast<double>(legacyLineInTrimDb));
+    }
 
     return settings;
 }
@@ -117,7 +121,10 @@ esp_err_t SettingsManager::saveSettings(const PersistentSettings& settings) {
         err = nvs_set_i32(handle, kKeyVolumeTenthDb, static_cast<int32_t>(std::lround(settings.volumeDb * 10.0f)));
     }
     if (err == ESP_OK) {
-        err = nvs_set_i32(handle, kKeyLineInTrimTenthDb, static_cast<int32_t>(std::lround(settings.lineInTrimDb * 10.0f)));
+        const esp_err_t eraseErr = nvs_erase_key(handle, kKeyLegacyLineInTrimTenthDb);
+        if (eraseErr != ESP_OK && eraseErr != ESP_ERR_NVS_NOT_FOUND) {
+            err = eraseErr;
+        }
     }
     if (err == ESP_OK) {
         err = nvs_set_u8(handle, kKeyEqEnabled, settings.eqEnabled ? 1U : 0U);

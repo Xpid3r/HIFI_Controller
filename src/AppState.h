@@ -141,7 +141,6 @@ struct FrontPanelState {
 struct PersistentSettings {
     AudioSource preferredSource {AudioSource::LineIn1};
     float volumeDb {-24.0f};
-    float lineInTrimDb {0.0f};
     bool eqEnabled {false};
     uint8_t screenBrightness {80};
     bool lightsEnabled {true};
@@ -164,7 +163,6 @@ struct AppState {
     bool audioTestToneActive {false};
     bool eqEnabled {false};
     float volumeDb {-24.0f};
-    float lineInTrimDb {0.0f};
     PersistentSettings settings {};
 };
 

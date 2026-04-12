@@ -2,7 +2,18 @@
 
 This project is being developed incrementally on versioned branches.
 
-The entries below are reconstructed from git history for `0.1a` through `0.1e`, plus the current `0.1f` worktree changes before branching to `0.1g`.
+The entries below are reconstructed from git history for `0.1a` through `0.1h`.
+
+## 0.1h - 2026-04-12
+- Split mute handling into software mute and relay mute so the UI mute button now controls digital silence directly while the relay mute is reserved for boot, standby, source transitions, Bluetooth warmup, and fault cases.
+- Stabilized the wired audio startup path, source changes, and standby transitions so the Pmod I2S2 stays clocked in known silent states when inactive.
+- Added a main-screen control view with `Source`, `Mute`, `Debug`, and a live horizontal volume slider, while keeping the earlier dense diagnostics screen behind a debug panel.
+- Persisted the main listening volume in settings and wired it into the real audio path so both `Line In` passthrough and the `Tone 1s` DAC test tone follow the same gain control.
+- Extended the main volume range to `+12 dB` so the single slider now handles both normal attenuation and the extra gain needed for weaker line-level sources.
+- Folded the temporary line-input boost feature into the main volume path, including migration of any saved legacy input-boost setting into the main volume value.
+- Added clip indication on screen plus automatic one-step gain reduction on new line-input clip events, so the system backs itself away from clipping without repeatedly ratcheting down during the warning hold period.
+- Added live volume updates while dragging the slider, with throttling so the UI feels responsive without overloading the command path.
+- Cleaned up the temporary bring-up/debug logging around volume and clipping while keeping the useful periodic UI summary and rare fault-style warnings.
 
 ## 0.1g - 2026-04-12
 - Added the first working wired-audio subsystem for the Digilent Pmod I2S2 on the main ESP32-S3.

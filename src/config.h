@@ -11,11 +11,8 @@ constexpr std::size_t kCommandQueueLength = 16;
 
 constexpr float kDefaultVolumeDb = -24.0f;
 constexpr float kVolumeMinDb = -80.0f;
-constexpr float kVolumeMaxDb = 0.0f;
-constexpr float kDefaultLineInTrimDb = 0.0f;
-constexpr float kLineInTrimMinDb = 0.0f;
-constexpr float kLineInTrimMaxDb = 12.0f;
-constexpr float kLineInTrimStepDb = 1.0f;
+constexpr float kVolumeMaxDb = 12.0f;
+constexpr float kVolumeAutoReduceStepDb = 1.0f;
 constexpr uint8_t kDefaultScreenBrightness = 80;
 constexpr bool kDefaultEqEnabled = false;
 constexpr bool kDefaultLightsEnabled = true;

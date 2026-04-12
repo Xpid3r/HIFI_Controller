@@ -21,7 +21,6 @@ public:
     void stop();
     void setSource(AudioSource source);
     void setVolumeDb(float volumeDb);
-    void setLineInTrimDb(float trimDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
     AudioLoopEvent process(const AppState& state);
@@ -48,7 +47,6 @@ private:
 
     AudioSource activeSource_ {AudioSource::None};
     float volumeDb_ {config::kDefaultVolumeDb};
-    float lineInTrimDb_ {config::kDefaultLineInTrimDb};
     bool eqEnabled_ {false};
     bool processingActive_ {false};
     bool lastAudioValid_ {false};

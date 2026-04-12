@@ -31,8 +31,6 @@ private:
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
-    static void onTrimDownButtonClicked(lv_event_t* event);
-    static void onTrimUpButtonClicked(lv_event_t* event);
     static void incrementTick(void* userContext);
 
     bool createDisplayDriver();
@@ -64,9 +62,6 @@ private:
     lv_obj_t* mainBtLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};
     lv_obj_t* mainVolumeSlider_ {nullptr};
-    lv_obj_t* mainTrimLabel_ {nullptr};
-    lv_obj_t* mainTrimDownButton_ {nullptr};
-    lv_obj_t* mainTrimUpButton_ {nullptr};
     lv_obj_t* mainMuteButton_ {nullptr};
     lv_obj_t* mainMuteButtonLabel_ {nullptr};
     lv_obj_t* debugPanel_ {nullptr};
@@ -84,9 +79,11 @@ private:
     lv_obj_t* toneButtonLabel_ {nullptr};
     lv_obj_t* footerLabel_ {nullptr};
     float volumePreviewDb_ {-24.0f};
+    float lastVolumeCommandDb_ {-24.0f};
     View activeView_ {View::Main};
     uint16_t lastTouchX_ {0};
     uint16_t lastTouchY_ {0};
+    uint32_t lastVolumeCommandMs_ {0};
     uint32_t uiActionCount_ {0};
     bool touchPressed_ {false};
     bool volumePreviewActive_ {false};
