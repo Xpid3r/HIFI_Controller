@@ -15,6 +15,10 @@ constexpr std::int32_t kAudioMaxSample24 = 0x7FFFFF;
 constexpr std::size_t kPackedSampleBytes = config::kAudioSampleBits / 8U;
 constexpr i2s_mclk_multiple_t kAudioMclkMultiple =
     (config::kAudioSlotBits == 32U) ? I2S_MCLK_MULTIPLE_256 : I2S_MCLK_MULTIPLE_384;
+constexpr uint16_t kAlignmentProbeBlocks = 64;
+constexpr uint16_t kAlignmentProbePeakPermille = 30;
+constexpr std::size_t kAlignmentProbeMinNonZeroSamples = 64;
+constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 
 esp_err_t logI2sError(const char* const step, const esp_err_t err) {
     if (err != ESP_OK) {
@@ -54,13 +58,19 @@ std::uint16_t magnitudeToPermille(std::uint32_t magnitude) {
     return static_cast<std::uint16_t>((magnitude * 1000U + (kAudioFullScale24 / 2U)) / kAudioFullScale24);
 }
 
-std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint32_t gainQ16) {
+std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint32_t gainQ16, bool* const clipped) {
     const std::int64_t product = static_cast<std::int64_t>(sample24) * static_cast<std::int64_t>(gainQ16);
     std::int64_t scaledSample24 = product >= 0 ? ((product + 0x8000LL) >> 16) : ((product - 0x8000LL) >> 16);
     if (scaledSample24 > kAudioMaxSample24) {
         scaledSample24 = kAudioMaxSample24;
+        if (clipped != nullptr) {
+            *clipped = true;
+        }
     } else if (scaledSample24 < kAudioMinSample24) {
         scaledSample24 = kAudioMinSample24;
+        if (clipped != nullptr) {
+            *clipped = true;
+        }
     }
     return static_cast<std::int32_t>(scaledSample24);
 }
@@ -78,6 +88,42 @@ std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes, const std::
     }
 
     return magnitudeToPermille(peakSample);
+}
+
+bool shouldApplyStartupRxShift(const std::uint8_t* const bytes, const std::size_t bytesRead) {
+    const std::size_t sampleCount = bytesRead / kPackedSampleBytes;
+    if (sampleCount == 0) {
+        return false;
+    }
+
+    std::size_t nonZeroSampleCount = 0;
+    std::size_t evenNonZeroSampleCount = 0;
+    std::uint32_t peakSample = 0;
+    for (std::size_t index = 0; index < sampleCount; ++index) {
+        const std::int32_t sample24 = signExtend24(unpackSample24(bytes + (index * kPackedSampleBytes)));
+        if (sample24 == 0) {
+            continue;
+        }
+
+        nonZeroSampleCount += 1;
+        if ((sample24 & 0x1) == 0) {
+            evenNonZeroSampleCount += 1;
+        }
+
+        const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
+        if (magnitude > peakSample) {
+            peakSample = magnitude;
+        }
+    }
+
+    if (nonZeroSampleCount < kAlignmentProbeMinNonZeroSamples ||
+        magnitudeToPermille(peakSample) < kAlignmentProbePeakPermille) {
+        return false;
+    }
+
+    const std::uint32_t evenPermille =
+        static_cast<std::uint32_t>((evenNonZeroSampleCount * 1000U) / nonZeroSampleCount);
+    return evenPermille >= kAlignmentProbeMostlyEvenPermille;
 }
 
 }  // namespace
@@ -123,6 +169,8 @@ bool AudioI2s::start() {
     }
 
     running_ = true;
+    rxShiftRightBits_ = 0;
+    alignmentProbeBlocksRemaining_ = kAlignmentProbeBlocks;
     ESP_LOGI(TAG,
              "Started Pmod I2S2 passthrough: %u Hz stereo, %u-bit samples in %u-bit slots, DMA %ux%u frames (%u bytes)",
              config::kAudioSampleRateHz,
@@ -160,12 +208,16 @@ bool AudioI2s::isRunning() const {
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                      std::uint16_t* const rxPeakPermille,
                                      const std::uint8_t* const txOverrideBytes,
-                                     const std::uint32_t txGainQ16) {
+                                     const std::uint32_t txGainQ16,
+                                     bool* const txClipped) {
     if (bytesTransferred != nullptr) {
         *bytesTransferred = 0;
     }
     if (rxPeakPermille != nullptr) {
         *rxPeakPermille = 0;
+    }
+    if (txClipped != nullptr) {
+        *txClipped = false;
     }
 
     if (!running_ || txHandle_ == nullptr || rxHandle_ == nullptr) {
@@ -186,21 +238,46 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     }
 
     if (rxPeakPermille != nullptr) {
-        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead);
+        *rxPeakPermille = 0;
+    }
+
+    if (alignmentProbeBlocksRemaining_ > 0) {
+        alignmentProbeBlocksRemaining_ -= 1;
+        if (rxShiftRightBits_ == 0 && shouldApplyStartupRxShift(transferBuffer_.data(), bytesRead)) {
+            rxShiftRightBits_ = 1;
+            ESP_LOGW(TAG, "Detected startup RX 1-bit framing slip; applying corrective right shift");
+        }
     }
 
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
-    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16) {
+    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0) {
+        std::uint32_t correctedPeakSample = 0;
+        bool clipped = false;
         const std::size_t sampleCount = bytesRead / kPackedSampleBytes;
         for (std::size_t index = 0; index < sampleCount; ++index) {
             const std::size_t offset = index * kPackedSampleBytes;
             std::int32_t sample24 = signExtend24(unpackSample24(txBytes + offset));
+            if (rxShiftRightBits_ != 0) {
+                sample24 >>= rxShiftRightBits_;
+            }
+            const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
+            if (magnitude > correctedPeakSample) {
+                correctedPeakSample = magnitude;
+            }
             if (txGainQ16 != kUnityGainQ16) {
-                sample24 = applyGainQ16ToSample24(sample24, txGainQ16);
+                sample24 = applyGainQ16ToSample24(sample24, txGainQ16, &clipped);
             }
             packSample24(txBuffer_.data() + offset, sample24);
         }
         txBytes = txBuffer_.data();
+        if (rxPeakPermille != nullptr) {
+            *rxPeakPermille = magnitudeToPermille(correctedPeakSample);
+        }
+        if (txClipped != nullptr) {
+            *txClipped = clipped;
+        }
+    } else if (rxPeakPermille != nullptr) {
+        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead);
     }
 
     std::size_t totalBytesWritten = 0;

@@ -28,6 +28,12 @@ bool sourceUsesPmodPassthrough(const AudioSource source) {
     return source == AudioSource::LineIn1;
 }
 
+std::uint32_t gainDbToQ16(const float gainDb) {
+    const float gainLinear = std::pow(10.0f, gainDb / 20.0f);
+    const float gainQ16 = gainLinear * static_cast<float>(kUnityGainQ16);
+    return static_cast<std::uint32_t>(std::max<long>(0L, std::lround(gainQ16)));
+}
+
 std::uint32_t volumeDbToGainQ16(const float volumeDb) {
     const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     if (clampedVolumeDb >= config::kVolumeMaxDb) {
@@ -38,9 +44,16 @@ std::uint32_t volumeDbToGainQ16(const float volumeDb) {
         return 0;
     }
 
-    const float gainLinear = std::pow(10.0f, clampedVolumeDb / 20.0f);
-    const float gainQ16 = gainLinear * static_cast<float>(kUnityGainQ16);
-    return static_cast<std::uint32_t>(std::clamp(std::lround(gainQ16), 0L, static_cast<long>(kUnityGainQ16)));
+    return gainDbToQ16(clampedVolumeDb);
+}
+
+std::uint32_t lineInTrimDbToGainQ16(const float trimDb) {
+    return gainDbToQ16(std::clamp(trimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb));
+}
+
+std::uint32_t multiplyGainQ16(const std::uint32_t left, const std::uint32_t right) {
+    const std::uint64_t product = static_cast<std::uint64_t>(left) * static_cast<std::uint64_t>(right);
+    return static_cast<std::uint32_t>((product + 0x8000ULL) >> 16);
 }
 
 void packSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
@@ -78,6 +91,9 @@ bool AudioManager::init() {
     workingBufferBytes_ = config::kAudioTransferBlockBytes;
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
+    clipWarningBlocksRemaining_ = 0;
+    clipEventCount_ = 0;
+    actualClipActive_ = false;
     clearInputMeter();
     clearTestTone();
     silentBuffer_.fill(0);
@@ -114,6 +130,8 @@ void AudioManager::start() {
         // are still muted. This keeps the first user-audible start consistent
         // across cold boots without affecting later source changes.
         startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
+        clipWarningBlocksRemaining_ = 0;
+        actualClipActive_ = false;
         lastAudioValid_ = false;
         clearInputMeter();
     }
@@ -130,6 +148,8 @@ void AudioManager::stop() {
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
     startupPrimeBlocksRemaining_ = 0;
+    clipWarningBlocksRemaining_ = 0;
+    actualClipActive_ = false;
     clearInputMeter();
     clearTestTone();
     lineI2s_.stop();
@@ -142,7 +162,6 @@ void AudioManager::setSource(const AudioSource source) {
     }
 
     activeSource_ = source;
-    ESP_LOGI(TAG, "Active source -> %s", toString(source));
     unlock();
 }
 
@@ -151,6 +170,14 @@ void AudioManager::setVolumeDb(const float volumeDb) {
         return;
     }
     volumeDb_ = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    unlock();
+}
+
+void AudioManager::setLineInTrimDb(const float trimDb) {
+    if (!lock()) {
+        return;
+    }
+    lineInTrimDb_ = std::clamp(trimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb);
     unlock();
 }
 
@@ -199,6 +226,8 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         }
         rxTimeoutCount_ = 0;
         lastDebugLogMs_ = 0;
+        clipWarningBlocksRemaining_ = 0;
+        actualClipActive_ = false;
         clearInputMeter();
         clearTestTone();
         if (lastAudioValid_) {
@@ -211,6 +240,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
 
     if (!lineI2s_.isRunning() && !lineI2s_.start()) {
+        actualClipActive_ = false;
         clearInputMeter();
         if (lastAudioValid_) {
             lastAudioValid_ = false;
@@ -223,7 +253,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
 
     const bool primingStartup = startupPrimeBlocksRemaining_ > 0;
     const std::uint8_t* txOverrideBytes = nullptr;
-    const std::uint32_t txGainQ16 = volumeDbToGainQ16(volumeDb_);
+    std::uint32_t txGainQ16 = volumeDbToGainQ16(volumeDb_);
     if (primingStartup) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
         txOverrideBytes = silentBuffer_.data();
@@ -234,12 +264,17 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
         txOverrideBytes = silentBuffer_.data();
     }
+    if (shouldRunPassthrough && txOverrideBytes == nullptr) {
+        txGainQ16 = multiplyGainQ16(txGainQ16, lineInTrimDbToGainQ16(lineInTrimDb_));
+    }
 
     std::size_t bytesTransferred = 0;
     uint16_t blockPeakPermille = 0;
+    bool txClipped = false;
     const esp_err_t transferErr =
-        lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideBytes, txGainQ16);
+        lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideBytes, txGainQ16, &txClipped);
     if (transferErr != ESP_OK) {
+        actualClipActive_ = false;
         if (transferErr == ESP_ERR_TIMEOUT) {
             rxTimeoutCount_ += 1;
         }
@@ -259,6 +294,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
 
     if (bytesTransferred == 0) {
+        actualClipActive_ = false;
         clearInputMeter();
         if (lastAudioValid_) {
             lastAudioValid_ = false;
@@ -271,6 +307,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
 
     if (primingStartup) {
         startupPrimeBlocksRemaining_ -= 1;
+        actualClipActive_ = false;
         clearInputMeter();
         lastAudioValid_ = false;
         unlock();
@@ -282,12 +319,25 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     } else {
         clearInputMeter();
     }
+    const bool actualClipDetected =
+        shouldRunPassthrough && (blockPeakPermille >= config::kAudioClipInputThresholdPermille || txClipped);
+    if (actualClipDetected && !actualClipActive_) {
+        clipEventCount_ += 1;
+    }
+    actualClipActive_ = actualClipDetected;
+
+    if (actualClipDetected) {
+        clipWarningBlocksRemaining_ = config::kAudioClipHoldBlocks;
+    } else if (clipWarningBlocksRemaining_ > 0) {
+        clipWarningBlocksRemaining_ -= 1;
+    }
     rxTimeoutCount_ = 0;
     if (testToneFramesRemaining_ > 0) {
         consumeTestToneFrames(bytesTransferred);
     }
 
     if (!shouldRunPassthrough) {
+        actualClipActive_ = false;
         if (lastAudioValid_) {
             lastAudioValid_ = false;
             unlock();
@@ -348,6 +398,24 @@ bool AudioManager::testToneActive() const {
     const bool active = testToneFramesRemaining_ > 0;
     unlock();
     return active;
+}
+
+bool AudioManager::clipWarningActive() const {
+    if (!lock()) {
+        return false;
+    }
+    const bool active = clipWarningBlocksRemaining_ > 0;
+    unlock();
+    return active;
+}
+
+uint32_t AudioManager::clipEventCount() const {
+    if (!lock()) {
+        return 0;
+    }
+    const uint32_t count = clipEventCount_;
+    unlock();
+    return count;
 }
 
 bool AudioManager::psramAvailable() const {

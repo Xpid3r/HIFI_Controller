@@ -21,12 +21,15 @@ public:
     void stop();
     void setSource(AudioSource source);
     void setVolumeDb(float volumeDb);
+    void setLineInTrimDb(float trimDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
     AudioLoopEvent process(const AppState& state);
     [[nodiscard]] bool wantsRealtimeService() const;
     [[nodiscard]] bool signalPresent() const;
     [[nodiscard]] uint16_t inputPeakPermille() const;
+    [[nodiscard]] bool clipWarningActive() const;
+    [[nodiscard]] uint32_t clipEventCount() const;
     [[nodiscard]] bool testToneActive() const;
 
     [[nodiscard]] bool psramAvailable() const;
@@ -45,6 +48,7 @@ private:
 
     AudioSource activeSource_ {AudioSource::None};
     float volumeDb_ {config::kDefaultVolumeDb};
+    float lineInTrimDb_ {config::kDefaultLineInTrimDb};
     bool eqEnabled_ {false};
     bool processingActive_ {false};
     bool lastAudioValid_ {false};
@@ -52,6 +56,9 @@ private:
     std::size_t workingBufferBytes_ {0};
     bool signalPresent_ {false};
     uint16_t inputPeakPermille_ {0};
+    uint32_t clipWarningBlocksRemaining_ {0};
+    uint32_t clipEventCount_ {0};
+    bool actualClipActive_ {false};
     uint32_t rxTimeoutCount_ {0};
     uint32_t lastDebugLogMs_ {0};
     uint32_t startupPrimeBlocksRemaining_ {0};

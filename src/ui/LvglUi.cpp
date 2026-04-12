@@ -29,11 +29,14 @@ constexpr int kButtonGap = 8;
 constexpr int kButtonTopOffset = 16;
 constexpr int kButtonFooterGap = 10;
 constexpr int kStatusLineSpacing = 19;
-constexpr int kMainStatusLineSpacing = 24;
-constexpr int kMainButtonHeight = 36;
+constexpr int kMainStatusLineSpacing = 20;
+constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
-constexpr int kMainSliderHeight = 14;
+constexpr int kMainSliderHeight = 12;
 constexpr int kMainSliderInset = 4;
+constexpr int kMainTrimButtonWidth = 58;
+constexpr int kMainTrimButtonHeight = 24;
+constexpr int kMainTrimButtonTop = 166;
 
 bool floatEquals(const float left, const float right) {
     return left == right || (std::isnan(left) && std::isnan(right));
@@ -59,8 +62,10 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.frontPanel.powerButtonPressed == right.frontPanel.powerButtonPressed &&
            left.frontPanel.powerLedMode == right.frontPanel.powerLedMode && left.audioReady == right.audioReady &&
            left.audioSignalPresent == right.audioSignalPresent &&
-           left.audioInputPeakPermille == right.audioInputPeakPermille && left.audioTestToneActive == right.audioTestToneActive &&
-           left.eqEnabled == right.eqEnabled && floatEquals(left.volumeDb, right.volumeDb);
+           left.audioInputPeakPermille == right.audioInputPeakPermille &&
+           left.audioClipWarning == right.audioClipWarning &&
+           left.audioTestToneActive == right.audioTestToneActive && left.eqEnabled == right.eqEnabled &&
+           floatEquals(left.volumeDb, right.volumeDb) && floatEquals(left.lineInTrimDb, right.lineInTrimDb);
 }
 
 void setLabelTextIfChanged(lv_obj_t* const label, const char* const text) {
@@ -215,7 +220,6 @@ void LvglUi::onSourceButtonClicked(lv_event_t* event) {
     if (self == nullptr) {
         return;
     }
-    ESP_LOGI(TAG, "LVGL source button clicked");
 
     Command command {};
     command.type = CommandType::SetSource;
@@ -229,7 +233,6 @@ void LvglUi::onMuteButtonClicked(lv_event_t* event) {
     if (self == nullptr) {
         return;
     }
-    ESP_LOGI(TAG, "LVGL mute button clicked (state=%s)", toString(self->lastState_.mute.state));
 
     Command command {};
     command.type = CommandType::SetMuteState;
@@ -243,7 +246,6 @@ void LvglUi::onToneButtonClicked(lv_event_t* event) {
     if (self == nullptr) {
         return;
     }
-    ESP_LOGI(TAG, "LVGL tone button clicked");
 
     Command command {};
     command.type = CommandType::PlayAudioTestTone;
@@ -293,6 +295,32 @@ void LvglUi::onVolumeSliderEvent(lv_event_t* event) {
         self->postCommand(command);
         self->recordUiAction("Volume");
     }
+}
+
+void LvglUi::onTrimDownButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetLineInTrim;
+    command.lineInTrimDb = std::max(config::kLineInTrimMinDb, self->lastState_.lineInTrimDb - config::kLineInTrimStepDb);
+    self->postCommand(command);
+    self->recordUiAction("Trim-");
+}
+
+void LvglUi::onTrimUpButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetLineInTrim;
+    command.lineInTrimDb = std::min(config::kLineInTrimMaxDb, self->lastState_.lineInTrimDb + config::kLineInTrimStepDb);
+    self->postCommand(command);
+    self->recordUiAction("Trim+");
 }
 
 void LvglUi::incrementTick(void* userContext) {
@@ -360,9 +388,12 @@ bool LvglUi::createWidgets() {
     const int cardHeight = screenHeight - kCardTop - kScreenMargin;
     const int statusLabelWidth = cardWidth - (kCardPadding * 2);
     const int mainButtonWidth = (statusLabelWidth - (kMainButtonGap * 2)) / 3;
-    const int mainButtonRowTop = 78;
-    const int mainVolumeLabelTop = 126;
-    const int mainVolumeSliderTop = 150;
+    const int mainButtonRowTop = 66;
+    const int mainVolumeLabelTop = 106;
+    const int mainVolumeSliderTop = 128;
+    const int mainTrimLabelTop = 148;
+    const int mainTrimDownButtonX = 0;
+    const int mainTrimUpButtonX = statusLabelWidth - kMainTrimButtonWidth;
     const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
     const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
     const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
@@ -424,6 +455,10 @@ bool LvglUi::createWidgets() {
     lv_obj_set_width(mainBtLabel_, statusLabelWidth);
     lv_obj_align(mainBtLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 2);
 
+    mainTrimLabel_ = lv_label_create(mainCard);
+    lv_obj_set_width(mainTrimLabel_, statusLabelWidth);
+    lv_obj_align(mainTrimLabel_, LV_ALIGN_TOP_LEFT, 0, mainTrimLabelTop);
+
     lv_obj_t* sourceButton = lv_button_create(mainCard);
     lv_obj_set_size(sourceButton, mainButtonWidth, kMainButtonHeight);
     lv_obj_align(sourceButton, LV_ALIGN_TOP_LEFT, 0, mainButtonRowTop);
@@ -468,6 +503,28 @@ bool LvglUi::createWidgets() {
     lv_slider_set_range(mainVolumeSlider_, 0, 100);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_VALUE_CHANGED, this);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_RELEASED, this);
+
+    mainTrimDownButton_ = lv_button_create(mainCard);
+    lv_obj_set_size(mainTrimDownButton_, kMainTrimButtonWidth, kMainTrimButtonHeight);
+    lv_obj_align(mainTrimDownButton_, LV_ALIGN_TOP_LEFT, mainTrimDownButtonX, kMainTrimButtonTop);
+    lv_obj_set_style_radius(mainTrimDownButton_, 16, 0);
+    lv_obj_set_style_shadow_width(mainTrimDownButton_, 0, 0);
+    lv_obj_add_event_cb(mainTrimDownButton_, &LvglUi::onTrimDownButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* trimDownLabel = lv_label_create(mainTrimDownButton_);
+    lv_label_set_text_static(trimDownLabel, "Boost -");
+    lv_obj_center(trimDownLabel);
+
+    mainTrimUpButton_ = lv_button_create(mainCard);
+    lv_obj_set_size(mainTrimUpButton_, kMainTrimButtonWidth, kMainTrimButtonHeight);
+    lv_obj_align(mainTrimUpButton_, LV_ALIGN_TOP_LEFT, mainTrimUpButtonX, kMainTrimButtonTop);
+    lv_obj_set_style_radius(mainTrimUpButton_, 16, 0);
+    lv_obj_set_style_shadow_width(mainTrimUpButton_, 0, 0);
+    lv_obj_add_event_cb(mainTrimUpButton_, &LvglUi::onTrimUpButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* trimUpLabel = lv_label_create(mainTrimUpButton_);
+    lv_label_set_text_static(trimUpLabel, "Boost +");
+    lv_obj_center(trimUpLabel);
 
     debugPanel_ = lv_obj_create(screen);
     lv_obj_set_size(debugPanel_, screenWidth, screenHeight);
@@ -662,7 +719,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
         temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
         frontPanelLabel_ == nullptr || touchLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr ||
         mainStatusLabel_ == nullptr || mainAudioLabel_ == nullptr || mainBtLabel_ == nullptr ||
-        mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr || mainMuteButtonLabel_ == nullptr) {
+        mainVolumeLabel_ == nullptr || mainTrimLabel_ == nullptr || mainTrimDownButton_ == nullptr ||
+        mainTrimUpButton_ == nullptr || mainMuteButton_ == nullptr || mainMuteButtonLabel_ == nullptr) {
         return;
     }
 
@@ -691,6 +749,27 @@ void LvglUi::updateStateLabels(const AppState& state) {
     }
     refreshMainVolumeLabel();
 
+    std::snprintf(text,
+                  sizeof(text),
+                  "Input boost: +%.1f dB%s",
+                  static_cast<double>(state.lineInTrimDb),
+                  state.audioClipWarning ? "   CLIP!" : "");
+    setLabelTextIfChanged(mainTrimLabel_, text);
+    lv_obj_set_style_text_color(mainTrimLabel_, state.audioClipWarning ? lv_color_hex(0xF66E5B) : lv_color_hex(0xD3DEE8), 0);
+
+    const bool trimCanDecrease = state.lineInTrimDb > config::kLineInTrimMinDb;
+    const bool trimCanIncrease = state.lineInTrimDb < config::kLineInTrimMaxDb;
+    if (trimCanDecrease) {
+        lv_obj_clear_state(mainTrimDownButton_, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(mainTrimDownButton_, LV_STATE_DISABLED);
+    }
+    if (trimCanIncrease) {
+        lv_obj_clear_state(mainTrimUpButton_, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(mainTrimUpButton_, LV_STATE_DISABLED);
+    }
+
     const bool manualMuted = state.mute.state == MuteState::Muted;
     setLabelTextIfChanged(mainMuteButtonLabel_, manualMuted ? "Unmute" : "Mute");
     lv_obj_set_style_bg_color(mainMuteButton_, manualMuted ? lv_color_hex(0xA63B2E) : lv_color_hex(0x3AA7D8), 0);
@@ -710,8 +789,12 @@ void LvglUi::updateStateLabels(const AppState& state) {
                   static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U));
     setLabelTextIfChanged(audioLabel_, text);
 
-    std::snprintf(
-        text, sizeof(text), "Vol: %.1f dB  EQ:%s", static_cast<double>(state.volumeDb), state.eqEnabled ? "on" : "off");
+    std::snprintf(text,
+                  sizeof(text),
+                  "Vol: %.1f dB  Trim:+%.1f dB%s",
+                  static_cast<double>(state.volumeDb),
+                  static_cast<double>(state.lineInTrimDb),
+                  state.audioClipWarning ? " CLIP" : "");
     setLabelTextIfChanged(volumeLabel_, text);
 
     const auto& sensors = state.temperatures.sensors;

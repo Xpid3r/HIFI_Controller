@@ -31,6 +31,8 @@ private:
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
+    static void onTrimDownButtonClicked(lv_event_t* event);
+    static void onTrimUpButtonClicked(lv_event_t* event);
     static void incrementTick(void* userContext);
 
     bool createDisplayDriver();
@@ -62,6 +64,9 @@ private:
     lv_obj_t* mainBtLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};
     lv_obj_t* mainVolumeSlider_ {nullptr};
+    lv_obj_t* mainTrimLabel_ {nullptr};
+    lv_obj_t* mainTrimDownButton_ {nullptr};
+    lv_obj_t* mainTrimUpButton_ {nullptr};
     lv_obj_t* mainMuteButton_ {nullptr};
     lv_obj_t* mainMuteButtonLabel_ {nullptr};
     lv_obj_t* debugPanel_ {nullptr};

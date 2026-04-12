@@ -97,12 +97,14 @@ bool App::initializeModules() {
 
     PersistentSettings settings = settingsManager_.loadSettings();
     settings.volumeDb = std::clamp(settings.volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    settings.lineInTrimDb = std::clamp(settings.lineInTrimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb);
 
     if (!audioManager_.init()) {
         return false;
     }
     audioManager_.setSource(AudioSource::None);
     audioManager_.setVolumeDb(settings.volumeDb);
+    audioManager_.setLineInTrimDb(settings.lineInTrimDb);
     audioManager_.setEqEnabled(settings.eqEnabled);
 
     if (!thermalManager_.init()) {
@@ -141,9 +143,11 @@ bool App::initializeModules() {
         state_.frontPanel.powerButtonPressed = frontPanelSwitchManager_.powerButtonPressed();
         state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
         state_.audioReady = false;
+        state_.audioClipWarning = false;
         state_.audioTestToneActive = false;
         state_.eqEnabled = settings.eqEnabled;
         state_.volumeDb = settings.volumeDb;
+        state_.lineInTrimDb = settings.lineInTrimDb;
         state_.settings = settings;
         updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
@@ -401,12 +405,31 @@ void App::audioTask() {
             (void)commandBus_.post(command, 0);
         }
 
+        AudioSource selectedSource = AudioSource::None;
+        float lineInTrimDb = config::kDefaultLineInTrimDb;
+        uint32_t clipEventCount = 0;
         if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
             state_.audioSignalPresent = audioManager_.signalPresent();
             state_.audioInputPeakPermille = audioManager_.inputPeakPermille();
+            state_.audioClipWarning = audioManager_.clipWarningActive();
             state_.audioTestToneActive = audioManager_.testToneActive();
+            selectedSource = state_.selectedSource;
+            lineInTrimDb = state_.lineInTrimDb;
             xSemaphoreGive(stateMutex_);
         }
+        clipEventCount = audioManager_.clipEventCount();
+
+        if (clipEventCount != lastHandledClipEventCount_ && selectedSource == AudioSource::LineIn1 &&
+            lineInTrimDb > config::kLineInTrimMinDb) {
+            const float nextTrimDb =
+                std::max(config::kLineInTrimMinDb, lineInTrimDb - config::kLineInTrimStepDb);
+            ESP_LOGW(TAG,
+                     "Line input clipping detected, reducing input boost from %.1f dB to %.1f dB",
+                     static_cast<double>(lineInTrimDb),
+                     static_cast<double>(nextTrimDb));
+            setLineInTrim(nextTrimDb);
+        }
+        lastHandledClipEventCount_ = clipEventCount;
 
         if (audioManager_.wantsRealtimeService()) {
             taskYIELD();
@@ -665,7 +688,6 @@ void App::handleCommand(const Command& command) {
                 ESP_LOGW(TAG, "Ignoring inactive source selection request: %s", toString(command.source));
                 break;
             }
-            ESP_LOGI(TAG, "UI/command source request -> %s", toString(requestedSource));
 
             bool shouldSwitchNow = false;
             bool deferUntilRun = false;
@@ -694,12 +716,15 @@ void App::handleCommand(const Command& command) {
         }
 
         case CommandType::SetMuteState:
-            ESP_LOGI(TAG, "UI/command mute request");
             setMuteState(command.muteState);
             break;
 
         case CommandType::SetVolume:
             setVolume(command.volumeDb);
+            break;
+
+        case CommandType::SetLineInTrim:
+            setLineInTrim(command.lineInTrimDb);
             break;
 
         case CommandType::SetEqEnabled:
@@ -768,7 +793,6 @@ void App::handleCommand(const Command& command) {
             break;
 
         case CommandType::PlayAudioTestTone:
-            ESP_LOGI(TAG, "UI/command test-tone request");
             if (!audioManager_.triggerTestTone()) {
                 ESP_LOGW(TAG, "Ignoring UI tone request because the Pmod audio path is not active");
             }
@@ -881,6 +905,21 @@ void App::setVolume(const float volumeDb) {
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.volumeDb = clampedVolumeDb;
         state_.settings.volumeDb = clampedVolumeDb;
+        settings = state_.settings;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    settingsManager_.markDirty(settings);
+}
+
+void App::setLineInTrim(const float trimDb) {
+    const float clampedTrimDb = std::clamp(trimDb, config::kLineInTrimMinDb, config::kLineInTrimMaxDb);
+    audioManager_.setLineInTrimDb(clampedTrimDb);
+
+    PersistentSettings settings {};
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.lineInTrimDb = clampedTrimDb;
+        state_.settings.lineInTrimDb = clampedTrimDb;
         settings = state_.settings;
         xSemaphoreGive(stateMutex_);
     }

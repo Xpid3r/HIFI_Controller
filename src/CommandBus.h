@@ -12,6 +12,7 @@ enum class CommandType : uint8_t {
     SetSource,
     SetMuteState,
     SetVolume,
+    SetLineInTrim,
     SetEqEnabled,
     BtConnected,
     BtDisconnected,
@@ -27,6 +28,7 @@ struct Command {
     AudioSource source {AudioSource::None};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
+    float lineInTrimDb {0.0f};
     bool enabled {false};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};

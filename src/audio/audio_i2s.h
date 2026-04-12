@@ -18,7 +18,8 @@ public:
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
                                const std::uint8_t* txOverrideBytes = nullptr,
-                               std::uint32_t txGainQ16 = (1U << 16));
+                               std::uint32_t txGainQ16 = (1U << 16),
+                               bool* txClipped = nullptr);
 
 private:
     esp_err_t ensureChannelsReady();
@@ -28,6 +29,8 @@ private:
     i2s_chan_handle_t txHandle_ {nullptr};
     i2s_chan_handle_t rxHandle_ {nullptr};
     bool running_ {false};
+    uint8_t rxShiftRightBits_ {0};
+    uint16_t alignmentProbeBlocksRemaining_ {0};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> transferBuffer_ {};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> txBuffer_ {};
 };
