@@ -48,14 +48,20 @@ constexpr uint32_t kAudioSlotBits = 32;
 constexpr uint32_t kAudioDmaDescriptorCount = 6;
 constexpr uint32_t kAudioDmaFrameCount = 240;
 constexpr uint32_t kAudioTransferTimeoutMs = 20;
-constexpr uint32_t kAudioDebugLogPeriodMs = 2000;
+constexpr uint32_t kAudioWarningLogPeriodMs = 2000;
 constexpr uint16_t kAudioSignalPresentThresholdPermille = 3;
 constexpr uint16_t kAudioMeterDecayPermillePerBlock = 12;
+constexpr uint32_t kAudioStartupPrimeBlocks = 24;
 constexpr uint32_t kAudioTestToneFrequencyHz = 1000;
 constexpr uint32_t kAudioTestToneDurationMs = 1000;
 constexpr uint16_t kAudioTestToneAmplitudePermille = 125;
 
-constexpr std::size_t kAudioFrameBytes = kAudioChannelCount * (kAudioSlotBits / 8);
+// ESP-IDF sizes STD-mode DMA buffers from the configured data width on ESP32-S3,
+// not the external slot width. For our 24-bit samples in 32-bit slots, the wire
+// clocks still use 32-bit slots, but the software read/write buffers are packed
+// 24-bit stereo frames.
+constexpr std::size_t kAudioSampleBytes = (kAudioSampleBits + 7U) / 8U;
+constexpr std::size_t kAudioFrameBytes = kAudioChannelCount * kAudioSampleBytes;
 constexpr std::size_t kAudioTransferBlockBytes = kAudioDmaFrameCount * kAudioFrameBytes;
 constexpr std::size_t kAudioDmaRingBytes = kAudioDmaDescriptorCount * kAudioTransferBlockBytes;
 

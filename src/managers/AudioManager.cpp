@@ -90,7 +90,7 @@ bool AudioManager::init() {
              static_cast<unsigned>(workingBufferBytes_),
              static_cast<unsigned>(config::kAudioDmaRingBytes),
              psramAvailable_);
-    ESP_LOGI(TAG, "Bluetooth, EQ, and routing remain disabled in this bring-up step; digital volume is active");
+    ESP_LOGI(TAG, "Bluetooth, EQ, and routing remain disabled in this bring-up step");
     unlock();
     return true;
 }
@@ -104,10 +104,18 @@ void AudioManager::start() {
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
 
-    if (!lineI2s_.start()) {
+    const bool wasRunning = lineI2s_.isRunning();
+    if (!wasRunning && !lineI2s_.start()) {
         processingActive_ = false;
         clearInputMeter();
         ESP_LOGE(TAG, "Failed to start Pmod I2S2 passthrough");
+    } else if (!wasRunning) {
+        // Let the codec clocks and the first RX/TX DMA blocks settle while we
+        // are still muted. This keeps the first user-audible start consistent
+        // across cold boots without affecting later source changes.
+        startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
+        lastAudioValid_ = false;
+        clearInputMeter();
     }
     unlock();
 }
@@ -121,6 +129,7 @@ void AudioManager::stop() {
     lastAudioValid_ = false;
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
+    startupPrimeBlocksRemaining_ = 0;
     clearInputMeter();
     clearTestTone();
     lineI2s_.stop();
@@ -141,7 +150,7 @@ void AudioManager::setVolumeDb(const float volumeDb) {
     if (!lock()) {
         return;
     }
-    volumeDb_ = volumeDb;
+    volumeDb_ = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     unlock();
 }
 
@@ -180,10 +189,6 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         return AudioLoopEvent::None;
     }
 
-    if (activeSource_ != state.selectedSource) {
-        activeSource_ = state.selectedSource;
-    }
-
     const bool shouldRunHardware = processingActive_;
     const bool shouldRunPassthrough =
         shouldRunHardware && state.powerState == PowerState::Run && sourceUsesPmodPassthrough(activeSource_);
@@ -216,9 +221,13 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         return AudioLoopEvent::None;
     }
 
+    const bool primingStartup = startupPrimeBlocksRemaining_ > 0;
     const std::uint8_t* txOverrideBytes = nullptr;
     const std::uint32_t txGainQ16 = volumeDbToGainQ16(volumeDb_);
-    if (testToneFramesRemaining_ > 0 && !softwareMuted) {
+    if (primingStartup) {
+        fillSilentBuffer(config::kAudioTransferBlockBytes);
+        txOverrideBytes = silentBuffer_.data();
+    } else if (testToneFramesRemaining_ > 0 && !softwareMuted) {
         fillTestToneBuffer(config::kAudioTransferBlockBytes);
         txOverrideBytes = toneBuffer_.data();
     } else if (softwareMuted || !shouldRunPassthrough) {
@@ -256,6 +265,14 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             unlock();
             return AudioLoopEvent::AudioLost;
         }
+        unlock();
+        return AudioLoopEvent::None;
+    }
+
+    if (primingStartup) {
+        startupPrimeBlocksRemaining_ -= 1;
+        clearInputMeter();
+        lastAudioValid_ = false;
         unlock();
         return AudioLoopEvent::None;
     }
@@ -411,7 +428,7 @@ void AudioManager::updateInputMeter(const uint16_t blockPeakPermille) {
 
 void AudioManager::maybeLogTransferWarning(const esp_err_t transferErr) {
     const uint32_t nowMs = esp_log_timestamp();
-    if ((nowMs - lastDebugLogMs_) < config::kAudioDebugLogPeriodMs) {
+    if ((nowMs - lastDebugLogMs_) < config::kAudioWarningLogPeriodMs) {
         return;
     }
 

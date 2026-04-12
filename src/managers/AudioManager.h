@@ -44,7 +44,7 @@ private:
     void maybeLogTransferWarning(esp_err_t transferErr);
 
     AudioSource activeSource_ {AudioSource::None};
-    float volumeDb_ {-24.0f};
+    float volumeDb_ {config::kDefaultVolumeDb};
     bool eqEnabled_ {false};
     bool processingActive_ {false};
     bool lastAudioValid_ {false};
@@ -54,6 +54,7 @@ private:
     uint16_t inputPeakPermille_ {0};
     uint32_t rxTimeoutCount_ {0};
     uint32_t lastDebugLogMs_ {0};
+    uint32_t startupPrimeBlocksRemaining_ {0};
     uint32_t testToneFramesRemaining_ {0};
     float testTonePhaseRad_ {0.0f};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> toneBuffer_ {};

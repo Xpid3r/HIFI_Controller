@@ -1,6 +1,5 @@
 #include "audio/audio_i2s.h"
 
-#include <algorithm>
 #include <limits>
 
 #include "board_pins.h"
@@ -16,7 +15,6 @@ constexpr std::int32_t kAudioMaxSample24 = 0x7FFFFF;
 constexpr std::size_t kPackedSampleBytes = config::kAudioSampleBits / 8U;
 constexpr i2s_mclk_multiple_t kAudioMclkMultiple =
     (config::kAudioSlotBits == 32U) ? I2S_MCLK_MULTIPLE_256 : I2S_MCLK_MULTIPLE_384;
-std::uint32_t gLastVolumeDebugMs = 0;
 
 esp_err_t logI2sError(const char* const step, const esp_err_t err) {
     if (err != ESP_OK) {
@@ -67,31 +65,19 @@ std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint
     return static_cast<std::int32_t>(scaledSample24);
 }
 
-audio::RxDebugInfo buildRxDebugInfo(const std::uint8_t* const bytes, const std::size_t bytesRead) {
+std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes, const std::size_t bytesRead) {
     const std::size_t sampleCount = bytesRead / kPackedSampleBytes;
-    audio::RxDebugInfo debugInfo {};
-    debugInfo.bytesRead = bytesRead;
-
     std::uint32_t peakSample = 0;
 
     for (std::size_t index = 0; index < sampleCount; ++index) {
         const std::uint32_t rawWord = unpackSample24(bytes + (index * kPackedSampleBytes));
-        if (index < debugInfo.firstWords.size()) {
-            debugInfo.firstWords[index] = rawWord;
-        }
-        if (rawWord != 0U) {
-            debugInfo.nonZeroWordCount += 1;
-        }
-
         const std::uint32_t magnitude = absoluteSampleMagnitude(signExtend24(rawWord));
         if (magnitude > peakSample) {
             peakSample = magnitude;
         }
     }
 
-    debugInfo.peakLeftAlignedPermille = magnitudeToPermille(peakSample);
-    debugInfo.peakLsb24Permille = debugInfo.peakLeftAlignedPermille;
-    return debugInfo;
+    return magnitudeToPermille(peakSample);
 }
 
 }  // namespace
@@ -111,12 +97,16 @@ bool AudioI2s::start() {
 
     clearTransferBuffer();
 
-    size_t bytesLoaded = 0;
-    const esp_err_t preloadErr =
-        i2s_channel_preload_data(txHandle_, transferBuffer_.data(), sizeof(transferBuffer_), &bytesLoaded);
-    if (logI2sError("I2S preload", preloadErr) != ESP_OK) {
-        destroyChannels();
-        return false;
+    // Preload silence until the TX DMA ring is full so the very first live
+    // blocks do not start on a partially initialized descriptor chain.
+    size_t bytesLoaded = sizeof(transferBuffer_);
+    while (bytesLoaded == sizeof(transferBuffer_)) {
+        const esp_err_t preloadErr =
+            i2s_channel_preload_data(txHandle_, transferBuffer_.data(), sizeof(transferBuffer_), &bytesLoaded);
+        if (logI2sError("I2S preload", preloadErr) != ESP_OK) {
+            destroyChannels();
+            return false;
+        }
     }
 
     const esp_err_t txEnableErr = i2s_channel_enable(txHandle_);
@@ -170,16 +160,12 @@ bool AudioI2s::isRunning() const {
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                      std::uint16_t* const rxPeakPermille,
                                      const std::uint8_t* const txOverrideBytes,
-                                     const std::uint32_t txGainQ16,
-                                     RxDebugInfo* const rxDebugInfo) {
+                                     const std::uint32_t txGainQ16) {
     if (bytesTransferred != nullptr) {
         *bytesTransferred = 0;
     }
     if (rxPeakPermille != nullptr) {
         *rxPeakPermille = 0;
-    }
-    if (rxDebugInfo != nullptr) {
-        *rxDebugInfo = RxDebugInfo {};
     }
 
     if (!running_ || txHandle_ == nullptr || rxHandle_ == nullptr) {
@@ -199,14 +185,8 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         return ESP_ERR_TIMEOUT;
     }
 
-    if (rxPeakPermille != nullptr || rxDebugInfo != nullptr) {
-        const RxDebugInfo debugInfo = buildRxDebugInfo(transferBuffer_.data(), bytesRead);
-        if (rxPeakPermille != nullptr) {
-            *rxPeakPermille = debugInfo.peakLeftAlignedPermille;
-        }
-        if (rxDebugInfo != nullptr) {
-            *rxDebugInfo = debugInfo;
-        }
+    if (rxPeakPermille != nullptr) {
+        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead);
     }
 
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
@@ -221,23 +201,6 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
             packSample24(txBuffer_.data() + offset, sample24);
         }
         txBytes = txBuffer_.data();
-
-        const std::uint32_t nowMs = esp_log_timestamp();
-        if ((nowMs - gLastVolumeDebugMs) >= config::kAudioDebugLogPeriodMs && bytesRead >= (kPackedSampleBytes * 4U)) {
-            ESP_LOGI(TAG,
-                     "Volume TX debug: gain_q16=%" PRIu32 " raw24=%06" PRIX32 " %06" PRIX32 " %06" PRIX32 " %06" PRIX32
-                     " tx24=%06" PRIX32 " %06" PRIX32 " %06" PRIX32 " %06" PRIX32,
-                     txGainQ16,
-                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 0U)),
-                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 1U)),
-                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 2U)),
-                     unpackSample24(transferBuffer_.data() + (kPackedSampleBytes * 3U)),
-                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 0U)),
-                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 1U)),
-                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 2U)),
-                     unpackSample24(txBuffer_.data() + (kPackedSampleBytes * 3U)));
-            gLastVolumeDebugMs = nowMs;
-        }
     }
 
     std::size_t totalBytesWritten = 0;

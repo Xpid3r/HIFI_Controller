@@ -291,9 +291,6 @@ void LvglUi::onVolumeSliderEvent(lv_event_t* event) {
         command.type = CommandType::SetVolume;
         command.volumeDb = self->volumePreviewDb_;
         self->postCommand(command);
-        ESP_LOGI(TAG,
-                 "LVGL volume slider commit -> %.1f dB",
-                 static_cast<double>(self->volumePreviewDb_));
         self->recordUiAction("Volume");
     }
 }

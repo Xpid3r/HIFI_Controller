@@ -10,14 +10,6 @@
 
 namespace audio {
 
-struct RxDebugInfo {
-    std::size_t bytesRead {0};
-    std::uint16_t peakLeftAlignedPermille {0};
-    std::uint16_t peakLsb24Permille {0};
-    std::uint32_t nonZeroWordCount {0};
-    std::array<std::uint32_t, 4> firstWords {};
-};
-
 class AudioI2s {
 public:
     bool start();
@@ -26,8 +18,7 @@ public:
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
                                const std::uint8_t* txOverrideBytes = nullptr,
-                               std::uint32_t txGainQ16 = (1U << 16),
-                               RxDebugInfo* rxDebugInfo = nullptr);
+                               std::uint32_t txGainQ16 = (1U << 16));
 
 private:
     esp_err_t ensureChannelsReady();
