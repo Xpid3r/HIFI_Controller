@@ -18,17 +18,30 @@ public:
     void process();
 
 private:
+    enum class View : uint8_t {
+        Main = 0,
+        Debug
+    };
+
     static void flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t* pixelMap);
     static void readTouch(lv_indev_t* indev, lv_indev_data_t* data);
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
+    static void onDebugButtonClicked(lv_event_t* event);
+    static void onBackButtonClicked(lv_event_t* event);
+    static void onVolumeSliderEvent(lv_event_t* event);
     static void incrementTick(void* userContext);
 
     bool createDisplayDriver();
     bool createTouchInput();
     bool createWidgets();
     void updateStateLabels(const AppState& state);
+    void setActiveView(View view);
+    void syncVolumeSliderFromState(const AppState& state);
+    void refreshMainVolumeLabel();
+    [[nodiscard]] int volumeDbToSliderValue(float volumeDb) const;
+    [[nodiscard]] float sliderValueToVolumeDb(int sliderValue) const;
     void updateTouchStatusLabel();
     void postCommand(const Command& command);
     void recordUiAction(const char* actionName);
@@ -43,6 +56,15 @@ private:
     void* drawBuffer1_ {nullptr};
     void* drawBuffer2_ {nullptr};
     AppState lastState_ {};
+    lv_obj_t* mainPanel_ {nullptr};
+    lv_obj_t* mainStatusLabel_ {nullptr};
+    lv_obj_t* mainAudioLabel_ {nullptr};
+    lv_obj_t* mainBtLabel_ {nullptr};
+    lv_obj_t* mainVolumeLabel_ {nullptr};
+    lv_obj_t* mainVolumeSlider_ {nullptr};
+    lv_obj_t* mainMuteButton_ {nullptr};
+    lv_obj_t* mainMuteButtonLabel_ {nullptr};
+    lv_obj_t* debugPanel_ {nullptr};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};
     lv_obj_t* audioLabel_ {nullptr};
@@ -56,9 +78,12 @@ private:
     lv_obj_t* toneButton_ {nullptr};
     lv_obj_t* toneButtonLabel_ {nullptr};
     lv_obj_t* footerLabel_ {nullptr};
+    float volumePreviewDb_ {-24.0f};
+    View activeView_ {View::Main};
     uint16_t lastTouchX_ {0};
     uint16_t lastTouchY_ {0};
     uint32_t uiActionCount_ {0};
     bool touchPressed_ {false};
+    bool volumePreviewActive_ {false};
     bool initialized_ {false};
 };
