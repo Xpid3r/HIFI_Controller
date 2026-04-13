@@ -363,6 +363,10 @@ void Display::applyBacklightLevel() {
         return;
     }
 
+    // `brightnessPercent_` is currently persisted UI state, not true analog
+    // dimming. This hardware revision uses the TFT backlight as on/off only
+    // because PWM on the breakout `Lite` pin caused visible display corruption
+    // during bring-up.
     const bool backlightOn = enabled_ && brightnessPercent_ > 0;
     const int level =
         backlightOn ? board::display::kBacklightOnLevel : (board::display::kBacklightOnLevel == 0 ? 1 : 0);

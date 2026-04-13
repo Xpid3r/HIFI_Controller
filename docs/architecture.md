@@ -191,7 +191,8 @@ The longest and most difficult `0.2a` debug thread was an intermittent `Line In`
 #### What was investigated
 - Software sample/gain bugs: several earlier sample-format and gain issues were fixed during `0.1h`, but they did not explain this intermittent persistent boot failure.
 - Display/backlight coupling:
-  - PWM on the TFT `Lite` pin caused visible display corruption and was replaced by simple on/off control.
+  - The Adafruit TFT breakout `Lite` pin supports backlight control and can be PWM-driven in principle.
+  - In this prototype, direct PWM drive on `Lite` caused visible display corruption, so the firmware was changed to use simple backlight on/off control instead.
   - The audio glitch still appeared before the screen turned on, so display wake timing was ruled out as the root cause of the persistent bad audio state.
 - GPIO choice for `MCLK`:
   - `MCLK` was moved off ESP32-S3 `GPIO19` because that pin is also native USB D- and is a poor fit for a codec master clock during bring-up.
@@ -254,6 +255,7 @@ The front-panel LED policy is controller-owned:
 - display is running in landscape orientation
 - the main UI now presents a simplified control screen with a separate debug view
 - the display and backlight now turn fully off in `Standby`
+- the TFT backlight currently uses on/off control only on this hardware revision; saved brightness exists in settings, but true PWM dimming is intentionally disabled pending final hardware validation
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller

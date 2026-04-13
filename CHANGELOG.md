@@ -6,7 +6,7 @@ The entries below are reconstructed from git history for `0.1a` through `0.1h`.
 
 ## 0.2a - 2026-04-13
 - Added standby display blanking plus TFT backlight control so the panel now turns fully off in `Standby` and wakes again in active states.
-- Split the TFT `Lite` handling into simple on/off control rather than PWM dimming after direct PWM drive on the breakout backlight input caused visible display corruption.
+- Switched the TFT `Lite` handling to simple on/off control for this prototype build. The Adafruit breakout supports PWM backlight control in principle, but PWM drive on `Lite` caused visible display corruption in the current wiring and hardware setup.
 - Moved the Pmod I2S2 `MCLK` output off ESP32-S3 `GPIO19` and onto `GPIO9` so codec master clock no longer shares the native USB D- pin during bring-up.
 - Investigated and stabilized the long-running intermittent `Line In` bad-boot glitch where audio could come up persistently corrupted after a reboot or restart.
 - Kept the external wired-audio format at `48 kHz`, stereo, `24-bit` audio in `32-bit` slots after a `24-in-24` diagnostic branch proved less stable and introduced extra failure modes.

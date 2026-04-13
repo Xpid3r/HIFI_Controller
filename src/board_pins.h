@@ -107,10 +107,12 @@ namespace display {
 // Adafruit ILI9341 breakout.
 //
 // For conservative bring-up on the Adafruit breakout, leave reset at `-1`
-// first. The board has TFT auto-reset circuitry. Set `kBacklight` to the GPIO
-// that drives the breakout `Lite` pin once that connection is wired; the
-// firmware now uses it for saved brightness in active modes and full backlight
-// off in standby.
+// first. The board has TFT auto-reset circuitry. The breakout `Lite` pin
+// supports backlight control and can be PWM-driven in principle, but PWM on
+// `Lite` caused visible display corruption in this prototype build. The
+// firmware therefore treats backlight as on/off only for now while still using
+// `kBacklight` for full panel blanking in standby. Revisit PWM dimming on the
+// final PCB or harness if signal integrity is improved.
 //
 // Note for this PlatformIO target (`esp32-s3-devkitc-1-n32r16v`): GPIO35/36/37
 // are not safe display pins because the module uses them for Octal flash/PSRAM.
