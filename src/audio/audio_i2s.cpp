@@ -1,5 +1,6 @@
 #include "audio/audio_i2s.h"
 
+#include <cmath>
 #include <cinttypes>
 #include <limits>
 
@@ -120,10 +121,60 @@ std::uint16_t measureRightJustifiedPeakPermille(const std::uint8_t* const bytes,
     return magnitudeToPermille(peakSample);
 }
 
+struct LeftJustifiedSignalStats {
+    std::int16_t dcPermille {0};
+    std::uint16_t rmsPermille {0};
+    std::uint16_t diffRmsPermille {0};
+};
+
+LeftJustifiedSignalStats measureLeftJustifiedSignalStats(const std::uint8_t* const bytes, const std::size_t bytesRead) {
+    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+    if (sampleCount == 0) {
+        return {};
+    }
+
+    std::int64_t sum = 0;
+    long double sumSquares = 0.0;
+    long double diffSquares = 0.0;
+    std::int32_t previousSample = 0;
+    bool havePreviousSample = false;
+
+    for (std::size_t index = 0; index < sampleCount; ++index) {
+        const std::int32_t sample24 = unpackTransportSample24(bytes + (index * kTransportSampleBytes));
+        sum += static_cast<std::int64_t>(sample24);
+        const long double sample = static_cast<long double>(sample24);
+        sumSquares += sample * sample;
+
+        if (havePreviousSample) {
+            const long double sampleDiff = static_cast<long double>(sample24 - previousSample);
+            diffSquares += sampleDiff * sampleDiff;
+        }
+
+        previousSample = sample24;
+        havePreviousSample = true;
+    }
+
+    const long double mean = static_cast<long double>(sum) / static_cast<long double>(sampleCount);
+    const long double rms = std::sqrt(sumSquares / static_cast<long double>(sampleCount));
+    const long double diffRms = sampleCount > 1
+                                    ? std::sqrt(diffSquares / static_cast<long double>(sampleCount - 1))
+                                    : 0.0;
+
+    LeftJustifiedSignalStats stats {};
+    stats.dcPermille = static_cast<std::int16_t>(
+        std::lround((mean * 1000.0L) / static_cast<long double>(kAudioFullScale24)));
+    stats.rmsPermille = static_cast<std::uint16_t>(
+        std::lround((rms * 1000.0L) / static_cast<long double>(kAudioFullScale24)));
+    stats.diffRmsPermille = static_cast<std::uint16_t>(
+        std::lround((diffRms * 1000.0L) / static_cast<long double>(kAudioFullScale24)));
+    return stats;
+}
+
 void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes, const std::size_t bytesRead) {
     const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
     const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
     const std::uint16_t peakRightPermille = measureRightJustifiedPeakPermille(bytes, bytesRead);
+    const LeftJustifiedSignalStats leftStats = measureLeftJustifiedSignalStats(bytes, bytesRead);
 
     std::size_t lsb8NonZeroCount = 0;
     std::size_t byte1NonZeroCount = 0;
@@ -171,7 +222,7 @@ void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes,
                                    : 0U;
 
     ESP_LOGI(TAG,
-             "%s: words=%u lsb8_nz=%u/%u b1_nz=%u b2_nz=%u b3_mix=%u pk_lj=%u%% pk_rj=%u%% raw=%08" PRIX32
+             "%s: words=%u lsb8_nz=%u/%u b1_nz=%u b2_nz=%u b3_mix=%u pk_lj=%u%% pk_rj=%u%% rms_lj=%u%% drms=%u%% dc=%+d%% raw=%08" PRIX32
              " %08" PRIX32 " %08" PRIX32 " %08" PRIX32,
              label == nullptr ? "RX slot diag" : label,
              static_cast<unsigned>(sampleCount),
@@ -182,6 +233,9 @@ void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes,
              static_cast<unsigned>(byte3MixedCount),
              static_cast<unsigned>((peakLeftPermille + 5U) / 10U),
              static_cast<unsigned>((peakRightPermille + 5U) / 10U),
+             static_cast<unsigned>((leftStats.rmsPermille + 5U) / 10U),
+             static_cast<unsigned>((leftStats.diffRmsPermille + 5U) / 10U),
+             static_cast<int>((leftStats.dcPermille + (leftStats.dcPermille >= 0 ? 5 : -5)) / 10),
              raw0,
              raw1,
              raw2,

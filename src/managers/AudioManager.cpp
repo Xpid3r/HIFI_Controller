@@ -81,6 +81,7 @@ void AudioManager::unlock() const {
 void AudioManager::armStartupPrimeLocked() {
     startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
     startupRecoveryBlocksRemaining_ = config::kAudioStartupRecoveryBlocks;
+    startupFailureLatched_ = false;
     startupPersistentIssueLogged_ = false;
     startupLateDiagnosticLogged_ = false;
     postLiveDiagnosticBlocksRemaining_ = 0;
@@ -98,6 +99,7 @@ void AudioManager::clearRuntimeStateLocked() {
     actualClipActive_ = false;
     startupPrimeBlocksRemaining_ = 0;
     startupRecoveryBlocksRemaining_ = 0;
+    startupFailureLatched_ = false;
     startupPersistentIssueLogged_ = false;
     startupLateDiagnosticLogged_ = false;
     postLiveDiagnosticBlocksRemaining_ = 0;
@@ -291,6 +293,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     const bool shouldRunHardware = processingActive_;
     const bool shouldRunPassthrough =
         shouldRunHardware && state.powerState == PowerState::Run && sourceUsesPmodPassthrough(activeSource_);
+    const bool startupFailureLatched = startupFailureLatched_;
     const bool softwareMuted = state.mute.state != MuteState::Unmuted;
     if (!shouldRunHardware) {
         if (lineI2s_.isRunning()) {
@@ -321,7 +324,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     const bool primingStartup = startupPrimeBlocksRemaining_ > 0;
     const std::uint8_t* txOverrideBytes = nullptr;
     std::uint32_t txGainQ16 = volumeDbToGainQ16(volumeDb_);
-    if (primingStartup) {
+    if (primingStartup || startupFailureLatched) {
         fillSilentBuffer(config::kAudioTransferBlockBytes);
         txOverrideBytes = silentBuffer_.data();
     } else if (testToneFramesRemaining_ > 0 && !softwareMuted) {
@@ -410,6 +413,18 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             if (startupSlotMisaligned) {
                 lineI2s_.clearStartupSlotMisaligned();
             }
+
+            startupFailureLatched_ = true;
+            startupPrimeBlocksRemaining_ = 0;
+            startupRecoveryBlocksRemaining_ = 0;
+            actualClipActive_ = false;
+            clearInputMeter();
+            lastAudioValid_ = false;
+            ESP_LOGE(TAG,
+                     "Startup RX corruption persisted after %u retries; latching startup failure until manual resync",
+                     static_cast<unsigned>(startupResyncAttempts_));
+            unlock();
+            return AudioLoopEvent::None;
         }
 
         if (!startupLateDiagnosticLogged_ && startupPrimeBlocksRemaining_ <= kLateStartupDiagnosticLeadBlocks) {
@@ -431,6 +446,18 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         actualClipActive_ = false;
         clearInputMeter();
         lastAudioValid_ = false;
+        unlock();
+        return AudioLoopEvent::None;
+    }
+
+    if (startupFailureLatched) {
+        actualClipActive_ = false;
+        clearInputMeter();
+        if (lastAudioValid_) {
+            lastAudioValid_ = false;
+            unlock();
+            return AudioLoopEvent::AudioLost;
+        }
         unlock();
         return AudioLoopEvent::None;
     }

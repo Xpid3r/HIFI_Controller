@@ -68,6 +68,7 @@ private:
     uint8_t startupMandatoryRestartPassesRemaining_ {0};
     uint32_t startupRecoveryBlocksRemaining_ {0};
     uint8_t startupResyncAttempts_ {0};
+    bool startupFailureLatched_ {false};
     bool startupPersistentIssueLogged_ {false};
     bool startupLateDiagnosticLogged_ {false};
     uint32_t postLiveDiagnosticBlocksRemaining_ {0};
