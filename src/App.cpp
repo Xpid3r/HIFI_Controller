@@ -231,7 +231,7 @@ void App::supervisorTask() {
             updateFrontPanelLed(xTaskGetTickCount());
         }
 
-        const esp_err_t saveErr = settingsManager_.saveIfDue(xTaskGetTickCount());
+        const esp_err_t saveErr = saveSettingsIfDue(xTaskGetTickCount());
         if (saveErr != ESP_OK) {
             ESP_LOGW(TAG, "Deferred settings save failed: %s", esp_err_to_name(saveErr));
         }
@@ -369,7 +369,7 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
     xSemaphoreGive(stateMutex_);
 
     if (shouldSaveSettings) {
-        settingsManager_.markDirty(settingsToSave);
+        markSettingsDirty(settingsToSave);
     }
 
     if (!shouldDispatch) {
@@ -402,31 +402,24 @@ void App::audioTask() {
             (void)commandBus_.post(command, 0);
         }
 
-        AudioSource selectedSource = AudioSource::None;
-        float volumeDb = config::kDefaultVolumeDb;
         uint32_t clipEventCount = 0;
         if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
             state_.audioSignalPresent = audioManager_.signalPresent();
             state_.audioInputPeakPermille = audioManager_.inputPeakPermille();
             state_.audioClipWarning = audioManager_.clipWarningActive();
             state_.audioTestToneActive = audioManager_.testToneActive();
-            selectedSource = state_.selectedSource;
-            volumeDb = state_.volumeDb;
             xSemaphoreGive(stateMutex_);
         }
         clipEventCount = audioManager_.clipEventCount();
 
-        if (clipEventCount != lastHandledClipEventCount_ && selectedSource == AudioSource::LineIn1 &&
-            volumeDb > config::kVolumeMinDb) {
-            const float nextVolumeDb =
-                std::max(config::kVolumeMinDb, volumeDb - config::kVolumeAutoReduceStepDb);
-            ESP_LOGW(TAG,
-                     "Line input clipping detected, reducing volume from %.1f dB to %.1f dB",
-                     static_cast<double>(volumeDb),
-                     static_cast<double>(nextVolumeDb));
-            setVolume(nextVolumeDb);
+        if (clipEventCount != lastHandledClipEventCount_) {
+            Command command {};
+            command.type = CommandType::ApplyClipVolumeBackoff;
+            command.count = clipEventCount - lastHandledClipEventCount_;
+            if (commandBus_.post(command, 0)) {
+                lastHandledClipEventCount_ = clipEventCount;
+            }
         }
-        lastHandledClipEventCount_ = clipEventCount;
 
         if (audioManager_.wantsRealtimeService()) {
             taskYIELD();
@@ -714,7 +707,7 @@ void App::handleCommand(const Command& command) {
             }
 
             if (requestedSource != AudioSource::None) {
-                settingsManager_.markDirty(settings);
+                markSettingsDirty(settings);
             }
 
             if (shouldSwitchNow) {
@@ -731,6 +724,10 @@ void App::handleCommand(const Command& command) {
 
         case CommandType::SetVolume:
             setVolume(command.volumeDb);
+            break;
+
+        case CommandType::ApplyClipVolumeBackoff:
+            applyClipVolumeBackoff(command.count);
             break;
 
         case CommandType::SetEqEnabled:
@@ -885,7 +882,7 @@ void App::transitionToStandby() {
     pendingSource_ = AudioSource::None;
     setRelaySequenceState(RelaySequenceState::StandbyMuteHold, xTaskGetTickCount(), config::kRelayMuteSettleMs);
 
-    const esp_err_t flushErr = settingsManager_.flush();
+    const esp_err_t flushErr = flushSettingsNow();
     if (flushErr != ESP_OK) {
         ESP_LOGW(TAG, "Settings flush on standby failed: %s", esp_err_to_name(flushErr));
     }
@@ -909,6 +906,8 @@ void App::setMuteState(const MuteState muteState) {
 }
 
 void App::setVolume(const float volumeDb) {
+    assertSupervisorOwnsPersistence("setVolume");
+
     const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     audioManager_.setVolumeDb(clampedVolumeDb);
 
@@ -920,10 +919,46 @@ void App::setVolume(const float volumeDb) {
         xSemaphoreGive(stateMutex_);
     }
 
-    settingsManager_.markDirty(settings);
+    markSettingsDirty(settings);
+}
+
+void App::applyClipVolumeBackoff(const uint32_t backoffSteps) {
+    assertSupervisorOwnsPersistence("applyClipVolumeBackoff");
+
+    if (backoffSteps == 0) {
+        return;
+    }
+
+    float currentVolumeDb = config::kDefaultVolumeDb;
+    AudioSource selectedSource = AudioSource::None;
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        currentVolumeDb = state_.volumeDb;
+        selectedSource = state_.selectedSource;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (selectedSource != AudioSource::LineIn1 || currentVolumeDb <= config::kVolumeMinDb) {
+        return;
+    }
+
+    const float requestedDropDb = static_cast<float>(backoffSteps) * config::kVolumeAutoReduceStepDb;
+    const float nextVolumeDb = std::max(config::kVolumeMinDb, currentVolumeDb - requestedDropDb);
+    if (nextVolumeDb >= currentVolumeDb) {
+        return;
+    }
+
+    ESP_LOGW(TAG,
+             "Line input clipping detected, reducing persistent volume from %.1f dB to %.1f dB (%u event%s)",
+             static_cast<double>(currentVolumeDb),
+             static_cast<double>(nextVolumeDb),
+             static_cast<unsigned>(backoffSteps),
+             backoffSteps == 1 ? "" : "s");
+    setVolume(nextVolumeDb);
 }
 
 void App::setEqEnabled(const bool enabled) {
+    assertSupervisorOwnsPersistence("setEqEnabled");
+
     audioManager_.setEqEnabled(enabled);
 
     PersistentSettings settings {};
@@ -934,7 +969,7 @@ void App::setEqEnabled(const bool enabled) {
         xSemaphoreGive(stateMutex_);
     }
 
-    settingsManager_.markDirty(settings);
+    markSettingsDirty(settings);
 }
 
 void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC) {
@@ -1005,8 +1040,36 @@ void App::enterFault(const FaultFlag flag, const char* reason) {
     relaySequenceState_ = RelaySequenceState::FaultLatched;
     relaySequenceDeadlineTicks_ = xTaskGetTickCount();
 
-    const esp_err_t flushErr = settingsManager_.flush();
+    const esp_err_t flushErr = flushSettingsNow();
     if (flushErr != ESP_OK) {
         ESP_LOGW(TAG, "Settings flush on fault failed: %s", esp_err_to_name(flushErr));
     }
+}
+
+void App::assertSupervisorOwnsPersistence(const char* const context) const {
+    if (supervisorTaskHandle_ == nullptr) {
+        return;
+    }
+
+    if (xTaskGetCurrentTaskHandle() == supervisorTaskHandle_) {
+        return;
+    }
+
+    ESP_LOGE(TAG, "%s must run on the supervisor task because settings persistence is supervisor-owned", context);
+    configASSERT(false);
+}
+
+void App::markSettingsDirty(const PersistentSettings& settings) {
+    assertSupervisorOwnsPersistence("markSettingsDirty");
+    settingsManager_.markDirty(settings);
+}
+
+esp_err_t App::saveSettingsIfDue(const TickType_t nowTicks) {
+    assertSupervisorOwnsPersistence("saveSettingsIfDue");
+    return settingsManager_.saveIfDue(nowTicks);
+}
+
+esp_err_t App::flushSettingsNow() {
+    assertSupervisorOwnsPersistence("flushSettingsNow");
+    return settingsManager_.flush();
 }

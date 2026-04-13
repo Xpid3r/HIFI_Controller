@@ -12,6 +12,7 @@ enum class CommandType : uint8_t {
     SetSource,
     SetMuteState,
     SetVolume,
+    ApplyClipVolumeBackoff,
     SetEqEnabled,
     BtConnected,
     BtDisconnected,
@@ -30,6 +31,7 @@ struct Command {
     bool enabled {false};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};
+    uint32_t count {0};
 };
 
 class CommandBus {

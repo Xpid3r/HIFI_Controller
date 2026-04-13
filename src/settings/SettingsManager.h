@@ -6,6 +6,9 @@
 
 class SettingsManager {
 public:
+    // The controller supervisor task owns settings persistence. This class has
+    // no internal locking and expects callers to serialize access at a higher
+    // level.
     bool init();
     PersistentSettings loadSettings();
     esp_err_t saveSettings(const PersistentSettings& settings);

@@ -59,6 +59,7 @@ private:
     void commitPendingSourceSelection(TickType_t nowTicks);
     void setMuteState(MuteState muteState);
     void setVolume(float volumeDb);
+    void applyClipVolumeBackoff(uint32_t backoffSteps);
     void setEqEnabled(bool enabled);
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
     void enterFault(FaultFlag flag, const char* reason);
@@ -67,6 +68,10 @@ private:
     [[nodiscard]] bool controllerForcesSoftwareMuteLocked() const;
     bool updateMuteStateLocked();
     void applySpeakerMuteState(bool shouldMute);
+    void assertSupervisorOwnsPersistence(const char* context) const;
+    void markSettingsDirty(const PersistentSettings& settings);
+    esp_err_t saveSettingsIfDue(TickType_t nowTicks);
+    esp_err_t flushSettingsNow();
 
     mutable SemaphoreHandle_t stateMutex_ {nullptr};
     AppState state_ {};
