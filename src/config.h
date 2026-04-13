@@ -64,7 +64,10 @@ constexpr uint32_t kAudioStartupPrimeMs = 450;
 constexpr uint32_t kAudioBlockDurationMs = (1000U * kAudioDmaFrameCount) / kAudioSampleRateHz;
 constexpr uint32_t kAudioStartupPrimeBlocks =
     (kAudioStartupPrimeMs + kAudioBlockDurationMs - 1U) / kAudioBlockDurationMs;
-constexpr uint8_t kAudioStartupMandatoryRestartPasses = 1;
+// Debug experiment for `investigate-line-in-bad-boot`: disable the forced
+// extra muted startup restart so we can measure whether that pass is helping
+// overall or whether it is provoking the slot-misalignment family.
+constexpr uint8_t kAudioStartupMandatoryRestartPasses = 0;
 constexpr uint32_t kAudioStartupRecoveryBlocks = 400;
 constexpr uint8_t kAudioStartupResyncMaxRetries = 2;
 constexpr uint32_t kAudioClipHoldBlocks = 200;

@@ -66,6 +66,7 @@ private:
     uint8_t startupMandatoryRestartPassesRemaining_ {0};
     uint32_t startupRecoveryBlocksRemaining_ {0};
     uint8_t startupResyncAttempts_ {0};
+    bool startupPersistentIssueLogged_ {false};
     bool livePassthroughStarted_ {false};
     uint32_t testToneFramesRemaining_ {0};
     float testTonePhaseRad_ {0.0f};

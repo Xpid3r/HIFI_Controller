@@ -77,6 +77,7 @@ void AudioManager::unlock() const {
 void AudioManager::armStartupPrimeLocked() {
     startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
     startupRecoveryBlocksRemaining_ = config::kAudioStartupRecoveryBlocks;
+    startupPersistentIssueLogged_ = false;
     clipWarningBlocksRemaining_ = 0;
     actualClipActive_ = false;
     lastAudioValid_ = false;
@@ -90,6 +91,7 @@ void AudioManager::clearRuntimeStateLocked() {
     actualClipActive_ = false;
     startupPrimeBlocksRemaining_ = 0;
     startupRecoveryBlocksRemaining_ = 0;
+    startupPersistentIssueLogged_ = false;
     clearInputMeter();
     clearTestTone();
 }
@@ -163,6 +165,12 @@ void AudioManager::start() {
         startupResyncAttempts_ = 0;
         startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
         armStartupPrimeLocked();
+        ESP_LOGI(TAG,
+                 "Startup debug profile: extra_muted_passes=%u restart_off=%u ms tx_warmup=%u ms retries=%u",
+                 static_cast<unsigned>(config::kAudioStartupMandatoryRestartPasses),
+                 static_cast<unsigned>(config::kAudioRestartOffMs),
+                 static_cast<unsigned>(config::kAudioTxWarmupMs),
+                 static_cast<unsigned>(config::kAudioStartupResyncMaxRetries));
     }
     unlock();
 }
@@ -339,15 +347,27 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
                 return AudioLoopEvent::None;
             }
 
+            if (!startupPersistentIssueLogged_) {
+                if (startupSlipDetected) {
+                    ESP_LOGW(TAG,
+                             "Startup RX framing slip persisted after %u retries; using software shift fallback",
+                             static_cast<unsigned>(startupResyncAttempts_));
+                    lineI2s_.logCurrentRxDiagnostic("Persistent startup RX framing slip");
+                }
+                if (startupSlotMisaligned) {
+                    ESP_LOGW(TAG,
+                             "Startup RX slot misalignment persisted after %u retries; continuing with current stream",
+                             static_cast<unsigned>(startupResyncAttempts_));
+                    lineI2s_.logCurrentRxDiagnostic("Persistent startup RX slot misalignment");
+                }
+                startupPersistentIssueLogged_ = true;
+            }
+
             if (startupSlipDetected) {
-                ESP_LOGW(TAG,
-                         "Startup RX framing slip persisted after %u retries; using software shift fallback",
-                         static_cast<unsigned>(startupResyncAttempts_));
                 lineI2s_.applyStartupShiftFallback();
-            } else {
-                ESP_LOGW(TAG,
-                         "Startup RX slot misalignment persisted after %u retries; continuing with current stream",
-                         static_cast<unsigned>(startupResyncAttempts_));
+                lineI2s_.clearStartupSlipDetected();
+            }
+            if (startupSlotMisaligned) {
                 lineI2s_.clearStartupSlotMisaligned();
             }
         }
