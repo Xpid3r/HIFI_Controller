@@ -23,7 +23,6 @@ public:
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
-    void logRuntimeDiagnostic(const char* label);
     AudioLoopEvent process(const AppState& state);
     [[nodiscard]] bool wantsRealtimeService() const;
     [[nodiscard]] bool signalPresent() const;

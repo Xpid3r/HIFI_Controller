@@ -235,15 +235,6 @@ bool AudioManager::triggerTestTone() {
     return true;
 }
 
-void AudioManager::logRuntimeDiagnostic(const char* const label) {
-    if (!lock()) {
-        return;
-    }
-
-    lineI2s_.logCurrentRxDiagnostic(label == nullptr ? "Runtime RX slot diag" : label);
-    unlock();
-}
-
 AudioLoopEvent AudioManager::process(const AppState& state) {
     if (!lock()) {
         return AudioLoopEvent::None;

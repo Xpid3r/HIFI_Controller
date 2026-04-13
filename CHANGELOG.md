@@ -4,6 +4,18 @@ This project is being developed incrementally on versioned branches.
 
 The entries below are reconstructed from git history for `0.1a` through `0.1h`.
 
+## 0.2a - 2026-04-13
+- Added standby display blanking plus TFT backlight control so the panel now turns fully off in `Standby` and wakes again in active states.
+- Split the TFT `Lite` handling into simple on/off control rather than PWM dimming after direct PWM drive on the breakout backlight input caused visible display corruption.
+- Moved the Pmod I2S2 `MCLK` output off ESP32-S3 `GPIO19` and onto `GPIO9` so codec master clock no longer shares the native USB D- pin during bring-up.
+- Investigated and stabilized the long-running intermittent `Line In` bad-boot glitch where audio could come up persistently corrupted after a reboot or restart.
+- Kept the external wired-audio format at `48 kHz`, stereo, `24-bit` audio in `32-bit` slots after a `24-in-24` diagnostic branch proved less stable and introduced extra failure modes.
+- Changed the ESP-IDF software transport to `32-bit` slot-aligned words so the internal RX/TX buffers match the wire-format framing more directly.
+- Added startup RX fault detection for two observed bad-start families: nonzero low-byte slot misalignment and a 1-bit framing-slip signature, both recovered by muted startup retries where applicable.
+- Identified that full I2S restart, not RX-only restart, is the meaningful recovery path for the persistent bad-boot state.
+- Finalized the successful startup fix by giving the audio hardware a real clocks-off restart dwell plus one deliberate extra muted startup pass, which made the glitch no longer reproducible during repeated reboot and resync sweeps.
+- Removed the temporary `Resync` debug button and verbose startup slot-diagnostic logging again once the startup fix appeared stable.
+
 ## 0.1h - 2026-04-12
 - Split mute handling into software mute and relay mute so the UI mute button now controls digital silence directly while the relay mute is reserved for boot, standby, source transitions, Bluetooth warmup, and fault cases.
 - Stabilized the wired audio startup path, source changes, and standby transitions so the Pmod I2S2 stays clocked in known silent states when inactive.

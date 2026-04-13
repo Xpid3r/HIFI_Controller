@@ -1,6 +1,5 @@
 #include "audio/audio_i2s.h"
 
-#include <cinttypes>
 #include <limits>
 
 #include "board_pins.h"
@@ -95,110 +94,6 @@ std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes, const std::
     }
 
     return magnitudeToPermille(peakSample);
-}
-
-std::uint16_t measureRightJustifiedPeakPermille(const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
-    std::uint32_t peakSample = 0;
-
-    for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint8_t* const sampleBytes = bytes + (index * kTransportSampleBytes);
-        const std::uint32_t rawWord = static_cast<std::uint32_t>(sampleBytes[0]) |
-                                      (static_cast<std::uint32_t>(sampleBytes[1]) << 8U) |
-                                      (static_cast<std::uint32_t>(sampleBytes[2]) << 16U) |
-                                      (static_cast<std::uint32_t>(sampleBytes[3]) << 24U);
-        const std::uint32_t raw24 = rawWord & 0x00FFFFFFU;
-        const std::int32_t sample24 =
-            (raw24 & 0x00800000U) != 0U ? static_cast<std::int32_t>(raw24 | 0xFF000000U)
-                                        : static_cast<std::int32_t>(raw24);
-        const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
-        if (magnitude > peakSample) {
-            peakSample = magnitude;
-        }
-    }
-
-    return magnitudeToPermille(peakSample);
-}
-
-void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
-    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
-    const std::uint16_t peakRightPermille = measureRightJustifiedPeakPermille(bytes, bytesRead);
-
-    std::size_t lsb8NonZeroCount = 0;
-    std::size_t byte1NonZeroCount = 0;
-    std::size_t byte2NonZeroCount = 0;
-    std::size_t byte3MixedCount = 0;
-    for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint8_t* const sampleBytes = bytes + (index * kTransportSampleBytes);
-        if (sampleBytes[0] != 0) {
-            lsb8NonZeroCount += 1;
-        }
-        if (sampleBytes[1] != 0) {
-            byte1NonZeroCount += 1;
-        }
-        if (sampleBytes[2] != 0) {
-            byte2NonZeroCount += 1;
-        }
-        if (sampleBytes[3] != 0x00U && sampleBytes[3] != 0xFFU) {
-            byte3MixedCount += 1;
-        }
-    }
-
-    const std::uint32_t raw0 = sampleCount > 0
-                                   ? (static_cast<std::uint32_t>(bytes[0]) |
-                                      (static_cast<std::uint32_t>(bytes[1]) << 8U) |
-                                      (static_cast<std::uint32_t>(bytes[2]) << 16U) |
-                                      (static_cast<std::uint32_t>(bytes[3]) << 24U))
-                                   : 0U;
-    const std::uint32_t raw1 = sampleCount > 1
-                                   ? (static_cast<std::uint32_t>(bytes[4]) |
-                                      (static_cast<std::uint32_t>(bytes[5]) << 8U) |
-                                      (static_cast<std::uint32_t>(bytes[6]) << 16U) |
-                                      (static_cast<std::uint32_t>(bytes[7]) << 24U))
-                                   : 0U;
-    const std::uint32_t raw2 = sampleCount > 2
-                                   ? (static_cast<std::uint32_t>(bytes[8]) |
-                                      (static_cast<std::uint32_t>(bytes[9]) << 8U) |
-                                      (static_cast<std::uint32_t>(bytes[10]) << 16U) |
-                                      (static_cast<std::uint32_t>(bytes[11]) << 24U))
-                                   : 0U;
-    const std::uint32_t raw3 = sampleCount > 3
-                                   ? (static_cast<std::uint32_t>(bytes[12]) |
-                                      (static_cast<std::uint32_t>(bytes[13]) << 8U) |
-                                      (static_cast<std::uint32_t>(bytes[14]) << 16U) |
-                                      (static_cast<std::uint32_t>(bytes[15]) << 24U))
-                                   : 0U;
-
-    ESP_LOGI(TAG,
-             "%s: words=%u lsb8_nz=%u/%u b1_nz=%u b2_nz=%u b3_mix=%u pk_lj=%u%% pk_rj=%u%% raw=%08" PRIX32
-             " %08" PRIX32 " %08" PRIX32 " %08" PRIX32,
-             label == nullptr ? "RX slot diag" : label,
-             static_cast<unsigned>(sampleCount),
-             static_cast<unsigned>(lsb8NonZeroCount),
-             static_cast<unsigned>(sampleCount),
-             static_cast<unsigned>(byte1NonZeroCount),
-             static_cast<unsigned>(byte2NonZeroCount),
-             static_cast<unsigned>(byte3MixedCount),
-             static_cast<unsigned>((peakLeftPermille + 5U) / 10U),
-             static_cast<unsigned>((peakRightPermille + 5U) / 10U),
-             raw0,
-             raw1,
-             raw2,
-             raw3);
-}
-
-void maybeLogStartupSlotDiagnostic(const std::uint8_t* const bytes, const std::size_t bytesRead, bool* const logged) {
-    if (logged == nullptr || *logged) {
-        return;
-    }
-
-    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
-    if (peakLeftPermille < kAlignmentProbePeakPermille) {
-        return;
-    }
-    logSlotDiagnostic("Startup RX slot diag", bytes, bytesRead);
-    *logged = true;
 }
 
 bool hasStartupSlotMisalignment(const std::uint8_t* const bytes, const std::size_t bytesRead) {
@@ -324,7 +219,6 @@ bool AudioI2s::start() {
     alignmentProbeBlocksRemaining_ = kAlignmentProbeBlocks;
     startupSlipDetected_ = false;
     startupSlotMisaligned_ = false;
-    startupSlotDiagLogged_ = false;
     ESP_LOGI(TAG,
              "Started Pmod I2S2 passthrough: %u Hz stereo, %u-bit samples in %u-bit slots, DMA %ux%u frames (%u bytes)",
              config::kAudioSampleRateHz,
@@ -386,17 +280,6 @@ void AudioI2s::applyStartupShiftFallback() {
     ESP_LOGW(TAG, "Startup RX framing slip persisted; applying corrective right-shift fallback");
 }
 
-void AudioI2s::logCurrentRxDiagnostic(const char* const label) const {
-    if (!running_) {
-        ESP_LOGW(TAG, "Cannot log RX diagnostic while I2S is stopped");
-        return;
-    }
-
-    logSlotDiagnostic(label == nullptr ? "Runtime RX slot diag" : label,
-                      transferBuffer_.data(),
-                      transferBuffer_.size());
-}
-
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                      std::uint16_t* const rxPeakPermille,
                                      const std::uint8_t* const txOverrideBytes,
@@ -434,7 +317,6 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     }
 
     if (alignmentProbeBlocksRemaining_ > 0) {
-        maybeLogStartupSlotDiagnostic(transferBuffer_.data(), bytesRead, &startupSlotDiagLogged_);
         alignmentProbeBlocksRemaining_ -= 1;
         if (!startupSlotMisaligned_ && hasStartupSlotMisalignment(transferBuffer_.data(), bytesRead)) {
             startupSlotMisaligned_ = true;

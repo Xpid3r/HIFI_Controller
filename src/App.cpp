@@ -812,34 +812,6 @@ void App::handleCommand(const Command& command) {
             }
             break;
 
-        case CommandType::ResyncAudioPath: {
-            bool canResync = false;
-            AudioSource selectedSource = AudioSource::None;
-            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-                canResync = state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1 &&
-                            !state_.faults.any();
-                if (canResync) {
-                    state_.audioReady = false;
-                    state_.audioTestToneActive = false;
-                    updateMuteStateLocked();
-                    selectedSource = state_.selectedSource;
-                }
-                xSemaphoreGive(stateMutex_);
-            }
-
-            if (!canResync) {
-                ESP_LOGW(TAG, "Ignoring audio resync request because live Line In is not active");
-                break;
-            }
-
-            audioManager_.logRuntimeDiagnostic("Pre-resync RX slot diag");
-            ESP_LOGW(TAG, "Restarting live Pmod I2S2 path without reboot for diagnostics");
-            audioManager_.stop();
-            audioManager_.setSource(selectedSource);
-            audioManager_.start();
-            break;
-        }
-
         case CommandType::TempUpdate:
             updateTemperature(command.sensorIndex, command.temperatureC);
             break;

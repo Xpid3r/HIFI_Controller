@@ -142,10 +142,12 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - `Line In` uses a minimal passthrough path: Pmod ADC input -> ESP32 RX buffer -> ESP32 TX buffer -> Pmod DAC output.
 - Bluetooth audio transport is not implemented yet. The Bluetooth source is still a controller/UI placeholder for later work.
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
+- Internally, the ESP-IDF transport now uses slot-aligned 32-bit words while preserving the external `24-bit in 32-bit slots` bus format.
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
+- Boot-time and restart-time audio startup now include a real clocks-off restart dwell plus one deliberate extra muted startup pass, which stabilizes the previously intermittent bad-boot corruption state.
 
 ### Current repo mapping
 - `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -155,7 +157,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 
 ### Pmod I2S2 pin assumptions
 Current placeholder mapping for the bring-up build:
-- ESP32 `GPIO19` -> Pmod `1 D/A MCLK` and `7 A/D MCLK`
+- ESP32 `GPIO9` -> Pmod `1 D/A MCLK` and `7 A/D MCLK`
 - ESP32 `GPIO13` -> Pmod `2 D/A LRCK` and `8 A/D LRCK`
 - ESP32 `GPIO12` -> Pmod `3 D/A SCLK` and `9 A/D SCLK`
 - ESP32 `GPIO15` -> Pmod `4 D/A SDIN`
@@ -168,6 +170,71 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
+
+### Intermittent bad-boot glitch investigation
+The longest and most difficult `0.2a` debug thread was an intermittent `Line In` startup failure that only appeared on some cold boots or live I2S restarts.
+
+#### Symptoms
+- After a reboot, the wired `Line In` path could come up permanently corrupted until another restart or a full reboot.
+- The failure was not just a click or short startup burst. Once bad, the whole live audio stream stayed wrong.
+- Audible descriptions across testing included:
+  - white-noise overlay on top of music
+  - a lower-fidelity "old vinyl" style corruption
+  - occasional stuttering
+- The UI metrics were often misleadingly normal. Some bad boots still showed plausible `signal present` and peak values.
+
+#### Early observations
+- The corruption could also be triggered by a live debug restart, which made it clear the issue was a probabilistic bring-up/synchronization problem rather than a one-time power-on quirk.
+- The `Tone 1s` DAC test tone stayed clean during a bad live-input state except for a brief handoff artifact at start/stop, which strongly suggested the steady TX/DAC path itself was fundamentally healthy.
+- A full live I2S restart could recover a bad state, but could also turn a good state bad. That meant the restart sequence was both the failure source and the recovery path.
+
+#### What was investigated
+- Software sample/gain bugs: several earlier sample-format and gain issues were fixed during `0.1h`, but they did not explain this intermittent persistent boot failure.
+- Display/backlight coupling:
+  - PWM on the TFT `Lite` pin caused visible display corruption and was replaced by simple on/off control.
+  - The audio glitch still appeared before the screen turned on, so display wake timing was ruled out as the root cause of the persistent bad audio state.
+- GPIO choice for `MCLK`:
+  - `MCLK` was moved off ESP32-S3 `GPIO19` because that pin is also native USB D- and is a poor fit for a codec master clock during bring-up.
+  - The move to `GPIO9` was still the right cleanup, but it did not by itself eliminate the glitch.
+- Alternative wire format:
+  - A diagnostic branch changed the bus to `24-bit` slots with `384 x Fs` `MCLK`.
+  - That made startup less stable and introduced new failure modes, so the project returned to `24-bit audio in 32-bit slots`.
+- RX-only restart:
+  - Because the tone path was clean, an RX-only recovery was tested.
+  - It did not reliably clear bad states, so recovery returned to full restart of the live Pmod path.
+
+#### Diagnostic history
+- Startup slot diagnostics were added to inspect the raw 32-bit RX words arriving from ESP-IDF during the first non-silent startup blocks.
+- Those diagnostics showed at least one real bad-start family with obvious low-byte contamination in the nominally left-justified `24-in-32` data. That family could be detected and automatically scrubbed by muted startup retry.
+- A second bad family remained. It sounded wrong but looked much closer to a good stream in both the UI metrics and the startup slot dumps.
+- Runtime "pre-resync" diagnostics were then added before manual live restart. Those proved that some bad states still had apparently clean low bytes, so a simple slot-alignment detector was not enough.
+
+#### Conclusion
+- The bad-boot issue was not one single software math bug.
+- It was a timing-sensitive startup synchronization problem in the full live I2S bring-up/restart path.
+- There were at least two observable bad-start signatures:
+  - a slot-misalignment style failure with contaminated low bytes
+  - a second failure mode that left the live stream audibly wrong without the same obvious raw-word signature
+- Because full restart could both fail and recover, the core problem was not steady-state playback logic. It was the exact way the hardware and driver were being brought down and back up.
+
+#### Final fix that held
+The fix that finally made the glitch non-reproducible in repeated reboot and resync sweeps was not another detector. It was making restart more like a real hardware reset:
+- do not secretly start the wired I2S engine just because the system boots into `Standby`
+- keep the startup detectors for the clearly identifiable slot-misalignment and framing-slip cases
+- use slot-aligned 32-bit transport words internally so the software buffer layout matches the external framing more directly
+- add a real clocks-off restart dwell before reinitializing the Pmod I2S2 path
+- force one deliberate extra muted startup pass before the stream is allowed live
+
+In concrete terms, the final stabilizers are:
+- `config::kAudioRestartOffMs = 50`
+- `config::kAudioStartupMandatoryRestartPasses = 1`
+
+Together, those changes gave the codec/interface a genuine off-time plus a deterministic second muted bring-up instead of relying on one probabilistic first start.
+
+#### Cleanup after the fix
+- Once the glitch stopped reproducing, the temporary `Resync` debug button was removed from the UI.
+- Verbose startup slot-diagnostic dumps were also removed again.
+- The remaining serial output keeps only the useful startup warnings for the known scrubbed failure signatures.
 
 ## Front-panel behavior
 The front-panel power path now lives outside the UI:
@@ -186,10 +253,12 @@ The front-panel LED policy is controller-owned:
 - touchscreen works
 - display is running in landscape orientation
 - the main UI now presents a simplified control screen with a separate debug view
+- the display and backlight now turn fully off in `Standby`
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
+- the intermittent persistent `Line In` bad-boot corruption state has been stabilized by the new restart/off-dwell startup policy
 - software mute now works independently from relay mute
 - the main volume slider is live, persisted, and now provides the complete listening-level range including positive gain
 - clip indication and automatic one-step clip backoff are implemented on the wired line-input path
