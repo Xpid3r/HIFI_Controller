@@ -21,6 +21,7 @@ public:
     void clearStartupSlipDetected();
     void clearStartupSlotMisaligned();
     void applyStartupShiftFallback();
+    void logCurrentRxDiagnostic(const char* label) const;
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
                                const std::uint8_t* txOverrideBytes = nullptr,
@@ -39,6 +40,7 @@ private:
     uint16_t alignmentProbeBlocksRemaining_ {0};
     bool startupSlipDetected_ {false};
     bool startupSlotMisaligned_ {false};
+    bool startupSlotDiagLogged_ {false};
     TickType_t lastStopTick_ {0};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> transferBuffer_ {};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> txBuffer_ {};

@@ -381,6 +381,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
                          static_cast<unsigned>(config::kAudioStartupResyncMaxRetries),
                          static_cast<unsigned>((blockPeakPermille + 5U) / 10U),
                          static_cast<double>(volumeDb_));
+                lineI2s_.logCurrentRxDiagnostic("Pre-resync RX slot diag");
                 restartHardwareLocked();
                 unlock();
                 return AudioLoopEvent::None;
