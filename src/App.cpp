@@ -481,6 +481,7 @@ bool App::controllerForcesRelayMuteLocked() const {
         case RelaySequenceState::FaultLatched:
         case RelaySequenceState::StartupInrush:
         case RelaySequenceState::SourceChangeMuteHold:
+        case RelaySequenceState::ManualResyncHold:
         case RelaySequenceState::AudioReadyMuteHold:
         case RelaySequenceState::BluetoothWarmup:
         case RelaySequenceState::StandbyMuteHold:
@@ -589,7 +590,8 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
 }
 
 void App::processRelayStateMachine(const TickType_t nowTicks) {
-    if (relaySequenceState_ == RelaySequenceState::Idle || relaySequenceState_ == RelaySequenceState::FaultLatched) {
+    if (relaySequenceState_ == RelaySequenceState::Idle || relaySequenceState_ == RelaySequenceState::FaultLatched ||
+        relaySequenceState_ == RelaySequenceState::ManualResyncHold) {
         return;
     }
 
@@ -615,6 +617,9 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
 
         case RelaySequenceState::SourceChangeMuteHold:
             commitPendingSourceSelection(nowTicks);
+            break;
+
+        case RelaySequenceState::ManualResyncHold:
             break;
 
         case RelaySequenceState::AudioReadyMuteHold: {
@@ -808,6 +813,37 @@ void App::handleCommand(const Command& command) {
                 xSemaphoreGive(stateMutex_);
             }
             break;
+
+        case CommandType::ManualAudioResync: {
+            bool allowed = false;
+            bool relayMuteRequired = true;
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                allowed = state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1 &&
+                          !state_.faults.any();
+                if (allowed) {
+                    state_.audioReady = false;
+                    state_.audioTestToneActive = false;
+                    setRelaySequenceState(RelaySequenceState::ManualResyncHold, xTaskGetTickCount());
+                    relayMuteRequired = updateMuteStateLocked();
+                }
+                xSemaphoreGive(stateMutex_);
+            }
+
+            if (!allowed) {
+                ESP_LOGW(TAG, "Ignoring manual line-in resync because the Pmod audio path is not active");
+                break;
+            }
+
+            applySpeakerMuteState(relayMuteRequired);
+            if (!audioManager_.manualResync()) {
+                ESP_LOGW(TAG, "Manual line-in resync failed to restart the Pmod audio path");
+            }
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.audioTestToneActive = audioManager_.testToneActive();
+                xSemaphoreGive(stateMutex_);
+            }
+            break;
+        }
 
         case CommandType::TempUpdate:
             updateTemperature(command.sensorIndex, command.temperatureC);

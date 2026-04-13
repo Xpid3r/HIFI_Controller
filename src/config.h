@@ -51,8 +51,11 @@ constexpr uint32_t kAudioTransportBits = 32;
 constexpr uint32_t kAudioDmaDescriptorCount = 6;
 constexpr uint32_t kAudioDmaFrameCount = 240;
 constexpr uint32_t kAudioTransferTimeoutMs = 20;
-constexpr uint32_t kAudioTxWarmupMs = 30;
-constexpr uint32_t kAudioRestartOffMs = 50;
+// Debug experiment for `investigate-line-in-bad-boot`: give warm restarts a
+// longer clocks-off period plus a longer TX-only warmup before RX starts so
+// the Pmod path behaves more like a real hardware reset.
+constexpr uint32_t kAudioTxWarmupMs = 80;
+constexpr uint32_t kAudioRestartOffMs = 200;
 constexpr uint32_t kAudioWarningLogPeriodMs = 2000;
 constexpr uint16_t kAudioSignalPresentThresholdPermille = 3;
 constexpr uint16_t kAudioClipInputThresholdPermille = 980;

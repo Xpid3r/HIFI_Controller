@@ -23,6 +23,7 @@ public:
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
+    bool manualResync();
     AudioLoopEvent process(const AppState& state);
     [[nodiscard]] bool wantsRealtimeService() const;
     [[nodiscard]] bool signalPresent() const;
@@ -40,6 +41,7 @@ private:
     void armStartupPrimeLocked();
     void clearRuntimeStateLocked();
     void restartHardwareLocked();
+    void logStartupDebugProfileLocked() const;
     void clearInputMeter();
     void clearTestTone();
     void fillTestToneBuffer(std::size_t bytesToWrite);
@@ -67,6 +69,9 @@ private:
     uint32_t startupRecoveryBlocksRemaining_ {0};
     uint8_t startupResyncAttempts_ {0};
     bool startupPersistentIssueLogged_ {false};
+    bool startupLateDiagnosticLogged_ {false};
+    uint32_t postLiveDiagnosticBlocksRemaining_ {0};
+    bool postLiveDiagnosticLogged_ {false};
     bool livePassthroughStarted_ {false};
     uint32_t testToneFramesRemaining_ {0};
     float testTonePhaseRad_ {0.0f};
