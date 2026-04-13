@@ -2,7 +2,13 @@
 
 This project is being developed incrementally on versioned branches.
 
-The entries below are reconstructed from git history for `0.1a` through `0.1h`.
+The entries below are reconstructed from git history for `0.1a` through `0.2b`.
+
+## 0.2b - 2026-04-13
+- Clarified the TFT backlight documentation so it now states the Adafruit breakout `Lite` pin supports PWM in principle, while this prototype build still uses simple on/off control because PWM caused visible display corruption in the current wiring and hardware setup.
+- Serialized persistent settings ownership through the supervisor task so runtime audio events no longer mark settings dirty directly from the audio task.
+- Revisited the intermittent `Line In` bad-boot glitch after additional testing and confirmed it is still unresolved.
+- The current restart and muted-prime policy still appears to reduce the failure rate, but the issue remains probabilistic: sometimes it is hard to reproduce, and other times it appears regularly for a stretch with no obvious external change.
 
 ## 0.2a - 2026-04-13
 - Added standby display blanking plus TFT backlight control so the panel now turns fully off in `Standby` and wakes again in active states.
@@ -13,7 +19,7 @@ The entries below are reconstructed from git history for `0.1a` through `0.1h`.
 - Changed the ESP-IDF software transport to `32-bit` slot-aligned words so the internal RX/TX buffers match the wire-format framing more directly.
 - Added startup RX fault detection for two observed bad-start families: nonzero low-byte slot misalignment and a 1-bit framing-slip signature, both recovered by muted startup retries where applicable.
 - Identified that full I2S restart, not RX-only restart, is the meaningful recovery path for the persistent bad-boot state.
-- Finalized the successful startup fix by giving the audio hardware a real clocks-off restart dwell plus one deliberate extra muted startup pass, which made the glitch no longer reproducible during repeated reboot and resync sweeps.
+- Added a stronger startup mitigation by giving the audio hardware a real clocks-off restart dwell plus one deliberate extra muted startup pass, which made the glitch appear non-reproducible during the reboot and resync sweeps that were run at the time.
 - Removed the temporary `Resync` debug button and verbose startup slot-diagnostic logging again once the startup fix appeared stable.
 
 ## 0.1h - 2026-04-12

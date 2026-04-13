@@ -146,8 +146,9 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
+- Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
-- Boot-time and restart-time audio startup now include a real clocks-off restart dwell plus one deliberate extra muted startup pass, which stabilizes the previously intermittent bad-boot corruption state.
+- Boot-time and restart-time audio startup now include a real clocks-off restart dwell plus one deliberate extra muted startup pass, which appears to reduce the bad-boot corruption rate but has not eliminated the issue.
 
 ### Current repo mapping
 - `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -217,9 +218,10 @@ The longest and most difficult `0.2a` debug thread was an intermittent `Line In`
   - a slot-misalignment style failure with contaminated low bytes
   - a second failure mode that left the live stream audibly wrong without the same obvious raw-word signature
 - Because full restart could both fail and recover, the core problem was not steady-state playback logic. It was the exact way the hardware and driver were being brought down and back up.
+- Later retesting also showed the issue remains strongly probabilistic: sometimes it is hard to reproduce for many reboot sweeps, while other times it appears regularly for a stretch with no obvious external change.
 
-#### Final fix that held
-The fix that finally made the glitch non-reproducible in repeated reboot and resync sweeps was not another detector. It was making restart more like a real hardware reset:
+#### Strongest mitigation so far
+The strongest mitigation found so far was not another detector. It was making restart more like a real hardware reset:
 - do not secretly start the wired I2S engine just because the system boots into `Standby`
 - keep the startup detectors for the clearly identifiable slot-misalignment and framing-slip cases
 - use slot-aligned 32-bit transport words internally so the software buffer layout matches the external framing more directly
@@ -230,10 +232,10 @@ In concrete terms, the final stabilizers are:
 - `config::kAudioRestartOffMs = 50`
 - `config::kAudioStartupMandatoryRestartPasses = 1`
 
-Together, those changes gave the codec/interface a genuine off-time plus a deterministic second muted bring-up instead of relying on one probabilistic first start.
+Together, those changes gave the codec/interface a genuine off-time plus a deterministic second muted bring-up instead of relying on one probabilistic first start. They improved behavior in testing, but later retesting showed they should be treated as mitigation rather than a final root-cause fix.
 
-#### Cleanup after the fix
-- Once the glitch stopped reproducing, the temporary `Resync` debug button was removed from the UI.
+#### Cleanup after the mitigation pass
+- Once the glitch seemed to stop reproducing during the reboot and resync sweeps that were run at the time, the temporary `Resync` debug button was removed from the UI.
 - Verbose startup slot-diagnostic dumps were also removed again.
 - The remaining serial output keeps only the useful startup warnings for the known scrubbed failure signatures.
 
@@ -260,10 +262,11 @@ The front-panel LED policy is controller-owned:
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
-- the intermittent persistent `Line In` bad-boot corruption state has been stabilized by the new restart/off-dwell startup policy
+- the intermittent persistent `Line In` bad-boot corruption state appears to be reduced by the current restart/off-dwell startup policy, but it still returns unpredictably and is not yet considered solved
 - software mute now works independently from relay mute
 - the main volume slider is live, persisted, and now provides the complete listening-level range including positive gain
 - clip indication and automatic one-step clip backoff are implemented on the wired line-input path
+- persistent settings updates are now supervisor-owned rather than being initiated directly from the audio task
 - relay state debug is visible on screen
 - front-panel power button is implemented
 - front-panel indicator LED policy is implemented
