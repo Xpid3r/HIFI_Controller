@@ -5,6 +5,22 @@
 
 namespace {
 constexpr const char* TAG = "UiManager";
+
+bool shouldDisplayBeActive(const AppState& state) {
+    if (state.powerState == PowerState::Standby || state.powerState == PowerState::Off) {
+        return false;
+    }
+
+    if (state.powerState == PowerState::Fault) {
+        return true;
+    }
+
+    if (state.powerState == PowerState::Starting) {
+        return false;
+    }
+
+    return true;
+}
 }
 
 bool UiManager::init(CommandBus* commandBus) {
@@ -28,10 +44,27 @@ bool UiManager::init(CommandBus* commandBus) {
     }
 
     ESP_LOGI(TAG, "Display and LVGL bring-up complete");
+    displayActive_ = display_.enabled();
+    displayBrightness_ = display_.brightness();
     return true;
 }
 
 void UiManager::update(const AppState& state) {
+    const uint8_t desiredBrightness = state.settings.screenBrightness;
+    if (desiredBrightness != displayBrightness_) {
+        if (display_.setBrightness(desiredBrightness)) {
+            displayBrightness_ = desiredBrightness;
+        }
+    }
+
+    const bool shouldEnableDisplay = shouldDisplayBeActive(state);
+
+    if (shouldEnableDisplay && !displayActive_) {
+        if (display_.setEnabled(true)) {
+            displayActive_ = true;
+        }
+    }
+
     const TickType_t now = xTaskGetTickCount();
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(2000)) {
         lastLogTick_ = now;
@@ -50,6 +83,12 @@ void UiManager::update(const AppState& state) {
     }
 
     lvglUi_.updateState(state);
+
+    if (!shouldEnableDisplay && displayActive_) {
+        if (display_.setEnabled(false)) {
+            displayActive_ = false;
+        }
+    }
 }
 
 void UiManager::pollInput() {

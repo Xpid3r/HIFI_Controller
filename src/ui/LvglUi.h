@@ -28,6 +28,7 @@ private:
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
+    static void onResyncButtonClicked(lv_event_t* event);
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);

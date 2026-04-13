@@ -136,7 +136,7 @@ bool Display::init() {
         return false;
     }
 
-    err = esp_lcd_panel_disp_on_off(panelHandle_, true);
+    err = esp_lcd_panel_disp_on_off(panelHandle_, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_lcd_panel_disp_on_off failed: %s", esp_err_to_name(err));
         return false;
@@ -146,9 +146,57 @@ bool Display::init() {
         return false;
     }
 
-    setBacklight(true);
     initialized_ = true;
-    ESP_LOGI(TAG, "ILI9341 SPI panel initialized");
+    enabled_ = false;
+    setBacklight(false);
+    ESP_LOGI(TAG, "ILI9341 SPI panel initialized in dark/disabled state");
+    return true;
+}
+
+bool Display::setEnabled(const bool enabled) {
+    if (!initialized_) {
+        ESP_LOGE(TAG, "setEnabled called before init");
+        return false;
+    }
+
+    if (enabled_ == enabled) {
+        return true;
+    }
+
+    esp_err_t err = ESP_OK;
+    if (enabled) {
+        err = esp_lcd_panel_disp_on_off(panelHandle_, true);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "esp_lcd_panel_disp_on_off(1) failed: %s", esp_err_to_name(err));
+            return false;
+        }
+        setBacklight(true);
+    } else {
+        setBacklight(false);
+        err = esp_lcd_panel_disp_on_off(panelHandle_, false);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "esp_lcd_panel_disp_on_off(0) failed: %s", esp_err_to_name(err));
+            return false;
+        }
+    }
+    enabled_ = enabled;
+    ESP_LOGI(TAG, "Display %s", enabled ? "enabled" : "disabled");
+    return true;
+}
+
+bool Display::setBrightness(const uint8_t brightnessPercent) {
+    if (!initialized_) {
+        ESP_LOGE(TAG, "setBrightness called before init");
+        return false;
+    }
+
+    const uint8_t clampedBrightness = std::min<uint8_t>(brightnessPercent, 100U);
+    if (brightnessPercent_ == clampedBrightness) {
+        return true;
+    }
+
+    brightnessPercent_ = clampedBrightness;
+    applyBacklightLevel();
     return true;
 }
 
@@ -242,6 +290,14 @@ int Display::height() const {
     return kDisplayHeight;
 }
 
+bool Display::enabled() const {
+    return enabled_;
+}
+
+uint8_t Display::brightness() const {
+    return brightnessPercent_;
+}
+
 bool Display::configureBacklight() {
     int backlightPin = board::display::kBacklight;
     if (!isConfiguredPin(backlightPin)) {
@@ -259,6 +315,7 @@ bool Display::configureBacklight() {
         return false;
     }
 
+    backlightConfigured_ = true;
     return true;
 }
 
@@ -292,12 +349,22 @@ bool Display::flushPendingTransfers() {
     return true;
 }
 
-void Display::setBacklight(const bool enabled) const {
+void Display::setBacklight(const bool enabled) {
     if (!isConfiguredPin(board::display::kBacklight)) {
         return;
     }
 
-    const int level = enabled ? board::display::kBacklightOnLevel
-                              : (board::display::kBacklightOnLevel == 0 ? 1 : 0);
+    enabled_ = enabled;
+    applyBacklightLevel();
+}
+
+void Display::applyBacklightLevel() {
+    if (!backlightConfigured_) {
+        return;
+    }
+
+    const bool backlightOn = enabled_ && brightnessPercent_ > 0;
+    const int level =
+        backlightOn ? board::display::kBacklightOnLevel : (board::display::kBacklightOnLevel == 0 ? 1 : 0);
     gpio_set_level(static_cast<gpio_num_t>(board::display::kBacklight), level);
 }

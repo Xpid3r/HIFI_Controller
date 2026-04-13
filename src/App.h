@@ -25,6 +25,7 @@ private:
         Idle = 0,
         StartupInrush,
         SourceChangeMuteHold,
+        AudioReadyMuteHold,
         BluetoothWarmup,
         StandbyMuteHold,
         FaultLatched

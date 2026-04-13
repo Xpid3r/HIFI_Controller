@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AppState.h"
+#include "config.h"
 #include "display/Display.h"
 #include "freertos/FreeRTOS.h"
 #include "touch/Ft6206Touch.h"
@@ -21,4 +22,6 @@ private:
     LvglUi lvglUi_ {};
     TickType_t lastLogTick_ {0};
     bool touchAvailable_ {false};
+    bool displayActive_ {true};
+    uint8_t displayBrightness_ {config::kDefaultScreenBrightness};
 };

@@ -488,6 +488,7 @@ bool App::controllerForcesRelayMuteLocked() const {
         case RelaySequenceState::FaultLatched:
         case RelaySequenceState::StartupInrush:
         case RelaySequenceState::SourceChangeMuteHold:
+        case RelaySequenceState::AudioReadyMuteHold:
         case RelaySequenceState::BluetoothWarmup:
         case RelaySequenceState::StandbyMuteHold:
             return true;
@@ -622,6 +623,18 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
         case RelaySequenceState::SourceChangeMuteHold:
             commitPendingSourceSelection(nowTicks);
             break;
+
+        case RelaySequenceState::AudioReadyMuteHold: {
+            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+
+            bool relayMuteRequired = true;
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                relayMuteRequired = updateMuteStateLocked();
+                xSemaphoreGive(stateMutex_);
+            }
+            applySpeakerMuteState(relayMuteRequired);
+            break;
+        }
 
         case RelaySequenceState::BluetoothWarmup: {
             setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
@@ -764,6 +777,10 @@ void App::handleCommand(const Command& command) {
             bool relayMuteRequired = true;
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.audioReady = true;
+                if (state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1) {
+                    setRelaySequenceState(
+                        RelaySequenceState::AudioReadyMuteHold, xTaskGetTickCount(), config::kRelayAudioReadySettleMs);
+                }
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
@@ -794,6 +811,34 @@ void App::handleCommand(const Command& command) {
                 xSemaphoreGive(stateMutex_);
             }
             break;
+
+        case CommandType::ResyncAudioPath: {
+            bool canResync = false;
+            AudioSource selectedSource = AudioSource::None;
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                canResync = state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1 &&
+                            !state_.faults.any();
+                if (canResync) {
+                    state_.audioReady = false;
+                    state_.audioTestToneActive = false;
+                    updateMuteStateLocked();
+                    selectedSource = state_.selectedSource;
+                }
+                xSemaphoreGive(stateMutex_);
+            }
+
+            if (!canResync) {
+                ESP_LOGW(TAG, "Ignoring audio resync request because live Line In is not active");
+                break;
+            }
+
+            audioManager_.logRuntimeDiagnostic("Pre-resync RX slot diag");
+            ESP_LOGW(TAG, "Restarting live Pmod I2S2 path without reboot for diagnostics");
+            audioManager_.stop();
+            audioManager_.setSource(selectedSource);
+            audioManager_.start();
+            break;
+        }
 
         case CommandType::TempUpdate:
             updateTemperature(command.sensorIndex, command.temperatureC);
@@ -848,12 +893,13 @@ void App::transitionToStandby() {
     frontPanelPowerLongPressTriggered_ = false;
     resetFrontPanelPressSequenceLocked();
 
-    // Keep the wired I2S engine alive in standby so the Pmod clocks/data path
-    // stay in a known silent state from boot onward. That avoids the first
-    // post-start transition behaving differently from later source/standby
-    // cycles.
+    // Do not force a fresh I2S start just because we are entering standby.
+    // On cold boot, that created an extra hidden startup before the first live
+    // Line In handoff, which made reboot-only audio glitches much harder to
+    // scrub. If the engine is already running from an active session we simply
+    // leave it up; otherwise standby remains silent with the audio path idle
+    // until the first real source activation.
     audioManager_.setSource(AudioSource::None);
-    audioManager_.start();
     applySpeakerMuteState(true);
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {

@@ -14,8 +14,11 @@ constexpr gpio_num_t kRelaySoftStart = GPIO_NUM_6;
 constexpr gpio_num_t kRelayBtPower = GPIO_NUM_7;
 constexpr gpio_num_t kFanEnable = GPIO_NUM_8;
 
-constexpr gpio_num_t kBtStatusUartTx = GPIO_NUM_9;
-constexpr gpio_num_t kBtStatusUartRx = GPIO_NUM_10;
+// Reserved for a later BT status/control transport. Leave these unassigned
+// until that transport is actually implemented so they do not consume usable
+// GPIOs in the meantime.
+constexpr gpio_num_t kBtStatusUartTx = GPIO_NUM_NC;
+constexpr gpio_num_t kBtStatusUartRx = GPIO_NUM_NC;
 
 // Pmod I2S2 wired-audio test path.
 //
@@ -48,7 +51,12 @@ constexpr gpio_num_t kBtStatusUartRx = GPIO_NUM_10;
 //
 // TODO: Verify these placeholder GPIOs against the final PCB netlist before
 // audio bring-up on hardware.
-constexpr gpio_num_t kI2S0Mclk = GPIO_NUM_19;
+// Avoid GPIO19/20 for audio clocks on ESP32-S3. They are the native USB D-/D+
+// pins and Espressif notes they can wiggle during power-up, which is a bad fit
+// for codec MCLK because the DAC can latch a bad startup state before the app
+// takes control. GPIO9 is free in this project and is a normal GPIO on this
+// module, so use it for the Pmod MCLK line instead.
+constexpr gpio_num_t kI2S0Mclk = GPIO_NUM_9;
 constexpr gpio_num_t kI2S0Bclk = GPIO_NUM_12;
 constexpr gpio_num_t kI2S0Ws = GPIO_NUM_13;
 constexpr gpio_num_t kI2S0Din = GPIO_NUM_14;
@@ -98,10 +106,11 @@ namespace display {
 // TODO: Replace these placeholder SPI TFT pins with the final wiring for the
 // Adafruit ILI9341 breakout.
 //
-// For conservative bring-up on the Adafruit breakout, leave reset/backlight at
-// -1 first. The board has TFT auto-reset circuitry and the Lite pin is pulled
-// high by default, so the panel can initialize with the backlight always on
-// until we verify SPI communication.
+// For conservative bring-up on the Adafruit breakout, leave reset at `-1`
+// first. The board has TFT auto-reset circuitry. Set `kBacklight` to the GPIO
+// that drives the breakout `Lite` pin once that connection is wired; the
+// firmware now uses it for saved brightness in active modes and full backlight
+// off in standby.
 //
 // Note for this PlatformIO target (`esp32-s3-devkitc-1-n32r16v`): GPIO35/36/37
 // are not safe display pins because the module uses them for Octal flash/PSRAM.
@@ -110,7 +119,7 @@ constexpr int kSpiClock = 42;
 constexpr int kChipSelect = 47;
 constexpr int kDataCommand = 11;
 constexpr int kReset = -1;
-constexpr int kBacklight = -1;
+constexpr int kBacklight = GPIO_NUM_10;
 constexpr int kBacklightOnLevel = 1;
 constexpr bool kSwapXY = true;
 constexpr bool kMirrorX = false;

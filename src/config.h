@@ -30,6 +30,7 @@ constexpr uint32_t kThermalPollMs = 1000;
 constexpr uint32_t kSettingsSaveDelayMs = 2000;
 constexpr uint32_t kSoftStartDelayMs = 200;
 constexpr uint32_t kRelayMuteSettleMs = 75;
+constexpr uint32_t kRelayAudioReadySettleMs = 500;
 constexpr uint32_t kBtBootDelayMs = 1200;
 constexpr uint32_t kFrontPanelButtonDebounceMs = 30;
 constexpr uint32_t kFrontPanelPowerOffHoldMs = 1000;
@@ -46,24 +47,36 @@ constexpr uint32_t kAudioSampleRateHz = 48000;
 constexpr uint32_t kAudioChannelCount = 2;
 constexpr uint32_t kAudioSampleBits = 24;
 constexpr uint32_t kAudioSlotBits = 32;
+constexpr uint32_t kAudioTransportBits = 32;
 constexpr uint32_t kAudioDmaDescriptorCount = 6;
 constexpr uint32_t kAudioDmaFrameCount = 240;
 constexpr uint32_t kAudioTransferTimeoutMs = 20;
+constexpr uint32_t kAudioTxWarmupMs = 30;
+constexpr uint32_t kAudioRestartOffMs = 50;
 constexpr uint32_t kAudioWarningLogPeriodMs = 2000;
 constexpr uint16_t kAudioSignalPresentThresholdPermille = 3;
 constexpr uint16_t kAudioClipInputThresholdPermille = 980;
 constexpr uint16_t kAudioMeterDecayPermillePerBlock = 12;
-constexpr uint32_t kAudioStartupPrimeBlocks = 24;
+// The Pmod I2S2 DAC (CS4344) analog outputs need a substantial ramp time
+// after MCLK is first applied. Hold software mute long enough after the final
+// startup/restart so the DAC can settle before we declare audio live.
+constexpr uint32_t kAudioStartupPrimeMs = 450;
+constexpr uint32_t kAudioBlockDurationMs = (1000U * kAudioDmaFrameCount) / kAudioSampleRateHz;
+constexpr uint32_t kAudioStartupPrimeBlocks =
+    (kAudioStartupPrimeMs + kAudioBlockDurationMs - 1U) / kAudioBlockDurationMs;
+constexpr uint8_t kAudioStartupMandatoryRestartPasses = 1;
+constexpr uint32_t kAudioStartupRecoveryBlocks = 400;
+constexpr uint8_t kAudioStartupResyncMaxRetries = 2;
 constexpr uint32_t kAudioClipHoldBlocks = 200;
 constexpr uint32_t kAudioTestToneFrequencyHz = 1000;
 constexpr uint32_t kAudioTestToneDurationMs = 1000;
 constexpr uint16_t kAudioTestToneAmplitudePermille = 125;
 
-// ESP-IDF sizes STD-mode DMA buffers from the configured data width on ESP32-S3,
-// not the external slot width. For our 24-bit samples in 32-bit slots, the wire
-// clocks still use 32-bit slots, but the software read/write buffers are packed
-// 24-bit stereo frames.
-constexpr std::size_t kAudioSampleBytes = (kAudioSampleBits + 7U) / 8U;
+// Keep the wire format at 24-bit audio in 32-bit slots, but ask the ESP-IDF
+// driver for 32-bit words. That gives us explicit slot-aligned RX/TX buffers
+// instead of packed 24-bit software frames, which is less fragile during
+// startup resync experiments.
+constexpr std::size_t kAudioSampleBytes = (kAudioTransportBits + 7U) / 8U;
 constexpr std::size_t kAudioFrameBytes = kAudioChannelCount * kAudioSampleBytes;
 constexpr std::size_t kAudioTransferBlockBytes = kAudioDmaFrameCount * kAudioFrameBytes;
 constexpr std::size_t kAudioDmaRingBytes = kAudioDmaDescriptorCount * kAudioTransferBlockBytes;

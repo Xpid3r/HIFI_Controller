@@ -257,6 +257,18 @@ void LvglUi::onToneButtonClicked(lv_event_t* event) {
     self->recordUiAction("Tone");
 }
 
+void LvglUi::onResyncButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::ResyncAudioPath;
+    self->postCommand(command);
+    self->recordUiAction("Resync");
+}
+
 void LvglUi::onDebugButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -392,7 +404,7 @@ bool LvglUi::createWidgets() {
     const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
     const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
     const int debugStatusLabelWidth = debugCardWidth - (kCardPadding * 2);
-    const int buttonStackHeight = (kButtonHeight * 3) + (kButtonGap * 2);
+    const int buttonStackHeight = (kButtonHeight * 4) + (kButtonGap * 3);
     const int buttonTop = kCardTop + kButtonTopOffset;
     const int footerTop = buttonTop + buttonStackHeight + kButtonFooterGap;
 
@@ -609,6 +621,18 @@ bool LvglUi::createWidgets() {
     toneButtonLabel_ = lv_label_create(toneButton_);
     lv_label_set_text_static(toneButtonLabel_, "Tone 1s");
     lv_obj_center(toneButtonLabel_);
+
+    lv_obj_t* resyncButton = lv_button_create(debugPanel_);
+    lv_obj_set_size(resyncButton, kButtonWidth, kButtonHeight);
+    lv_obj_align(
+        resyncButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + ((kButtonHeight + kButtonGap) * 3));
+    lv_obj_set_style_radius(resyncButton, 20, 0);
+    lv_obj_set_style_shadow_width(resyncButton, 0, 0);
+    lv_obj_add_event_cb(resyncButton, &LvglUi::onResyncButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* resyncButtonLabel = lv_label_create(resyncButton);
+    lv_label_set_text_static(resyncButtonLabel, "Resync");
+    lv_obj_center(resyncButtonLabel);
 
     footerLabel_ = lv_label_create(debugPanel_);
     lv_label_set_text_static(footerLabel_, "UI\nactions\n0");

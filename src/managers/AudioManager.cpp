@@ -14,8 +14,8 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 2.0f * kPi;
 constexpr std::int32_t kAudioFullScale24 = 0x7FFFFF;
 constexpr std::uint32_t kUnityGainQ16 = 1U << 16;
-constexpr std::size_t kPackedSampleBytes = config::kAudioSampleBits / 8U;
-constexpr std::size_t kPackedFrameBytes = config::kAudioChannelCount * kPackedSampleBytes;
+constexpr std::size_t kTransportSampleBytes = config::kAudioSampleBytes;
+constexpr std::size_t kTransportFrameBytes = config::kAudioChannelCount * kTransportSampleBytes;
 constexpr uint32_t kAudioTestToneFrames =
     (config::kAudioSampleRateHz * config::kAudioTestToneDurationMs) / 1000U;
 constexpr float kAudioTestTonePhaseStep =
@@ -43,11 +43,23 @@ std::uint32_t volumeDbToGainQ16(const float volumeDb) {
     return gainDbToQ16(clampedVolumeDb);
 }
 
-void packSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
+void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
     const std::uint32_t raw24 = static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU;
-    bytes[0] = static_cast<std::uint8_t>(raw24 & 0xFFU);
-    bytes[1] = static_cast<std::uint8_t>((raw24 >> 8U) & 0xFFU);
-    bytes[2] = static_cast<std::uint8_t>((raw24 >> 16U) & 0xFFU);
+    const std::uint32_t rawWord = raw24 << 8U;
+    bytes[0] = static_cast<std::uint8_t>(rawWord & 0xFFU);
+    bytes[1] = static_cast<std::uint8_t>((rawWord >> 8U) & 0xFFU);
+    bytes[2] = static_cast<std::uint8_t>((rawWord >> 16U) & 0xFFU);
+    bytes[3] = static_cast<std::uint8_t>((rawWord >> 24U) & 0xFFU);
+}
+
+bool clipAtLowInputLooksCorrupt(const uint16_t blockPeakPermille, const std::uint32_t txGainQ16) {
+    if (txGainQ16 <= kUnityGainQ16) {
+        return true;
+    }
+
+    constexpr uint16_t kSuspiciousClipMarginPermille = 30;
+    const std::uint32_t expectedClipPermille = (1000U * kUnityGainQ16 + (txGainQ16 - 1U)) / txGainQ16;
+    return static_cast<std::uint32_t>(blockPeakPermille) + kSuspiciousClipMarginPermille < expectedClipPermille;
 }
 
 }  // namespace
@@ -59,6 +71,35 @@ bool AudioManager::lock() const {
 void AudioManager::unlock() const {
     if (mutex_ != nullptr) {
         xSemaphoreGive(mutex_);
+    }
+}
+
+void AudioManager::armStartupPrimeLocked() {
+    startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
+    startupRecoveryBlocksRemaining_ = config::kAudioStartupRecoveryBlocks;
+    clipWarningBlocksRemaining_ = 0;
+    actualClipActive_ = false;
+    lastAudioValid_ = false;
+    clearInputMeter();
+}
+
+void AudioManager::clearRuntimeStateLocked() {
+    rxTimeoutCount_ = 0;
+    lastDebugLogMs_ = 0;
+    clipWarningBlocksRemaining_ = 0;
+    actualClipActive_ = false;
+    startupPrimeBlocksRemaining_ = 0;
+    startupRecoveryBlocksRemaining_ = 0;
+    clearInputMeter();
+    clearTestTone();
+}
+
+void AudioManager::restartHardwareLocked() {
+    lineI2s_.stop();
+    clearRuntimeStateLocked();
+    lastAudioValid_ = false;
+    if (processingActive_ && lineI2s_.start()) {
+        armStartupPrimeLocked();
     }
 }
 
@@ -81,6 +122,9 @@ bool AudioManager::init() {
     clipWarningBlocksRemaining_ = 0;
     clipEventCount_ = 0;
     actualClipActive_ = false;
+    startupResyncAttempts_ = 0;
+    startupMandatoryRestartPassesRemaining_ = 0;
+    livePassthroughStarted_ = false;
     clearInputMeter();
     clearTestTone();
     silentBuffer_.fill(0);
@@ -116,11 +160,9 @@ void AudioManager::start() {
         // Let the codec clocks and the first RX/TX DMA blocks settle while we
         // are still muted. This keeps the first user-audible start consistent
         // across cold boots without affecting later source changes.
-        startupPrimeBlocksRemaining_ = config::kAudioStartupPrimeBlocks;
-        clipWarningBlocksRemaining_ = 0;
-        actualClipActive_ = false;
-        lastAudioValid_ = false;
-        clearInputMeter();
+        startupResyncAttempts_ = 0;
+        startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
+        armStartupPrimeLocked();
     }
     unlock();
 }
@@ -131,14 +173,11 @@ void AudioManager::stop() {
     }
 
     processingActive_ = false;
+    startupResyncAttempts_ = 0;
+    startupMandatoryRestartPassesRemaining_ = 0;
+    livePassthroughStarted_ = false;
+    clearRuntimeStateLocked();
     lastAudioValid_ = false;
-    rxTimeoutCount_ = 0;
-    lastDebugLogMs_ = 0;
-    startupPrimeBlocksRemaining_ = 0;
-    clipWarningBlocksRemaining_ = 0;
-    actualClipActive_ = false;
-    clearInputMeter();
-    clearTestTone();
     lineI2s_.stop();
     unlock();
 }
@@ -149,6 +188,12 @@ void AudioManager::setSource(const AudioSource source) {
     }
 
     activeSource_ = source;
+    if (sourceUsesPmodPassthrough(source) && processingActive_ && lineI2s_.isRunning() && !livePassthroughStarted_) {
+        startupResyncAttempts_ = 0;
+        startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
+        ESP_LOGI(TAG, "Re-priming Pmod I2S2 before first live Line In handoff");
+        restartHardwareLocked();
+    }
     unlock();
 }
 
@@ -190,6 +235,15 @@ bool AudioManager::triggerTestTone() {
     return true;
 }
 
+void AudioManager::logRuntimeDiagnostic(const char* const label) {
+    if (!lock()) {
+        return;
+    }
+
+    lineI2s_.logCurrentRxDiagnostic(label == nullptr ? "Runtime RX slot diag" : label);
+    unlock();
+}
+
 AudioLoopEvent AudioManager::process(const AppState& state) {
     if (!lock()) {
         return AudioLoopEvent::None;
@@ -203,12 +257,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         if (lineI2s_.isRunning()) {
             lineI2s_.stop();
         }
-        rxTimeoutCount_ = 0;
-        lastDebugLogMs_ = 0;
-        clipWarningBlocksRemaining_ = 0;
-        actualClipActive_ = false;
-        clearInputMeter();
-        clearTestTone();
+        clearRuntimeStateLocked();
         if (lastAudioValid_) {
             lastAudioValid_ = false;
             unlock();
@@ -282,12 +331,75 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
 
     if (primingStartup) {
+        const bool startupSlipDetected = lineI2s_.startupSlipDetected();
+        const bool startupSlotMisaligned = lineI2s_.startupSlotMisaligned();
+        if (startupSlipDetected || startupSlotMisaligned) {
+            if (startupResyncAttempts_ < config::kAudioStartupResyncMaxRetries) {
+                startupResyncAttempts_ += 1;
+                ESP_LOGW(TAG,
+                         "Restarting Pmod I2S2 startup prime after %s (%u/%u)",
+                         startupSlotMisaligned ? "slot misalignment" : "framing slip",
+                         static_cast<unsigned>(startupResyncAttempts_),
+                         static_cast<unsigned>(config::kAudioStartupResyncMaxRetries));
+                lineI2s_.clearStartupSlipDetected();
+                lineI2s_.clearStartupSlotMisaligned();
+                restartHardwareLocked();
+                unlock();
+                return AudioLoopEvent::None;
+            }
+
+            if (startupSlipDetected) {
+                ESP_LOGW(TAG,
+                         "Startup RX framing slip persisted after %u retries; using software shift fallback",
+                         static_cast<unsigned>(startupResyncAttempts_));
+                lineI2s_.applyStartupShiftFallback();
+            } else {
+                ESP_LOGW(TAG,
+                         "Startup RX slot misalignment persisted after %u retries; continuing with current stream",
+                         static_cast<unsigned>(startupResyncAttempts_));
+                lineI2s_.clearStartupSlotMisaligned();
+            }
+        }
+
+        if (startupPrimeBlocksRemaining_ == 1 && startupMandatoryRestartPassesRemaining_ > 0) {
+            startupMandatoryRestartPassesRemaining_ -= 1;
+            ESP_LOGI(TAG,
+                     "Running extra muted startup stabilization pass (%u remaining)",
+                     static_cast<unsigned>(startupMandatoryRestartPassesRemaining_));
+            restartHardwareLocked();
+            unlock();
+            return AudioLoopEvent::None;
+        }
+
         startupPrimeBlocksRemaining_ -= 1;
         actualClipActive_ = false;
         clearInputMeter();
         lastAudioValid_ = false;
         unlock();
         return AudioLoopEvent::None;
+    }
+
+    if (shouldRunPassthrough && startupRecoveryBlocksRemaining_ > 0) {
+        startupRecoveryBlocksRemaining_ -= 1;
+        if (txClipped && clipAtLowInputLooksCorrupt(blockPeakPermille, txGainQ16)) {
+            if (startupResyncAttempts_ < config::kAudioStartupResyncMaxRetries) {
+                startupResyncAttempts_ += 1;
+                ESP_LOGW(TAG,
+                         "Restarting Pmod I2S2 after suspicious startup clipping (%u/%u, peak=%u%%, vol=%.1f dB)",
+                         static_cast<unsigned>(startupResyncAttempts_),
+                         static_cast<unsigned>(config::kAudioStartupResyncMaxRetries),
+                         static_cast<unsigned>((blockPeakPermille + 5U) / 10U),
+                         static_cast<double>(volumeDb_));
+                restartHardwareLocked();
+                unlock();
+                return AudioLoopEvent::None;
+            }
+
+            ESP_LOGW(TAG,
+                     "Suspicious startup clipping persisted after %u retries; continuing with current stream",
+                     static_cast<unsigned>(startupResyncAttempts_));
+            startupRecoveryBlocksRemaining_ = 0;
+        }
     }
 
     if (shouldRunPassthrough) {
@@ -325,6 +437,9 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
 
     if (!lastAudioValid_) {
         lastAudioValid_ = true;
+        if (shouldRunPassthrough) {
+            livePassthroughStarted_ = true;
+        }
         ESP_LOGI(TAG,
                  "Pmod I2S2 passthrough stream is live (input peak %u%%)",
                  static_cast<unsigned>((inputPeakPermille_ + 5U) / 10U));
@@ -424,17 +539,17 @@ void AudioManager::clearTestTone() {
 }
 
 void AudioManager::fillTestToneBuffer(const std::size_t bytesToWrite) {
-    const std::size_t frameCount = bytesToWrite / kPackedFrameBytes;
+    const std::size_t frameCount = bytesToWrite / kTransportFrameBytes;
     const std::size_t activeFrames = std::min<std::size_t>(frameCount, testToneFramesRemaining_);
     std::fill_n(toneBuffer_.begin(), bytesToWrite, 0U);
 
     for (std::size_t frameIndex = 0; frameIndex < activeFrames; ++frameIndex) {
         const float sampleValue = std::sin(testTonePhaseRad_) * static_cast<float>(kAudioTestToneAmplitude24);
         const auto sample24 = static_cast<std::int32_t>(std::lround(sampleValue));
-        const std::size_t frameOffset = frameIndex * kPackedFrameBytes;
+        const std::size_t frameOffset = frameIndex * kTransportFrameBytes;
 
-        packSample24(toneBuffer_.data() + frameOffset, sample24);
-        packSample24(toneBuffer_.data() + frameOffset + kPackedSampleBytes, sample24);
+        packTransportSample24(toneBuffer_.data() + frameOffset, sample24);
+        packTransportSample24(toneBuffer_.data() + frameOffset + kTransportSampleBytes, sample24);
 
         testTonePhaseRad_ += kAudioTestTonePhaseStep;
         if (testTonePhaseRad_ >= kTwoPi) {
@@ -448,7 +563,7 @@ void AudioManager::fillSilentBuffer(const std::size_t bytesToWrite) {
 }
 
 void AudioManager::consumeTestToneFrames(const std::size_t bytesWritten) {
-    const uint32_t framesWritten = static_cast<uint32_t>(bytesWritten / kPackedFrameBytes);
+    const uint32_t framesWritten = static_cast<uint32_t>(bytesWritten / kTransportFrameBytes);
     if (framesWritten >= testToneFramesRemaining_) {
         clearTestTone();
         ESP_LOGI(TAG, "Audio test tone complete");

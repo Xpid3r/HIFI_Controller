@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "freertos/FreeRTOS.h"
 #include "driver/i2s_std.h"
 
 #include "config.h"
@@ -15,6 +16,12 @@ public:
     bool start();
     void stop();
     [[nodiscard]] bool isRunning() const;
+    [[nodiscard]] bool startupSlipDetected() const;
+    [[nodiscard]] bool startupSlotMisaligned() const;
+    void clearStartupSlipDetected();
+    void clearStartupSlotMisaligned();
+    void applyStartupShiftFallback();
+    void logCurrentRxDiagnostic(const char* label) const;
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
                                const std::uint8_t* txOverrideBytes = nullptr,
@@ -31,6 +38,10 @@ private:
     bool running_ {false};
     uint8_t rxShiftRightBits_ {0};
     uint16_t alignmentProbeBlocksRemaining_ {0};
+    bool startupSlipDetected_ {false};
+    bool startupSlotMisaligned_ {false};
+    bool startupSlotDiagLogged_ {false};
+    TickType_t lastStopTick_ {0};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> transferBuffer_ {};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> txBuffer_ {};
 };
