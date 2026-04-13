@@ -170,6 +170,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
+- The `0.2c` debug branch restores controlled startup diagnostics: one startup RX slot snapshot per bring-up attempt once real signal appears, plus one targeted pre-resync RX diagnostic before the automatic suspicious-start recovery restart.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
@@ -237,7 +238,7 @@ Together, those changes gave the codec/interface a genuine off-time plus a deter
 #### Cleanup after the mitigation pass
 - Once the glitch seemed to stop reproducing during the reboot and resync sweeps that were run at the time, the temporary `Resync` debug button was removed from the UI.
 - Verbose startup slot-diagnostic dumps were also removed again.
-- The remaining serial output keeps only the useful startup warnings for the known scrubbed failure signatures.
+- The remaining serial output kept only the useful startup warnings for the known scrubbed failure signatures until `0.2c`, where a smaller controlled subset of startup diagnostics was added back for renewed investigation.
 
 ## Front-panel behavior
 The front-panel power path now lives outside the UI:

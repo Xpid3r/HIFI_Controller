@@ -2,7 +2,12 @@
 
 This project is being developed incrementally on versioned branches.
 
-The entries below are reconstructed from git history for `0.1a` through `0.2b`.
+The entries below are reconstructed from git history for `0.1a` through `0.2c`.
+
+## 0.2c - 2026-04-13
+- Reintroduced startup audio instrumentation in a controlled form for the new debug pass.
+- The wired I2S path now logs one startup RX slot snapshot per bring-up attempt once real signal appears, plus one targeted pre-resync RX diagnostic before the automatic suspicious-start recovery restart.
+- This branch is intended for renewed investigation of the intermittent `Line In` bad-boot glitch rather than for claiming a finalized fix.
 
 ## 0.2b - 2026-04-13
 - Clarified the TFT backlight documentation so it now states the Adafruit breakout `Lite` pin supports PWM in principle, while this prototype build still uses simple on/off control because PWM caused visible display corruption in the current wiring and hardware setup.
@@ -14,7 +19,7 @@ The entries below are reconstructed from git history for `0.1a` through `0.2b`.
 - Added standby display blanking plus TFT backlight control so the panel now turns fully off in `Standby` and wakes again in active states.
 - Switched the TFT `Lite` handling to simple on/off control for this prototype build. The Adafruit breakout supports PWM backlight control in principle, but PWM drive on `Lite` caused visible display corruption in the current wiring and hardware setup.
 - Moved the Pmod I2S2 `MCLK` output off ESP32-S3 `GPIO19` and onto `GPIO9` so codec master clock no longer shares the native USB D- pin during bring-up.
-- Investigated and stabilized the long-running intermittent `Line In` bad-boot glitch where audio could come up persistently corrupted after a reboot or restart.
+- Investigated the long-running intermittent `Line In` bad-boot glitch where audio could come up persistently corrupted after a reboot or restart, and found a mitigation that significantly reduced the observed failure rate during the reboot and resync sweeps run at the time.
 - Kept the external wired-audio format at `48 kHz`, stereo, `24-bit` audio in `32-bit` slots after a `24-in-24` diagnostic branch proved less stable and introduced extra failure modes.
 - Changed the ESP-IDF software transport to `32-bit` slot-aligned words so the internal RX/TX buffers match the wire-format framing more directly.
 - Added startup RX fault detection for two observed bad-start families: nonzero low-byte slot misalignment and a 1-bit framing-slip signature, both recovered by muted startup retries where applicable.
