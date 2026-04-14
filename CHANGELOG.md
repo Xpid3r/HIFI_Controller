@@ -5,6 +5,8 @@ This project is being developed incrementally on versioned branches.
 The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
 ## Unreleased
+- Restructured the repo into a multi-firmware layout with the current ESP32-S3 controller project under `firmware/main_controller`, a new Bluetooth-side firmware scaffold under `firmware/bt_module`, and a shared protocol area under `shared/bt_protocol`.
+- Restored repo-root `platformio run` compatibility for the main controller so the existing top-level build workflow still works after the monorepo move.
 - Kept the speaker relay muted continuously through `Line In` source activation until the audio path reports `AudioReady`, removing the earlier unmute/remute relay churn during startup.
 - Shortened the final post-ready speaker-relay settle window because the Pmod path is already muted through TX warmup and startup prime before first live audio.
 

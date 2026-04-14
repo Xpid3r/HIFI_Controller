@@ -48,6 +48,6 @@ direct_dependencies:
 - espressif/esp_lcd_ili9341
 - espressif/led_strip
 - lvgl/lvgl
-manifest_hash: a5d464e458c75be16f76e2f3bed678770be7b182778fb83c22c6be5dd688142b
+manifest_hash: cbceb5ffe24c589e4eca0b8fae58a8ecf4f317f48bb33276aaeba420d7b1e319
 target: esp32s3
 version: 2.0.0

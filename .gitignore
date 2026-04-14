@@ -1,6 +1,7 @@
 # PlatformIO
 .pio/
 managed_components/
+/dependencies.lock
 
 # ESP-IDF config
 sdkconfig

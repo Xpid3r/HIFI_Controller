@@ -13,6 +13,40 @@ This project is an ESP32-based hi-fi controller with:
 
 The firmware now follows the intended split between UI, controller logic, and hardware-facing services. The LVGL layer reads shared state and emits commands, while the controller owns sequencing, safety rules, and the real system state.
 
+The repo is now organized as a small monorepo:
+- `firmware/main_controller`: current ESP32-S3 controller firmware
+- `firmware/bt_module`: secondary Bluetooth-side firmware scaffold
+- `shared/bt_protocol`: shared wire-protocol component for inter-board messages
+- `docs`: product, wiring, and architecture notes
+
+To keep the old day-to-day workflow intact, the repo root also now contains a thin PlatformIO compatibility wrapper:
+- `platformio.ini` at the repo root still builds the main controller when run from `HIFI_Controller/`
+- the wrapper source component under `main/` only exists to keep root `platformio run` working after the move
+- the real main-controller application code lives under `firmware/main_controller/main/`
+- the Bluetooth-side firmware is built from `firmware/bt_module/`
+
+## Build entry points
+There are now three practical build entry points, depending on what is being worked on.
+
+### 1. Repo-root main-controller build
+Use this for the existing workflow where the repo root is opened directly in PlatformIO or VS Code.
+
+- `platformio run` from the repo root builds the main controller
+- the repo-root `platformio.ini` is intentionally a compatibility layer, not the long-term home of the main firmware sources
+
+### 2. Direct main-controller build
+Use this when working specifically inside the main-controller firmware project.
+
+- `firmware/main_controller/platformio.ini` is the direct PlatformIO project for the ESP32-S3 controller
+- `firmware/main_controller/main/` contains the real app component and source tree
+
+### 3. Bluetooth-module build
+Use this when working specifically on the second ESP board.
+
+- `firmware/bt_module/platformio.ini` is the separate PlatformIO project for the Bluetooth-side ESP
+- `firmware/bt_module/main/` contains its app component
+- the current board/env there is still a scaffold and should be replaced with the final Bluetooth-board definition once that hardware choice is locked
+
 ## Main hardware
 - Main controller: ESP32-S3-WROOM-2-N32R16V
 - Secondary board: ESP32-DEVKITC-VIE used as Bluetooth interface
@@ -37,10 +71,10 @@ Responsible for:
 The UI must not directly control relays, power stages, source routing, or GPIO drivers.
 
 Current repo mapping:
-- `src/ui/LvglUi.*`
-- `src/display/Display.*`
-- `src/touch/Ft6206Touch.*`
-- `src/managers/UiManager.*`
+- `firmware/main_controller/main/ui/LvglUi.*`
+- `firmware/main_controller/main/display/Display.*`
+- `firmware/main_controller/main/touch/Ft6206Touch.*`
+- `firmware/main_controller/main/managers/UiManager.*`
 
 ### 2. Application/controller layer
 Responsible for:
@@ -55,9 +89,9 @@ Responsible for:
 This layer is the brain of the system.
 
 Current repo mapping:
-- `src/App.*`
-- `src/AppState.h`
-- `src/CommandBus.*`
+- `firmware/main_controller/main/App.*`
+- `firmware/main_controller/main/AppState.h`
+- `firmware/main_controller/main/CommandBus.*`
 
 ### 3. Driver/service layer
 Responsible for:
@@ -72,14 +106,14 @@ Responsible for:
 Drivers and services must not contain UI code.
 
 Current repo mapping:
-- `src/managers/RelayManager.*`
-- `src/managers/ThermalManager.*`
-- `src/managers/AudioManager.*`
-- `src/managers/BtLinkManager.*`
-- `src/managers/FrontPanelSwitchManager.*`
-- `src/managers/FrontPanelLedManager.*`
-- `src/settings/SettingsManager.*`
-- `src/board/OnboardRgbLed.*`
+- `firmware/main_controller/main/managers/RelayManager.*`
+- `firmware/main_controller/main/managers/ThermalManager.*`
+- `firmware/main_controller/main/managers/AudioManager.*`
+- `firmware/main_controller/main/managers/BtLinkManager.*`
+- `firmware/main_controller/main/managers/FrontPanelSwitchManager.*`
+- `firmware/main_controller/main/managers/FrontPanelLedManager.*`
+- `firmware/main_controller/main/settings/SettingsManager.*`
+- `firmware/main_controller/main/board/OnboardRgbLed.*`
 
 ## Design rules
 - UI reads state and sends commands.
@@ -152,10 +186,10 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
 
 ### Current repo mapping
-- `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
-- `src/managers/AudioManager.*`: audio task-facing control, passthrough servicing, metering, clip-event detection, and test tone handling
-- `src/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
-- `src/board_pins.h`: centralized Pmod I2S2 pin placeholders and board notes
+- `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
+- `firmware/main_controller/main/managers/AudioManager.*`: audio task-facing control, passthrough servicing, metering, clip-event detection, and test tone handling
+- `firmware/main_controller/main/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
+- `firmware/main_controller/main/board_pins.h`: centralized Pmod I2S2 pin placeholders and board notes
 
 ### Pmod I2S2 pin assumptions
 Current placeholder mapping for the bring-up build:
@@ -292,7 +326,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay outputs, full audio routing, Bluetooth audio transport, and thermal inputs are still partly placeholder-backed.
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
-- The Bluetooth sidecar behavior is modeled, but not yet a finished transport/control integration.
+- The Bluetooth sidecar behavior is modeled, but not yet a finished transport/control integration. The new `firmware/bt_module` and `shared/bt_protocol` folders are scaffolds for that next phase rather than a completed link implementation.
 - Final source routing beyond the current wired path, per-source calibration, Bluetooth audio transport, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 
 ## Coding expectations

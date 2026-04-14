@@ -1,0 +1,2 @@
+# Placeholder defaults for the Bluetooth-side firmware.
+# Board-specific and stack-specific options will be added during bring-up.
