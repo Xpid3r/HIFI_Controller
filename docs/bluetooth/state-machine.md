@@ -1,19 +1,28 @@
 # Bluetooth State Machine
 
-This document will describe the controller-facing and sidecar-facing Bluetooth states once the link behavior is defined.
+This document describes the controller-facing mode requests and the sidecar-facing runtime states for the Bluetooth ESP board.
 
-## Planned topics
-- power-off, booting, idle, discoverable, connected, streaming, and fault states
-- transitions driven by the main controller
-- transitions reported by the Bluetooth-side firmware
-- timeout and retry policy
+## Controller intent
+- the main controller requests a target `BtMode`: `Idle`, `Ready`, or `Pairing`
+- `Idle` means the sidecar should be non-connectable, non-discoverable, and disconnect any active A2DP session
+- `Ready` means the sidecar should be connectable but not discoverable, so previously known devices can reconnect without opening general pairing
+- `Pairing` means the sidecar should be both connectable and discoverable so a phone can find and pair with it
 
-## Current bring-up behavior
-- the sidecar boots in `Booting`
-- the controller requests a target `BtMode`: `Idle`, `Ready`, or `Pairing`
-- after a short startup delay the sidecar adopts the requested mode and reports `Idle` or `Pairing`
-- simulated `Ready` behavior now advances `Idle -> Connected -> Streaming` on short timers so the controller path can be exercised without a real Bluetooth stack
-- simulated `Pairing` behavior now advances `Pairing -> Connected` on a short timer
-- `Connected`, `Streaming`, and `Fault` are already defined in the sidecar-facing state model and will be driven by the real Bluetooth stack later
-- the sidecar emits `Hello` once and then periodic `Heartbeat` packets
+## Sidecar runtime state
+- the sidecar reports `Booting` until Classic BT and the A2DP sink profile are initialized
+- after boot, the sidecar derives its reported `BtState` from real Bluetooth runtime:
+  - `Idle` when the stack is ready and no A2DP source is connected
+  - `Pairing` when the requested mode is `Pairing` and no A2DP source is connected yet
+  - `Connected` when an A2DP source is connected
+  - `Streaming` when the A2DP audio state reports active audio
+  - `Fault` if the sidecar fails to initialize the Classic BT stack
+
+## Pairing behavior
+- the sidecar uses a headless-friendly policy for this bring-up stage
+- Security Simple Pairing confirmations are auto-accepted
+- legacy PIN requests are answered with a fixed `1234` PIN
+- this can be revisited later if the product needs a stricter or more user-visible pairing flow
+
+## Transport behavior
+- the sidecar emits `Hello` once and then periodic `Heartbeat` packets over the UART link
 - the controller keeps transport health local: if heartbeats stop arriving, the controller marks the sidecar link offline without redefining the sidecar's last reported runtime state

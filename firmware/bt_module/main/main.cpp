@@ -20,7 +20,7 @@ extern "C" void app_main(void) {
     }
 
     ESP_LOGI(TAG,
-             "Bluetooth module scaffold booted (protocol v%u)",
+             "Bluetooth module control plane booted (protocol v%u)",
              static_cast<unsigned>(bt_protocol::kProtocolVersion));
 
     while (true) {

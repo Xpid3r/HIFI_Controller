@@ -16,11 +16,14 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
 - first implemented messages: `Hello`, `Heartbeat`, `SetMode`, and `Status`
 - controller intent is sent as `BtMode`: `Idle`, `Ready`, or `Pairing`
 - sidecar runtime is reported as `BtState`: `Booting`, `Idle`, `Pairing`, `Connected`, `Streaming`, or `Fault`
+- `Ready` and `Pairing` are intentionally different:
+  - `Ready` keeps the sidecar connectable but not generally discoverable
+  - `Pairing` makes the sidecar discoverable for new-device pairing
 - controller-side transport timeout is treated as a local offline condition rather than a sidecar-reported state
 
 ## Planned topics
 - transport framing and CRC
 - boot and heartbeat behavior
 - mode requests from the main controller
-- Bluetooth status and metadata flowing back from the sidecar
+- Bluetooth status, metadata, and fault detail flowing back from the sidecar
 - recovery behavior after reset or link loss

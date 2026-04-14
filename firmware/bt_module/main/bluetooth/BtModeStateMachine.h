@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BtProtocol.h"
+#include "bluetooth/ClassicBtService.h"
 #include "freertos/FreeRTOS.h"
 
 class BtModeStateMachine {
@@ -13,14 +14,11 @@ public:
     [[nodiscard]] bt_protocol::BtState state() const;
 
 private:
-    bool applyRequestedMode(TickType_t nowTicks);
-    bool handleScheduledTransitions(TickType_t nowTicks);
-    void scheduleTransition(TickType_t nowTicks, TickType_t delayTicks);
+    bool refreshReportedState();
     bool setState(bt_protocol::BtState state);
 
     bt_protocol::BtMode requestedMode_ {bt_protocol::BtMode::Idle};
     bt_protocol::BtState state_ {bt_protocol::BtState::Booting};
-    TickType_t bootCompleteTick_ {0};
-    TickType_t transitionDeadlineTick_ {0};
     bool initialized_ {false};
+    ClassicBtService classicBtService_ {};
 };

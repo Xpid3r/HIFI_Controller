@@ -8,6 +8,7 @@ sdkconfig
 sdkconfig.*
 !sdkconfig.defaults
 !sdkconfig.defaults.*
+!firmware/bt_module/sdkconfig.bt-module-devkitc-vie
 
 # VSCode (keep only if you want shared settings)
 .vscode/

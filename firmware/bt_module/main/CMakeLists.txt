@@ -8,5 +8,8 @@ idf_component_register(
     SRCS ${app_sources}
     INCLUDE_DIRS "."
     REQUIRES
+        bt
         bt_protocol
+        driver
+        nvs_flash
 )
