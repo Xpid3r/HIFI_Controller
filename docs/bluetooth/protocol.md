@@ -13,12 +13,14 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
 ## Current bring-up slice
 - physical transport: UART
 - frame shape: `PacketHeader + payload + CRC16-CCITT`
-- first implemented messages: `Hello`, `Heartbeat`, and `Status`
-- first implemented controller behavior: translate sidecar `Connected` / `Streaming` into controller `BtConnected`, and all other sidecar states into `BtDisconnected`
+- first implemented messages: `Hello`, `Heartbeat`, `SetMode`, and `Status`
+- controller intent is sent as `BtMode`: `Idle`, `Ready`, or `Pairing`
+- sidecar runtime is reported as `BtState`: `Booting`, `Idle`, `Pairing`, `Connected`, `Streaming`, or `Fault`
+- controller-side transport timeout is treated as a local offline condition rather than a sidecar-reported state
 
 ## Planned topics
 - transport framing and CRC
 - boot and heartbeat behavior
-- source and power commands from the main controller
+- mode requests from the main controller
 - Bluetooth status and metadata flowing back from the sidecar
 - recovery behavior after reset or link loss

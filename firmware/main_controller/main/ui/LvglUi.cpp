@@ -28,7 +28,7 @@ constexpr int kButtonHeight = 32;
 constexpr int kButtonGap = 6;
 constexpr int kButtonTopOffset = 16;
 constexpr int kButtonFooterGap = 10;
-constexpr int kDebugButtonCount = 3;
+constexpr int kDebugButtonCount = 4;
 constexpr int kStatusLineSpacing = 19;
 constexpr int kMainStatusLineSpacing = 20;
 constexpr int kMainButtonHeight = 32;
@@ -45,9 +45,19 @@ bool temperatureReadingEquals(const TemperatureReading& left, const TemperatureR
     return left.valid == right.valid && floatEquals(left.celsius, right.celsius);
 }
 
+const char* bluetoothLinkText(const AppState& state) {
+    if (!state.relay.btPowerEnabled) {
+        return "off";
+    }
+    return state.bluetooth.linkOnline ? "up" : "down";
+}
+
 bool displayedStateEquals(const AppState& left, const AppState& right) {
     return left.powerState == right.powerState && left.selectedSource == right.selectedSource &&
-           left.mute.state == right.mute.state && left.bluetooth.status == right.bluetooth.status &&
+           left.mute.state == right.mute.state &&
+           left.bluetooth.requestedMode == right.bluetooth.requestedMode &&
+           left.bluetooth.reportedState == right.bluetooth.reportedState &&
+           left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
            left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
            temperatureReadingEquals(left.temperatures.sensors[0], right.temperatures.sensors[0]) &&
            temperatureReadingEquals(left.temperatures.sensors[1], right.temperatures.sensors[1]) &&
@@ -256,6 +266,19 @@ void LvglUi::onToneButtonClicked(lv_event_t* event) {
     command.type = CommandType::PlayAudioTestTone;
     self->postCommand(command);
     self->recordUiAction("Tone");
+}
+
+void LvglUi::onBtModeButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetBtMode;
+    command.btMode = self->nextBtMode(self->lastState_.bluetooth.requestedMode);
+    self->postCommand(command);
+    self->recordUiAction(bt_protocol::toString(command.btMode));
 }
 
 void LvglUi::onDebugButtonClicked(lv_event_t* event) {
@@ -611,6 +634,20 @@ bool LvglUi::createWidgets() {
     lv_label_set_text_static(toneButtonLabel_, "Tone 1s");
     lv_obj_center(toneButtonLabel_);
 
+    btModeButton_ = lv_button_create(debugPanel_);
+    lv_obj_set_size(btModeButton_, kButtonWidth, kButtonHeight);
+    lv_obj_align(btModeButton_,
+                 LV_ALIGN_TOP_RIGHT,
+                 -kScreenMargin,
+                 buttonTop + ((kButtonHeight + kButtonGap) * 3));
+    lv_obj_set_style_radius(btModeButton_, 20, 0);
+    lv_obj_set_style_shadow_width(btModeButton_, 0, 0);
+    lv_obj_add_event_cb(btModeButton_, &LvglUi::onBtModeButtonClicked, LV_EVENT_CLICKED, this);
+
+    btModeButtonLabel_ = lv_label_create(btModeButton_);
+    lv_label_set_text_static(btModeButtonLabel_, "BT Ready");
+    lv_obj_center(btModeButtonLabel_);
+
     footerLabel_ = lv_label_create(debugPanel_);
     lv_label_set_text_static(footerLabel_, "UI\nactions\n0");
     lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
@@ -621,6 +658,7 @@ bool LvglUi::createWidgets() {
 
     setActiveView(View::Main);
     syncVolumeSliderFromState(lastState_);
+    refreshBtModeButton();
 
     return true;
 }
@@ -671,6 +709,17 @@ void LvglUi::refreshMainVolumeLabel() {
     setLabelTextIfChanged(mainVolumeLabel_, text);
 }
 
+void LvglUi::refreshBtModeButton() {
+    if (btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
+        return;
+    }
+
+    const bt_protocol::BtMode nextMode = nextBtMode(lastState_.bluetooth.requestedMode);
+    char text[32] = {};
+    std::snprintf(text, sizeof(text), "BT %s", bt_protocol::toString(nextMode));
+    setLabelTextIfChanged(btModeButtonLabel_, text);
+}
+
 int LvglUi::volumeDbToSliderValue(const float volumeDb) const {
     const float clampedVolume = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     const float normalized =
@@ -689,7 +738,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
         temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
         frontPanelLabel_ == nullptr || touchLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr ||
         mainStatusLabel_ == nullptr || mainAudioLabel_ == nullptr || mainBtLabel_ == nullptr ||
-        mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr || mainMuteButtonLabel_ == nullptr) {
+        mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr || mainMuteButtonLabel_ == nullptr ||
+        btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
         return;
     }
 
@@ -708,8 +758,10 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "BT: %s   Peak: %u%%",
-                  toString(state.bluetooth.status),
+                  "BT: %s %s  Req:%s  Peak:%u%%",
+                  bluetoothLinkText(state),
+                  bt_protocol::toString(state.bluetooth.reportedState),
+                  bt_protocol::toString(state.bluetooth.requestedMode),
                   static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U));
     setLabelTextIfChanged(mainBtLabel_, text);
 
@@ -763,8 +815,10 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "BT: %s  Fan: %s",
-                  toString(state.bluetooth.status),
+                  "BT: %s st:%s rq:%s F:%s",
+                  bluetoothLinkText(state),
+                  bt_protocol::toString(state.bluetooth.reportedState),
+                  bt_protocol::toString(state.bluetooth.requestedMode),
                   toString(state.fanState));
     setLabelTextIfChanged(btLabel_, text);
 
@@ -815,6 +869,19 @@ void LvglUi::updateStateLabels(const AppState& state) {
         toneButton_, state.audioTestToneActive ? lv_color_hex(0xD96C06) : lv_color_hex(0x3AA7D8), 0);
     lv_obj_set_style_bg_opa(toneButton_, LV_OPA_COVER, 0);
     setLabelTextIfChanged(toneButtonLabel_, state.audioTestToneActive ? "Tone..." : "Tone 1s");
+
+    const bool btModeAvailable =
+        state.powerState == PowerState::Run && state.selectedSource == AudioSource::Bluetooth && state.relay.btPowerEnabled &&
+        !state.faults.any();
+    const bool btModeDisabled = lv_obj_has_state(btModeButton_, LV_STATE_DISABLED);
+    if (btModeAvailable && btModeDisabled) {
+        lv_obj_clear_state(btModeButton_, LV_STATE_DISABLED);
+    } else if (!btModeAvailable && !btModeDisabled) {
+        lv_obj_add_state(btModeButton_, LV_STATE_DISABLED);
+    }
+    lv_obj_set_style_bg_color(btModeButton_, btModeAvailable ? lv_color_hex(0x4E8F45) : lv_color_hex(0x55606A), 0);
+    lv_obj_set_style_bg_opa(btModeButton_, LV_OPA_COVER, 0);
+    refreshBtModeButton();
 }
 
 void LvglUi::postCommand(const Command& command) {
@@ -854,6 +921,18 @@ AudioSource LvglUi::nextSelectableSource(const AudioSource source) const {
         case AudioSource::LineIn3:
         default:
             return AudioSource::Bluetooth;
+    }
+}
+
+bt_protocol::BtMode LvglUi::nextBtMode(const bt_protocol::BtMode mode) const {
+    switch (mode) {
+        case bt_protocol::BtMode::Idle:
+            return bt_protocol::BtMode::Ready;
+        case bt_protocol::BtMode::Ready:
+            return bt_protocol::BtMode::Pairing;
+        case bt_protocol::BtMode::Pairing:
+        default:
+            return bt_protocol::BtMode::Idle;
     }
 }
 

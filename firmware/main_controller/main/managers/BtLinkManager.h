@@ -14,25 +14,30 @@ class BtLinkManager {
 public:
     bool init(CommandBus* commandBus);
     void setPowered(bool powered);
+    void setRequestedMode(bt_protocol::BtMode mode);
     void poll();
 
 private:
     void processRxBytes(const std::uint8_t* data, std::size_t sizeBytes);
     void processRxBuffer();
     void handlePacket(const bt_protocol::DecodedPacket& packet);
-    void updateRemoteState(bt_protocol::LinkState state);
+    void updateRemoteState(bt_protocol::BtState state);
+    void updateLinkStatus(bool linkOnline, bt_protocol::BtState state);
     bool sendPacket(bt_protocol::MessageType type, const void* payload, std::size_t payloadBytes);
     bool sendHello();
+    bool sendSetMode();
     bool sendHeartbeat(TickType_t nowTicks);
-    void postSimpleStatus(CommandType type) const;
+    void postLinkReport(bool linkOnline, bt_protocol::BtState state) const;
 
     CommandBus* commandBus_ {nullptr};
     bool transportReady_ {false};
     bool powered_ {false};
-    bool lastReportedConnected_ {false};
+    bool linkOnline_ {false};
     bool helloSent_ {false};
+    bool modeSyncPending_ {true};
     std::uint8_t nextSequence_ {0};
-    bt_protocol::LinkState remoteState_ {bt_protocol::LinkState::Offline};
+    bt_protocol::BtMode desiredMode_ {bt_protocol::BtMode::Idle};
+    bt_protocol::BtState remoteState_ {bt_protocol::BtState::Idle};
     TickType_t lastRxTick_ {0};
     TickType_t lastTxTick_ {0};
     TickType_t lastLogTick_ {0};

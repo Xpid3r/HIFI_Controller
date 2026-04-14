@@ -7,11 +7,12 @@
 #include "BtProtocol.h"
 #include "freertos/FreeRTOS.h"
 
+class BtModeStateMachine;
+
 class ControllerLink {
 public:
-    bool init();
+    bool init(BtModeStateMachine* stateMachine);
     void poll();
-    void setLinkState(bt_protocol::LinkState state);
 
 private:
     std::uint8_t makeStatusFlags() const;
@@ -23,12 +24,11 @@ private:
     bool sendHeartbeat(TickType_t nowTicks);
     bool sendStatus();
 
+    BtModeStateMachine* stateMachine_ {nullptr};
     bool transportReady_ {false};
     bool helloSent_ {false};
     bool controllerSeen_ {false};
     std::uint8_t nextSequence_ {0};
-    bt_protocol::LinkState state_ {bt_protocol::LinkState::Booting};
-    TickType_t bootCompleteTick_ {0};
     TickType_t lastControllerRxTick_ {0};
     TickType_t lastHeartbeatTxTick_ {0};
     TickType_t lastStatusTxTick_ {0};

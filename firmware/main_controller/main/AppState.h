@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "BtProtocol.h"
+
 constexpr std::size_t kTemperatureSensorCount = 3;
 
 enum class PowerState : uint8_t {
@@ -28,13 +30,6 @@ enum class MuteState : uint8_t {
     AutoMuted = 0,
     Muted,
     Unmuted
-};
-
-enum class BluetoothStatus : uint8_t {
-    Off = 0,
-    Starting,
-    Disconnected,
-    Connected
 };
 
 enum class FanState : uint8_t {
@@ -108,7 +103,9 @@ struct MuteStatus {
 };
 
 struct BluetoothState {
-    BluetoothStatus status {BluetoothStatus::Off};
+    bt_protocol::BtMode requestedMode {bt_protocol::BtMode::Idle};
+    bt_protocol::BtState reportedState {bt_protocol::BtState::Idle};
+    bool linkOnline {false};
 };
 
 struct FaultStatus {
@@ -238,21 +235,6 @@ inline const char* toString(const MuteState state) {
             return "Muted";
         case MuteState::Unmuted:
             return "Live";
-        default:
-            return "Unknown";
-    }
-}
-
-inline const char* toString(const BluetoothStatus status) {
-    switch (status) {
-        case BluetoothStatus::Off:
-            return "Off";
-        case BluetoothStatus::Starting:
-            return "Starting";
-        case BluetoothStatus::Disconnected:
-            return "Idle";
-        case BluetoothStatus::Connected:
-            return "Connected";
         default:
             return "Unknown";
     }

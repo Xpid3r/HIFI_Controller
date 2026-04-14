@@ -14,18 +14,17 @@ constexpr gpio_num_t kRelaySoftStart = GPIO_NUM_6;
 constexpr gpio_num_t kRelayBtPower = GPIO_NUM_7;
 constexpr gpio_num_t kFanEnable = GPIO_NUM_8;
 
-// Provisional inter-board UART transport to the Bluetooth sidecar.
+// Inter-board UART transport to the Bluetooth sidecar.
 //
-// GPIO20 is already used by the front-panel LED on this hardware revision, so
-// GPIO19 remains available only if you do not need the native USB D- signal.
-// That matches the current project direction, because the front-panel LED has
-// already claimed GPIO20. GPIO26 is presently unused in this project and gives the controller
-// a straightforward TX pin for the sidecar link.
-//
-// Replace these with the final PCB / harness routing once the two-board wiring
+// GPIO17 and GPIO18 are currently unused by the running firmware and avoid the
+// ESP32-S3 trouble spots for this board revision:
+//   - GPIO19/20 default USB-JTAG pins
+//   - GPIO26-37 Octal flash/PSRAM pins
+//   - GPIO43/44 console UART
+// Keep GPIO16 free for now as a nearby spare until the final two-board wiring
 // is locked down.
-constexpr gpio_num_t kBtLinkUartTx = GPIO_NUM_26;
-constexpr gpio_num_t kBtLinkUartRx = GPIO_NUM_19;
+constexpr gpio_num_t kBtLinkUartTx = GPIO_NUM_17;
+constexpr gpio_num_t kBtLinkUartRx = GPIO_NUM_18;
 
 // Pmod I2S2 wired-audio test path.
 //
@@ -71,8 +70,8 @@ constexpr gpio_num_t kI2S0Dout = GPIO_NUM_15;
 
 // Reserved for a later, separate Bluetooth digital-audio input path.
 constexpr gpio_num_t kI2S1Bclk = GPIO_NUM_16;
-constexpr gpio_num_t kI2S1Ws = GPIO_NUM_17;
-constexpr gpio_num_t kI2S1Din = GPIO_NUM_18;
+constexpr gpio_num_t kI2S1Ws = GPIO_NUM_NC;
+constexpr gpio_num_t kI2S1Din = GPIO_NUM_NC;
 
 constexpr gpio_num_t kTempSensor0 = GPIO_NUM_1;
 constexpr gpio_num_t kTempSensor1 = GPIO_NUM_2;

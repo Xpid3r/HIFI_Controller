@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "bluetooth/BtModeStateMachine.h"
 #include "board/board_pins.h"
 #include "driver/uart.h"
 #include "esp_err.h"
@@ -13,11 +14,16 @@ constexpr uart_port_t kLinkUartPort = UART_NUM_2;
 constexpr int kLinkBaudRate = 115200;
 constexpr TickType_t kHeartbeatIntervalTicks = pdMS_TO_TICKS(1000);
 constexpr TickType_t kControllerTimeoutTicks = pdMS_TO_TICKS(4000);
-constexpr TickType_t kBootingTicks = pdMS_TO_TICKS(1500);
 constexpr std::size_t kRxChunkBytes = 64;
 }  // namespace
 
-bool ControllerLink::init() {
+bool ControllerLink::init(BtModeStateMachine* stateMachine) {
+    stateMachine_ = stateMachine;
+    if (stateMachine_ == nullptr) {
+        ESP_LOGE(TAG, "Controller link requires a BT mode state machine");
+        return false;
+    }
+
     uart_config_t uartConfig {};
     uartConfig.baud_rate = kLinkBaudRate;
     uartConfig.data_bits = UART_DATA_8_BITS;
@@ -50,7 +56,6 @@ bool ControllerLink::init() {
     }
 
     transportReady_ = true;
-    bootCompleteTick_ = xTaskGetTickCount() + kBootingTicks;
     ESP_LOGI(TAG,
              "Controller link online on UART%d TX=%d RX=%d @ %d baud",
              static_cast<int>(kLinkUartPort),
@@ -64,6 +69,8 @@ void ControllerLink::poll() {
     if (!transportReady_) {
         return;
     }
+
+    const bool stateChanged = stateMachine_ != nullptr && stateMachine_->poll();
 
     std::uint8_t rxChunk[kRxChunkBytes];
     const int bytesRead = uart_read_bytes(kLinkUartPort, rxChunk, sizeof(rxChunk), 0);
@@ -80,8 +87,12 @@ void ControllerLink::poll() {
         }
     }
 
-    if (state_ == bt_protocol::LinkState::Booting && nowTicks >= bootCompleteTick_) {
-        setLinkState(bt_protocol::LinkState::Idle);
+    if (stateChanged && helloSent_) {
+        ESP_LOGI(TAG,
+                 "Sidecar state -> %s (mode=%s)",
+                 bt_protocol::toString(stateMachine_->state()),
+                 bt_protocol::toString(stateMachine_->requestedMode()));
+        (void)sendStatus();
     }
 
     if ((nowTicks - lastHeartbeatTxTick_) >= kHeartbeatIntervalTicks) {
@@ -95,27 +106,19 @@ void ControllerLink::poll() {
     }
 }
 
-void ControllerLink::setLinkState(const bt_protocol::LinkState state) {
-    if (state_ == state) {
-        return;
-    }
-
-    state_ = state;
-    ESP_LOGI(TAG, "Sidecar link state -> %s", bt_protocol::toString(state_));
-    if (helloSent_) {
-        (void)sendStatus();
-    }
-}
-
 std::uint8_t ControllerLink::makeStatusFlags() const {
     std::uint8_t flags = 0;
     if (controllerSeen_) {
         flags |= bt_protocol::toMask(bt_protocol::StatusFlags::ControllerSeen);
     }
-    if (state_ == bt_protocol::LinkState::Streaming) {
+    const bt_protocol::BtState state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
+    if (state == bt_protocol::BtState::Pairing) {
+        flags |= bt_protocol::toMask(bt_protocol::StatusFlags::PairingMode);
+    }
+    if (state == bt_protocol::BtState::Streaming) {
         flags |= bt_protocol::toMask(bt_protocol::StatusFlags::AudioStreaming);
     }
-    if (state_ == bt_protocol::LinkState::Fault) {
+    if (state == bt_protocol::BtState::Fault) {
         flags |= bt_protocol::toMask(bt_protocol::StatusFlags::Faulted);
     }
     return flags;
@@ -217,10 +220,24 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
-        case bt_protocol::MessageType::SetPower:
-        case bt_protocol::MessageType::SetSource:
-        case bt_protocol::MessageType::RequestPairing:
-        case bt_protocol::MessageType::ClearPairing:
+        case bt_protocol::MessageType::SetMode: {
+            bt_protocol::SetModePayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed controller mode request");
+                return;
+            }
+
+            const bool changed = stateMachine_ != nullptr && stateMachine_->setRequestedMode(payload.mode);
+            ESP_LOGI(TAG,
+                     "Controller mode request -> %s (state=%s)",
+                     bt_protocol::toString(payload.mode),
+                     stateMachine_ == nullptr ? "Unavailable" : bt_protocol::toString(stateMachine_->state()));
+            if (changed && helloSent_) {
+                (void)sendStatus();
+            }
+            break;
+        }
+
         case bt_protocol::MessageType::Metadata:
         case bt_protocol::MessageType::Fault:
             ESP_LOGI(TAG, "Controller sent %s (not handled yet)", bt_protocol::toString(packet.header.type));
@@ -256,7 +273,7 @@ bool ControllerLink::sendPacket(const bt_protocol::MessageType type,
 bool ControllerLink::sendHello() {
     bt_protocol::HelloPayload payload {};
     payload.role = bt_protocol::DeviceRole::BluetoothModule;
-    payload.state = state_;
+    payload.state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
     payload.flags = makeStatusFlags();
     payload.reserved = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(xTaskGetTickCount()));
@@ -265,7 +282,7 @@ bool ControllerLink::sendHello() {
 
 bool ControllerLink::sendHeartbeat(const TickType_t nowTicks) {
     bt_protocol::HeartbeatPayload payload {};
-    payload.state = state_;
+    payload.state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
     payload.flags = makeStatusFlags();
     payload.reserved = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(nowTicks));
@@ -278,7 +295,7 @@ bool ControllerLink::sendHeartbeat(const TickType_t nowTicks) {
 
 bool ControllerLink::sendStatus() {
     bt_protocol::StatusPayload payload {};
-    payload.state = state_;
+    payload.state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
     payload.flags = makeStatusFlags();
     payload.reserved = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(xTaskGetTickCount()));

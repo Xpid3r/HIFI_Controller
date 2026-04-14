@@ -17,10 +17,17 @@ enum class DeviceRole : std::uint8_t {
     BluetoothModule = 1,
 };
 
-enum class LinkState : std::uint8_t {
+enum class BtMode : std::uint8_t {
+    Idle = 0,
+    Ready,
+    Pairing,
+};
+
+enum class BtState : std::uint8_t {
     Offline = 0,
     Booting,
     Idle,
+    Pairing,
     Connected,
     Streaming,
     Fault,
@@ -29,10 +36,7 @@ enum class LinkState : std::uint8_t {
 enum class MessageType : std::uint8_t {
     Hello = 0,
     Heartbeat,
-    SetPower,
-    SetSource,
-    RequestPairing,
-    ClearPairing,
+    SetMode,
     Status,
     Metadata,
     Fault,
@@ -69,34 +73,28 @@ struct __attribute__((packed)) PacketHeader {
 
 struct __attribute__((packed)) HelloPayload {
     DeviceRole role {DeviceRole::MainController};
-    LinkState state {LinkState::Offline};
+    BtState state {BtState::Offline};
     std::uint8_t flags {0};
     std::uint8_t reserved {0};
     std::uint32_t uptimeMs {0};
 };
 
 struct __attribute__((packed)) HeartbeatPayload {
-    LinkState state {LinkState::Offline};
+    BtState state {BtState::Offline};
     std::uint8_t flags {0};
     std::uint16_t reserved {0};
     std::uint32_t uptimeMs {0};
 };
 
 struct __attribute__((packed)) StatusPayload {
-    LinkState state {LinkState::Offline};
+    BtState state {BtState::Offline};
     std::uint8_t flags {0};
     std::uint16_t reserved {0};
     std::uint32_t uptimeMs {0};
 };
 
-struct __attribute__((packed)) SetPowerPayload {
-    std::uint8_t enabled {0};
-    std::uint8_t reserved0 {0};
-    std::uint16_t reserved1 {0};
-};
-
-struct __attribute__((packed)) SetSourcePayload {
-    std::uint8_t source {0};
+struct __attribute__((packed)) SetModePayload {
+    BtMode mode {BtMode::Idle};
     std::uint8_t reserved0 {0};
     std::uint16_t reserved1 {0};
 };
@@ -116,17 +114,17 @@ static_assert(sizeof(PacketHeader) == 6, "Unexpected packet header size");
 static_assert(sizeof(HelloPayload) == 8, "Unexpected hello payload size");
 static_assert(sizeof(HeartbeatPayload) == 8, "Unexpected heartbeat payload size");
 static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
-static_assert(sizeof(SetPowerPayload) == 4, "Unexpected power payload size");
-static_assert(sizeof(SetSourcePayload) == 4, "Unexpected source payload size");
+static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {
     return kHeaderBytes + payloadBytes + kFooterBytes;
 }
 
 bool isValidHeader(const PacketHeader& header);
-bool isConnectedState(LinkState state);
+bool isConnectedState(BtState state);
 const char* toString(MessageType type);
-const char* toString(LinkState state);
+const char* toString(BtMode mode);
+const char* toString(BtState state);
 std::uint16_t crc16Ccitt(const std::uint8_t* data, std::size_t sizeBytes);
 bool encodePacket(MessageType type,
                   std::uint8_t sequence,

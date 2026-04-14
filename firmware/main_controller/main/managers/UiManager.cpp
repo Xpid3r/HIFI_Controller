@@ -69,7 +69,7 @@ void UiManager::update(const AppState& state) {
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(2000)) {
         lastLogTick_ = now;
         ESP_LOGI(TAG,
-                 "UI state: power=%s source=%s mute=%s rel_m=%d aud=%s sig=%s pk=%u%% clip=%s bt=%s fault=%u",
+                 "UI state: power=%s source=%s mute=%s rel_m=%d aud=%s sig=%s pk=%u%% clip=%s bt=%s/%s req=%s fault=%u",
                  toString(state.powerState),
                  toString(state.selectedSource),
                  toString(state.mute.state),
@@ -78,7 +78,9 @@ void UiManager::update(const AppState& state) {
                  state.audioSignalPresent ? "yes" : "no",
                  static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U),
                  state.audioClipWarning ? "yes" : "no",
-                 toString(state.bluetooth.status),
+                 state.bluetooth.linkOnline ? "up" : (state.relay.btPowerEnabled ? "down" : "off"),
+                 bt_protocol::toString(state.bluetooth.reportedState),
+                 bt_protocol::toString(state.bluetooth.requestedMode),
                  static_cast<unsigned>(state.faults.activeFlags));
     }
 

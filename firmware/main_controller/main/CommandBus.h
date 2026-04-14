@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "AppState.h"
+#include "BtProtocol.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -10,12 +11,12 @@ enum class CommandType : uint8_t {
     PowerOn = 0,
     GoStandby,
     SetSource,
+    SetBtMode,
     SetMuteState,
     SetVolume,
     ApplyClipVolumeBackoff,
     SetEqEnabled,
-    BtConnected,
-    BtDisconnected,
+    BtLinkReport,
     AudioReady,
     AudioLost,
     PlayAudioTestTone,
@@ -26,9 +27,12 @@ enum class CommandType : uint8_t {
 struct Command {
     CommandType type {CommandType::PowerOn};
     AudioSource source {AudioSource::None};
+    bt_protocol::BtMode btMode {bt_protocol::BtMode::Idle};
+    bt_protocol::BtState btState {bt_protocol::BtState::Idle};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     bool enabled {false};
+    bool linkOnline {false};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};
     uint32_t count {0};

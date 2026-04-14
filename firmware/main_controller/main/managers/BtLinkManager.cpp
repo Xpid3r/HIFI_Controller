@@ -19,6 +19,12 @@ constexpr std::size_t kRxChunkBytes = 64;
 bool BtLinkManager::init(CommandBus* commandBus) {
     commandBus_ = commandBus;
 
+    if (board::kBtLinkUartTx == GPIO_NUM_NC || board::kBtLinkUartRx == GPIO_NUM_NC) {
+        transportReady_ = false;
+        ESP_LOGW(TAG, "BT UART link disabled until controller-side UART pins are assigned");
+        return true;
+    }
+
     uart_config_t uartConfig {};
     uartConfig.baud_rate = kBtLinkBaudRate;
     uartConfig.data_bits = UART_DATA_8_BITS;
@@ -61,6 +67,11 @@ bool BtLinkManager::init(CommandBus* commandBus) {
 }
 
 void BtLinkManager::setPowered(const bool powered) {
+    if (!transportReady_) {
+        powered_ = false;
+        return;
+    }
+
     if (powered_ == powered) {
         return;
     }
@@ -68,26 +79,36 @@ void BtLinkManager::setPowered(const bool powered) {
     powered_ = powered;
     if (!powered_) {
         helloSent_ = false;
+        linkOnline_ = false;
+        modeSyncPending_ = true;
         rxBufferLength_ = 0;
-        remoteState_ = bt_protocol::LinkState::Offline;
+        remoteState_ = bt_protocol::BtState::Idle;
         lastRxTick_ = 0;
         lastTxTick_ = 0;
         (void)uart_flush_input(kBtLinkUartPort);
-        if (lastReportedConnected_) {
-            lastReportedConnected_ = false;
-            postSimpleStatus(CommandType::BtDisconnected);
-        }
         ESP_LOGI(TAG, "BT sidecar power is OFF");
         return;
     }
 
     rxBufferLength_ = 0;
-    remoteState_ = bt_protocol::LinkState::Offline;
+    linkOnline_ = false;
+    remoteState_ = bt_protocol::BtState::Booting;
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
     helloSent_ = false;
+    modeSyncPending_ = true;
     (void)uart_flush_input(kBtLinkUartPort);
     ESP_LOGI(TAG, "BT sidecar power is ON");
+}
+
+void BtLinkManager::setRequestedMode(const bt_protocol::BtMode mode) {
+    if (desiredMode_ == mode) {
+        return;
+    }
+
+    desiredMode_ = mode;
+    modeSyncPending_ = true;
+    ESP_LOGI(TAG, "BT mode request -> %s", bt_protocol::toString(desiredMode_));
 }
 
 void BtLinkManager::poll() {
@@ -108,18 +129,28 @@ void BtLinkManager::poll() {
         if (helloSent_) {
             lastTxTick_ = now;
         }
-    } else if ((now - lastTxTick_) >= kHeartbeatIntervalTicks) {
-        (void)sendHeartbeat(now);
+    } else {
+        if (modeSyncPending_) {
+            (void)sendSetMode();
+        }
+
+        if ((now - lastTxTick_) >= kHeartbeatIntervalTicks) {
+            (void)sendHeartbeat(now);
+        }
     }
 
-    if (remoteState_ != bt_protocol::LinkState::Offline && (now - lastRxTick_) >= kHeartbeatTimeoutTicks) {
+    if (linkOnline_ && (now - lastRxTick_) >= kHeartbeatTimeoutTicks) {
         ESP_LOGW(TAG, "BT sidecar heartbeat timed out");
-        updateRemoteState(bt_protocol::LinkState::Offline);
+        updateLinkStatus(false, remoteState_);
     }
 
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(5000)) {
         lastLogTick_ = now;
-        ESP_LOGI(TAG, "BT link state: %s", bt_protocol::toString(remoteState_));
+        ESP_LOGI(TAG,
+                 "BT link: %s state=%s mode=%s",
+                 linkOnline_ ? "online" : "offline",
+                 bt_protocol::toString(remoteState_),
+                 bt_protocol::toString(desiredMode_));
     }
 }
 
@@ -194,6 +225,7 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
                      bt_protocol::toString(payload.state),
                      payload.flags,
                      static_cast<unsigned long>(payload.uptimeMs));
+            modeSyncPending_ = true;
             updateRemoteState(payload.state);
             break;
         }
@@ -218,10 +250,7 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
-        case bt_protocol::MessageType::SetPower:
-        case bt_protocol::MessageType::SetSource:
-        case bt_protocol::MessageType::RequestPairing:
-        case bt_protocol::MessageType::ClearPairing:
+        case bt_protocol::MessageType::SetMode:
         case bt_protocol::MessageType::Metadata:
         case bt_protocol::MessageType::Fault:
             ESP_LOGI(TAG, "Ignoring unexpected sidecar packet: %s", bt_protocol::toString(packet.header.type));
@@ -229,21 +258,29 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
     }
 }
 
-void BtLinkManager::updateRemoteState(const bt_protocol::LinkState state) {
-    const bt_protocol::LinkState previousState = remoteState_;
+void BtLinkManager::updateRemoteState(const bt_protocol::BtState state) {
+    updateLinkStatus(true, state);
+}
+
+void BtLinkManager::updateLinkStatus(const bool linkOnline, const bt_protocol::BtState state) {
+    const bool linkChanged = (linkOnline_ != linkOnline);
+    const bool stateChanged = (remoteState_ != state);
+
+    linkOnline_ = linkOnline;
     remoteState_ = state;
 
-    if (previousState != state) {
-        ESP_LOGI(TAG, "BT sidecar state -> %s", bt_protocol::toString(state));
-    }
-
-    const bool connected = bt_protocol::isConnectedState(state);
-    if (connected == lastReportedConnected_) {
+    if (!linkChanged && !stateChanged) {
         return;
     }
 
-    lastReportedConnected_ = connected;
-    postSimpleStatus(connected ? CommandType::BtConnected : CommandType::BtDisconnected);
+    if (stateChanged) {
+        ESP_LOGI(TAG, "BT sidecar state -> %s", bt_protocol::toString(remoteState_));
+    }
+    if (linkChanged) {
+        ESP_LOGI(TAG, "BT sidecar link -> %s", linkOnline_ ? "online" : "offline");
+    }
+
+    postLinkReport(linkOnline_, remoteState_);
 }
 
 bool BtLinkManager::sendPacket(const bt_protocol::MessageType type,
@@ -274,16 +311,27 @@ bool BtLinkManager::sendPacket(const bt_protocol::MessageType type,
 bool BtLinkManager::sendHello() {
     bt_protocol::HelloPayload payload {};
     payload.role = bt_protocol::DeviceRole::MainController;
-    payload.state = bt_protocol::LinkState::Idle;
+    payload.state = bt_protocol::BtState::Idle;
     payload.flags = 0;
     payload.reserved = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(xTaskGetTickCount()));
     return sendPacket(bt_protocol::MessageType::Hello, &payload, sizeof(payload));
 }
 
+bool BtLinkManager::sendSetMode() {
+    bt_protocol::SetModePayload payload {};
+    payload.mode = desiredMode_;
+    const bool sent = sendPacket(bt_protocol::MessageType::SetMode, &payload, sizeof(payload));
+    if (sent) {
+        modeSyncPending_ = false;
+        lastTxTick_ = xTaskGetTickCount();
+    }
+    return sent;
+}
+
 bool BtLinkManager::sendHeartbeat(const TickType_t nowTicks) {
     bt_protocol::HeartbeatPayload payload {};
-    payload.state = bt_protocol::LinkState::Idle;
+    payload.state = bt_protocol::BtState::Idle;
     payload.flags = 0;
     payload.reserved = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(nowTicks));
@@ -294,12 +342,14 @@ bool BtLinkManager::sendHeartbeat(const TickType_t nowTicks) {
     return sent;
 }
 
-void BtLinkManager::postSimpleStatus(const CommandType type) const {
+void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtState state) const {
     if (commandBus_ == nullptr) {
         return;
     }
 
     Command command {};
-    command.type = type;
+    command.type = CommandType::BtLinkReport;
+    command.linkOnline = linkOnline;
+    command.btState = state;
     (void)commandBus_->post(command, 0);
 }

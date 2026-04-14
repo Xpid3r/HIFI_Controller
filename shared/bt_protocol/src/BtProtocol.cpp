@@ -11,15 +11,16 @@ bool isValidHeader(const PacketHeader& header) {
            header.payloadLength <= kMaxPayloadBytes;
 }
 
-bool isConnectedState(const LinkState state) {
+bool isConnectedState(const BtState state) {
     switch (state) {
-        case LinkState::Connected:
-        case LinkState::Streaming:
+        case BtState::Connected:
+        case BtState::Streaming:
             return true;
-        case LinkState::Offline:
-        case LinkState::Booting:
-        case LinkState::Idle:
-        case LinkState::Fault:
+        case BtState::Offline:
+        case BtState::Booting:
+        case BtState::Idle:
+        case BtState::Pairing:
+        case BtState::Fault:
         default:
             return false;
     }
@@ -31,14 +32,8 @@ const char* toString(const MessageType type) {
             return "Hello";
         case MessageType::Heartbeat:
             return "Heartbeat";
-        case MessageType::SetPower:
-            return "SetPower";
-        case MessageType::SetSource:
-            return "SetSource";
-        case MessageType::RequestPairing:
-            return "RequestPairing";
-        case MessageType::ClearPairing:
-            return "ClearPairing";
+        case MessageType::SetMode:
+            return "SetMode";
         case MessageType::Status:
             return "Status";
         case MessageType::Metadata:
@@ -50,19 +45,34 @@ const char* toString(const MessageType type) {
     }
 }
 
-const char* toString(const LinkState state) {
-    switch (state) {
-        case LinkState::Offline:
-            return "Offline";
-        case LinkState::Booting:
-            return "Booting";
-        case LinkState::Idle:
+const char* toString(const BtMode mode) {
+    switch (mode) {
+        case BtMode::Idle:
             return "Idle";
-        case LinkState::Connected:
+        case BtMode::Ready:
+            return "Ready";
+        case BtMode::Pairing:
+            return "Pairing";
+        default:
+            return "Unknown";
+    }
+}
+
+const char* toString(const BtState state) {
+    switch (state) {
+        case BtState::Offline:
+            return "Offline";
+        case BtState::Booting:
+            return "Booting";
+        case BtState::Idle:
+            return "Idle";
+        case BtState::Pairing:
+            return "Pairing";
+        case BtState::Connected:
             return "Connected";
-        case LinkState::Streaming:
+        case BtState::Streaming:
             return "Streaming";
-        case LinkState::Fault:
+        case BtState::Fault:
             return "Fault";
         default:
             return "Unknown";

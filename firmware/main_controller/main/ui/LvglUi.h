@@ -28,6 +28,7 @@ private:
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
+    static void onBtModeButtonClicked(lv_event_t* event);
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
@@ -40,12 +41,14 @@ private:
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
     void refreshMainVolumeLabel();
+    void refreshBtModeButton();
     [[nodiscard]] int volumeDbToSliderValue(float volumeDb) const;
     [[nodiscard]] float sliderValueToVolumeDb(int sliderValue) const;
     void updateTouchStatusLabel();
     void postCommand(const Command& command);
     void recordUiAction(const char* actionName);
     AudioSource nextSelectableSource(AudioSource source) const;
+    bt_protocol::BtMode nextBtMode(bt_protocol::BtMode mode) const;
 
     CommandBus* commandBus_ {nullptr};
     Display* display_ {nullptr};
@@ -77,6 +80,8 @@ private:
     lv_obj_t* touchLabel_ {nullptr};
     lv_obj_t* toneButton_ {nullptr};
     lv_obj_t* toneButtonLabel_ {nullptr};
+    lv_obj_t* btModeButton_ {nullptr};
+    lv_obj_t* btModeButtonLabel_ {nullptr};
     lv_obj_t* footerLabel_ {nullptr};
     float volumePreviewDb_ {-24.0f};
     float lastVolumeCommandDb_ {-24.0f};

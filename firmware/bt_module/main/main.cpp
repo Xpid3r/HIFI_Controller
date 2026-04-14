@@ -1,4 +1,5 @@
 #include "BtProtocol.h"
+#include "bluetooth/BtModeStateMachine.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -9,8 +10,11 @@ constexpr const char* TAG = "BtModule";
 }
 
 extern "C" void app_main(void) {
+    BtModeStateMachine btModeStateMachine;
+    btModeStateMachine.init();
+
     ControllerLink controllerLink;
-    if (!controllerLink.init()) {
+    if (!controllerLink.init(&btModeStateMachine)) {
         ESP_LOGE(TAG, "Failed to initialize controller UART link");
         return;
     }
