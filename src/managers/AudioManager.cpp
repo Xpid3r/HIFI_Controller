@@ -23,10 +23,6 @@ constexpr float kAudioTestTonePhaseStep =
 constexpr std::int32_t kAudioTestToneAmplitude24 =
     static_cast<std::int32_t>((static_cast<std::int64_t>(kAudioFullScale24) * config::kAudioTestToneAmplitudePermille) /
                               1000LL);
-constexpr uint32_t kLateStartupDiagnosticLeadBlocks = 2;
-constexpr uint32_t kPostLiveDiagnosticDelayMs = 1500;
-constexpr uint32_t kPostLiveDiagnosticDelayBlocks =
-    (kPostLiveDiagnosticDelayMs + config::kAudioBlockDurationMs - 1U) / config::kAudioBlockDurationMs;
 
 bool sourceUsesPmodPassthrough(const AudioSource source) {
     return source == AudioSource::LineIn1;
@@ -83,9 +79,6 @@ void AudioManager::armStartupPrimeLocked() {
     startupRecoveryBlocksRemaining_ = config::kAudioStartupRecoveryBlocks;
     startupFailureLatched_ = false;
     startupPersistentIssueLogged_ = false;
-    startupLateDiagnosticLogged_ = false;
-    postLiveDiagnosticBlocksRemaining_ = 0;
-    postLiveDiagnosticLogged_ = false;
     clipWarningBlocksRemaining_ = 0;
     actualClipActive_ = false;
     lastAudioValid_ = false;
@@ -101,9 +94,6 @@ void AudioManager::clearRuntimeStateLocked() {
     startupRecoveryBlocksRemaining_ = 0;
     startupFailureLatched_ = false;
     startupPersistentIssueLogged_ = false;
-    startupLateDiagnosticLogged_ = false;
-    postLiveDiagnosticBlocksRemaining_ = 0;
-    postLiveDiagnosticLogged_ = false;
     clearInputMeter();
     clearTestTone();
 }
@@ -115,15 +105,6 @@ void AudioManager::restartHardwareLocked() {
     if (processingActive_ && lineI2s_.start()) {
         armStartupPrimeLocked();
     }
-}
-
-void AudioManager::logStartupDebugProfileLocked() const {
-    ESP_LOGI(TAG,
-             "Startup debug profile: extra_muted_passes=%u restart_off=%u ms tx_warmup=%u ms retries=%u",
-             static_cast<unsigned>(config::kAudioStartupMandatoryRestartPasses),
-             static_cast<unsigned>(config::kAudioRestartOffMs),
-             static_cast<unsigned>(config::kAudioTxWarmupMs),
-             static_cast<unsigned>(config::kAudioStartupResyncMaxRetries));
 }
 
 bool AudioManager::init() {
@@ -186,7 +167,6 @@ void AudioManager::start() {
         startupResyncAttempts_ = 0;
         startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
         armStartupPrimeLocked();
-        logStartupDebugProfileLocked();
     }
     unlock();
 }
@@ -257,32 +237,6 @@ bool AudioManager::triggerTestTone() {
              static_cast<unsigned>((config::kAudioTestToneAmplitudePermille + 5U) / 10U));
     unlock();
     return true;
-}
-
-bool AudioManager::manualResync() {
-    if (!lock()) {
-        return false;
-    }
-
-    if (!processingActive_ || !lineI2s_.isRunning() || !sourceUsesPmodPassthrough(activeSource_)) {
-        unlock();
-        return false;
-    }
-
-    ESP_LOGW(TAG, "Manual Pmod I2S2 resync requested");
-    lineI2s_.logCurrentRxDiagnostic("Manual resync pre-restart RX diag");
-    startupResyncAttempts_ = 0;
-    startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
-    livePassthroughStarted_ = false;
-    lastAudioValid_ = false;
-    clearTestTone();
-    restartHardwareLocked();
-    const bool running = lineI2s_.isRunning();
-    if (running) {
-        logStartupDebugProfileLocked();
-    }
-    unlock();
-    return running;
 }
 
 AudioLoopEvent AudioManager::process(const AppState& state) {
@@ -399,7 +353,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
                 }
                 if (startupSlotMisaligned) {
                     ESP_LOGW(TAG,
-                             "Startup RX slot misalignment persisted after %u retries; continuing with current stream",
+                             "Startup RX slot misalignment persisted after %u retries",
                              static_cast<unsigned>(startupResyncAttempts_));
                     lineI2s_.logCurrentRxDiagnostic("Persistent startup RX slot misalignment");
                 }
@@ -421,15 +375,10 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             clearInputMeter();
             lastAudioValid_ = false;
             ESP_LOGE(TAG,
-                     "Startup RX corruption persisted after %u retries; latching startup failure until manual resync",
+                     "Startup RX corruption persisted after %u retries; latching startup failure until the next line-in restart",
                      static_cast<unsigned>(startupResyncAttempts_));
             unlock();
             return AudioLoopEvent::None;
-        }
-
-        if (!startupLateDiagnosticLogged_ && startupPrimeBlocksRemaining_ <= kLateStartupDiagnosticLeadBlocks) {
-            lineI2s_.logCurrentRxDiagnostic("Late startup RX diag");
-            startupLateDiagnosticLogged_ = true;
         }
 
         if (startupPrimeBlocksRemaining_ == 1 && startupMandatoryRestartPassesRemaining_ > 0) {
@@ -504,14 +453,6 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         clipWarningBlocksRemaining_ -= 1;
     }
 
-    if (shouldRunPassthrough && lastAudioValid_ && postLiveDiagnosticBlocksRemaining_ > 0 && testToneFramesRemaining_ == 0) {
-        postLiveDiagnosticBlocksRemaining_ -= 1;
-        if (postLiveDiagnosticBlocksRemaining_ == 0 && !postLiveDiagnosticLogged_) {
-            lineI2s_.logCurrentRxDiagnostic("Post-live RX diag");
-            postLiveDiagnosticLogged_ = true;
-        }
-    }
-
     rxTimeoutCount_ = 0;
     if (testToneFramesRemaining_ > 0) {
         consumeTestToneFrames(bytesTransferred);
@@ -532,8 +473,6 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         lastAudioValid_ = true;
         if (shouldRunPassthrough) {
             livePassthroughStarted_ = true;
-            postLiveDiagnosticBlocksRemaining_ = kPostLiveDiagnosticDelayBlocks;
-            postLiveDiagnosticLogged_ = false;
         }
         ESP_LOGI(TAG,
                  "Pmod I2S2 passthrough stream is live (input peak %u%%)",

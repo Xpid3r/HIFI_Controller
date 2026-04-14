@@ -28,7 +28,7 @@ constexpr int kButtonHeight = 32;
 constexpr int kButtonGap = 6;
 constexpr int kButtonTopOffset = 16;
 constexpr int kButtonFooterGap = 10;
-constexpr int kDebugButtonCount = 4;
+constexpr int kDebugButtonCount = 3;
 constexpr int kStatusLineSpacing = 19;
 constexpr int kMainStatusLineSpacing = 20;
 constexpr int kMainButtonHeight = 32;
@@ -256,18 +256,6 @@ void LvglUi::onToneButtonClicked(lv_event_t* event) {
     command.type = CommandType::PlayAudioTestTone;
     self->postCommand(command);
     self->recordUiAction("Tone");
-}
-
-void LvglUi::onResyncButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::ManualAudioResync;
-    self->postCommand(command);
-    self->recordUiAction("Resync");
 }
 
 void LvglUi::onDebugButtonClicked(lv_event_t* event) {
@@ -623,17 +611,6 @@ bool LvglUi::createWidgets() {
     lv_label_set_text_static(toneButtonLabel_, "Tone 1s");
     lv_obj_center(toneButtonLabel_);
 
-    resyncButton_ = lv_button_create(debugPanel_);
-    lv_obj_set_size(resyncButton_, kButtonWidth, kButtonHeight);
-    lv_obj_align(resyncButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + ((kButtonHeight + kButtonGap) * 3));
-    lv_obj_set_style_radius(resyncButton_, 20, 0);
-    lv_obj_set_style_shadow_width(resyncButton_, 0, 0);
-    lv_obj_add_event_cb(resyncButton_, &LvglUi::onResyncButtonClicked, LV_EVENT_CLICKED, this);
-
-    resyncButtonLabel_ = lv_label_create(resyncButton_);
-    lv_label_set_text_static(resyncButtonLabel_, "Resync");
-    lv_obj_center(resyncButtonLabel_);
-
     footerLabel_ = lv_label_create(debugPanel_);
     lv_label_set_text_static(footerLabel_, "UI\nactions\n0");
     lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
@@ -838,21 +815,6 @@ void LvglUi::updateStateLabels(const AppState& state) {
         toneButton_, state.audioTestToneActive ? lv_color_hex(0xD96C06) : lv_color_hex(0x3AA7D8), 0);
     lv_obj_set_style_bg_opa(toneButton_, LV_OPA_COVER, 0);
     setLabelTextIfChanged(toneButtonLabel_, state.audioTestToneActive ? "Tone..." : "Tone 1s");
-
-    const bool resyncAvailable =
-        state.powerState == PowerState::Run && state.selectedSource == AudioSource::LineIn1 && !state.faults.any() &&
-        !state.audioTestToneActive;
-    const bool resyncShouldBeDisabled = !resyncAvailable;
-    const bool resyncIsDisabled = lv_obj_has_state(resyncButton_, LV_STATE_DISABLED);
-    if (resyncShouldBeDisabled && !resyncIsDisabled) {
-        lv_obj_add_state(resyncButton_, LV_STATE_DISABLED);
-    } else if (!resyncShouldBeDisabled && resyncIsDisabled) {
-        lv_obj_clear_state(resyncButton_, LV_STATE_DISABLED);
-    }
-
-    lv_obj_set_style_bg_color(resyncButton_, lv_color_hex(0xD96C06), 0);
-    lv_obj_set_style_bg_opa(resyncButton_, LV_OPA_COVER, 0);
-    setLabelTextIfChanged(resyncButtonLabel_, "Resync");
 }
 
 void LvglUi::postCommand(const Command& command) {

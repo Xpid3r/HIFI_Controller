@@ -51,9 +51,9 @@ constexpr uint32_t kAudioTransportBits = 32;
 constexpr uint32_t kAudioDmaDescriptorCount = 6;
 constexpr uint32_t kAudioDmaFrameCount = 240;
 constexpr uint32_t kAudioTransferTimeoutMs = 20;
-// Debug experiment for `investigate-line-in-bad-boot`: give warm restarts a
-// longer clocks-off period plus a longer TX-only warmup before RX starts so
-// the Pmod path behaves more like a real hardware reset.
+// Give the Pmod path a longer clocks-off window plus a short TX-only warmup
+// before RX starts. This makes restart recovery behave closer to a true cold
+// start and reduced observed bring-up glitches during validation.
 constexpr uint32_t kAudioTxWarmupMs = 80;
 constexpr uint32_t kAudioRestartOffMs = 200;
 constexpr uint32_t kAudioWarningLogPeriodMs = 2000;
@@ -67,9 +67,8 @@ constexpr uint32_t kAudioStartupPrimeMs = 450;
 constexpr uint32_t kAudioBlockDurationMs = (1000U * kAudioDmaFrameCount) / kAudioSampleRateHz;
 constexpr uint32_t kAudioStartupPrimeBlocks =
     (kAudioStartupPrimeMs + kAudioBlockDurationMs - 1U) / kAudioBlockDurationMs;
-// Debug experiment for `investigate-line-in-bad-boot`: disable the forced
-// extra muted startup restart so we can measure whether that pass is helping
-// overall or whether it is provoking the slot-misalignment family.
+// Do not force an extra muted restart pass after startup. Validation showed
+// that the mandatory extra pass increased the chance of a bad line-in bring-up.
 constexpr uint8_t kAudioStartupMandatoryRestartPasses = 0;
 constexpr uint32_t kAudioStartupRecoveryBlocks = 400;
 constexpr uint8_t kAudioStartupResyncMaxRetries = 2;

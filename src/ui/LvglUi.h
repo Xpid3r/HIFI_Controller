@@ -28,7 +28,6 @@ private:
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
-    static void onResyncButtonClicked(lv_event_t* event);
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
@@ -78,8 +77,6 @@ private:
     lv_obj_t* touchLabel_ {nullptr};
     lv_obj_t* toneButton_ {nullptr};
     lv_obj_t* toneButtonLabel_ {nullptr};
-    lv_obj_t* resyncButton_ {nullptr};
-    lv_obj_t* resyncButtonLabel_ {nullptr};
     lv_obj_t* footerLabel_ {nullptr};
     float volumePreviewDb_ {-24.0f};
     float lastVolumeCommandDb_ {-24.0f};

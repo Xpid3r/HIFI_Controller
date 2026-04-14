@@ -19,7 +19,6 @@ enum class CommandType : uint8_t {
     AudioReady,
     AudioLost,
     PlayAudioTestTone,
-    ManualAudioResync,
     TempUpdate,
     FaultOvertemp
 };

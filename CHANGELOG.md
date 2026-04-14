@@ -7,7 +7,9 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.
 - The wired I2S path now logs one startup RX slot snapshot per bring-up attempt once real signal appears, plus one targeted pre-resync RX diagnostic before the automatic suspicious-start recovery restart.
-- This branch is intended for renewed investigation of the intermittent `Line In` bad-boot glitch rather than for claiming a finalized fix.
+- Retesting showed the intermittent `Line In` bad-boot glitch is still present, but the current startup policy with a longer clocks-off dwell, a longer TX-only warmup, and no forced extra muted restart pass reduced the observed incidence significantly compared with the earlier `0.2a` policy.
+- The strongest engineering conclusion from the renewed investigation is that the Pmod can retain a bad powered state across warm restarts: cutting only the Pmod `3.3 V` rail immediately clears the glitch, while clock-only I2S resync is weaker and not always sufficient.
+- The temporary debug UI hooks, extended waveform diagnostics, and serial-log trimming used during the `0.2c` investigation were removed again after testing. The branch now keeps the improved startup timing and the startup-corruption latch for the clearly detectable bad-start family.
 
 ## 0.2b - 2026-04-13
 - Clarified the TFT backlight documentation so it now states the Adafruit breakout `Lite` pin supports PWM in principle, while this prototype build still uses simple on/off control because PWM caused visible display corruption in the current wiring and hardware setup.

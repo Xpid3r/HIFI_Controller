@@ -148,7 +148,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
 - Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
-- Boot-time and restart-time audio startup now include a real clocks-off restart dwell plus one deliberate extra muted startup pass, which appears to reduce the bad-boot corruption rate but has not eliminated the issue.
+- Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
 
 ### Current repo mapping
 - `src/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -170,7 +170,6 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
-- The `0.2c` debug branch restores controlled startup diagnostics: one startup RX slot snapshot per bring-up attempt once real signal appears, plus one targeted pre-resync RX diagnostic before the automatic suspicious-start recovery restart.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
@@ -220,25 +219,29 @@ The longest and most difficult `0.2a` debug thread was an intermittent `Line In`
   - a second failure mode that left the live stream audibly wrong without the same obvious raw-word signature
 - Because full restart could both fail and recover, the core problem was not steady-state playback logic. It was the exact way the hardware and driver were being brought down and back up.
 - Later retesting also showed the issue remains strongly probabilistic: sometimes it is hard to reproduce for many reboot sweeps, while other times it appears regularly for a stretch with no obvious external change.
+- The decisive later result was hardware-side: if the system is in a glitched state, cutting only the Pmod `3.3 V` rail and restoring it makes the music resume clean immediately. That strongly suggests the Pmod/codec path can retain a bad powered state that survives clock-only I2S restart.
+- This makes the issue much more consistent with Pmod-side startup/state-retention behavior than with a pure ESP32 software processing bug.
 
 #### Strongest mitigation so far
-The strongest mitigation found so far was not another detector. It was making restart more like a real hardware reset:
+The strongest mitigation found so far was not another detector. It was making restart behave more like a real hardware reset:
 - do not secretly start the wired I2S engine just because the system boots into `Standby`
 - keep the startup detectors for the clearly identifiable slot-misalignment and framing-slip cases
 - use slot-aligned 32-bit transport words internally so the software buffer layout matches the external framing more directly
 - add a real clocks-off restart dwell before reinitializing the Pmod I2S2 path
-- force one deliberate extra muted startup pass before the stream is allowed live
+- add a longer TX-only warmup before RX starts
+- do not force an extra muted startup restart pass
 
 In concrete terms, the final stabilizers are:
-- `config::kAudioRestartOffMs = 50`
-- `config::kAudioStartupMandatoryRestartPasses = 1`
+- `config::kAudioRestartOffMs = 200`
+- `config::kAudioTxWarmupMs = 80`
+- `config::kAudioStartupMandatoryRestartPasses = 0`
 
-Together, those changes gave the codec/interface a genuine off-time plus a deterministic second muted bring-up instead of relying on one probabilistic first start. They improved behavior in testing, but later retesting showed they should be treated as mitigation rather than a final root-cause fix.
+Together, those changes reduced the observed failure rate substantially, especially for warm restart testing. They should still be treated as mitigation rather than a final root-cause fix, because a true Pmod power-cycle remains the strongest recovery path found so far.
 
 #### Cleanup after the mitigation pass
-- Once the glitch seemed to stop reproducing during the reboot and resync sweeps that were run at the time, the temporary `Resync` debug button was removed from the UI.
-- Verbose startup slot-diagnostic dumps were also removed again.
-- The remaining serial output kept only the useful startup warnings for the known scrubbed failure signatures until `0.2c`, where a smaller controlled subset of startup diagnostics was added back for renewed investigation.
+- The temporary live `Resync` button, extended waveform diagnostics, and serial-log cleanup used during the renewed `0.2c` investigation were removed again after testing.
+- The retained runtime safeguards are the longer startup timing and the startup-corruption latch for the clearly detectable slot-misalignment / framing-slip family.
+- The broader engineering lesson remains for future hardware: if practical, give the Pmod path a controllable power switch or reset so firmware can perform a true hardware reset instead of relying only on clock restart.
 
 ## Front-panel behavior
 The front-panel power path now lives outside the UI:
@@ -263,7 +266,9 @@ The front-panel LED policy is controller-owned:
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
-- the intermittent persistent `Line In` bad-boot corruption state appears to be reduced by the current restart/off-dwell startup policy, but it still returns unpredictably and is not yet considered solved
+- the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
+- the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
+- for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
 - software mute now works independently from relay mute
 - the main volume slider is live, persisted, and now provides the complete listening-level range including positive gain
 - clip indication and automatic one-step clip backoff are implemented on the wired line-input path
