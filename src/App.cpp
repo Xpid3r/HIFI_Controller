@@ -481,6 +481,7 @@ bool App::controllerForcesRelayMuteLocked() const {
         case RelaySequenceState::FaultLatched:
         case RelaySequenceState::StartupInrush:
         case RelaySequenceState::SourceChangeMuteHold:
+        case RelaySequenceState::AwaitAudioReady:
         case RelaySequenceState::AudioReadyMuteHold:
         case RelaySequenceState::BluetoothWarmup:
         case RelaySequenceState::StandbyMuteHold:
@@ -562,7 +563,9 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
             relayManager_.setBtPowerEnabled(false);
             btLinkManager_.setPowered(false);
             audioManager_.start();
-            setRelaySequenceState(RelaySequenceState::Idle, nowTicks);
+            setRelaySequenceState(source == AudioSource::LineIn1 ? RelaySequenceState::AwaitAudioReady
+                                                                 : RelaySequenceState::Idle,
+                                  nowTicks);
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.bluetooth.status = BluetoothStatus::Off;
                 state_.relay.btPowerEnabled = false;
@@ -589,7 +592,8 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
 }
 
 void App::processRelayStateMachine(const TickType_t nowTicks) {
-    if (relaySequenceState_ == RelaySequenceState::Idle || relaySequenceState_ == RelaySequenceState::FaultLatched) {
+    if (relaySequenceState_ == RelaySequenceState::Idle || relaySequenceState_ == RelaySequenceState::AwaitAudioReady ||
+        relaySequenceState_ == RelaySequenceState::FaultLatched) {
         return;
     }
 
@@ -670,6 +674,7 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
         }
 
         case RelaySequenceState::Idle:
+        case RelaySequenceState::AwaitAudioReady:
         case RelaySequenceState::FaultLatched:
             break;
     }
@@ -774,7 +779,8 @@ void App::handleCommand(const Command& command) {
             bool relayMuteRequired = true;
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.audioReady = true;
-                if (state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1) {
+                if (state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::LineIn1 &&
+                    relaySequenceState_ == RelaySequenceState::AwaitAudioReady) {
                     setRelaySequenceState(
                         RelaySequenceState::AudioReadyMuteHold, xTaskGetTickCount(), config::kRelayAudioReadySettleMs);
                 }

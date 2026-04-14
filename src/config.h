@@ -30,7 +30,10 @@ constexpr uint32_t kThermalPollMs = 1000;
 constexpr uint32_t kSettingsSaveDelayMs = 2000;
 constexpr uint32_t kSoftStartDelayMs = 200;
 constexpr uint32_t kRelayMuteSettleMs = 75;
-constexpr uint32_t kRelayAudioReadySettleMs = 500;
+// AudioManager already keeps the Pmod path muted through TX warmup and startup
+// prime, so the relay only needs a short final settle once the stream is
+// actually marked ready.
+constexpr uint32_t kRelayAudioReadySettleMs = 150;
 constexpr uint32_t kBtBootDelayMs = 1200;
 constexpr uint32_t kFrontPanelButtonDebounceMs = 30;
 constexpr uint32_t kFrontPanelPowerOffHoldMs = 1000;
