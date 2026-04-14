@@ -144,6 +144,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
 - Internally, the ESP-IDF transport now uses slot-aligned 32-bit words while preserving the external `24-bit in 32-bit slots` bus format.
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
+- `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
 - Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
@@ -266,6 +267,7 @@ The front-panel LED policy is controller-owned:
 - UI commands flow through `CommandBus`
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
+- the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset

@@ -4,6 +4,10 @@ This project is being developed incrementally on versioned branches.
 
 The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
+## Unreleased
+- Kept the speaker relay muted continuously through `Line In` source activation until the audio path reports `AudioReady`, removing the earlier unmute/remute relay churn during startup.
+- Shortened the final post-ready speaker-relay settle window because the Pmod path is already muted through TX warmup and startup prime before first live audio.
+
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.
 - The wired I2S path now logs one startup RX slot snapshot per bring-up attempt once real signal appears, plus one targeted pre-resync RX diagnostic before the automatic suspicious-start recovery restart.
