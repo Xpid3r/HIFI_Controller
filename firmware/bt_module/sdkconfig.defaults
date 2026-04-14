@@ -1,2 +1,4 @@
-# Placeholder defaults for the Bluetooth-side firmware.
-# Board-specific and stack-specific options will be added during bring-up.
+# ESP32-DEVKITC-VIE carries an ESP32-WROVER-IE module with 8MB flash.
+# Keep the generated image headers aligned with the actual hardware.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"

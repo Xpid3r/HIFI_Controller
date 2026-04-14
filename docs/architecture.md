@@ -19,20 +19,11 @@ The repo is now organized as a small monorepo:
 - `shared/bt_protocol`: shared wire-protocol component for inter-board messages
 - `docs`: product, wiring, and architecture notes
 
-To keep the old day-to-day workflow intact, the repo root also now contains a thin PlatformIO compatibility wrapper:
-- `platformio.ini` at the repo root still builds the main controller when run from `HIFI_Controller/`
-- the wrapper source component under `main/` only exists to keep root `platformio run` working after the move
-- the real main-controller application code lives under `firmware/main_controller/main/`
-- the Bluetooth-side firmware is built from `firmware/bt_module/`
-
 ## Build entry points
-There are now three practical build entry points, depending on what is being worked on.
+There are now two real PlatformIO projects plus one recommended VSCode workspace.
 
-### 1. Repo-root main-controller build
-Use this for the existing workflow where the repo root is opened directly in PlatformIO or VS Code.
-
-- `platformio run` from the repo root builds the main controller
-- the repo-root `platformio.ini` is intentionally a compatibility layer, not the long-term home of the main firmware sources
+### 1. VSCode workspace
+The recommended day-to-day flow is opening `HIFI_Controller.code-workspace`, which exposes the repo root plus both firmware projects in one editor window while keeping PlatformIO actions tied to the correct firmware folder.
 
 ### 2. Direct main-controller build
 Use this when working specifically inside the main-controller firmware project.
@@ -45,7 +36,7 @@ Use this when working specifically on the second ESP board.
 
 - `firmware/bt_module/platformio.ini` is the separate PlatformIO project for the Bluetooth-side ESP
 - `firmware/bt_module/main/` contains its app component
-- the current board/env there is still a scaffold and should be replaced with the final Bluetooth-board definition once that hardware choice is locked
+- the current board/env there targets `ESP32-DEVKITC-VIE`
 
 ## Main hardware
 - Main controller: ESP32-S3-WROOM-2-N32R16V

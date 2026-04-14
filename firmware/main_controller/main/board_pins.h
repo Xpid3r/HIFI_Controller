@@ -14,11 +14,18 @@ constexpr gpio_num_t kRelaySoftStart = GPIO_NUM_6;
 constexpr gpio_num_t kRelayBtPower = GPIO_NUM_7;
 constexpr gpio_num_t kFanEnable = GPIO_NUM_8;
 
-// Reserved for a later BT status/control transport. Leave these unassigned
-// until that transport is actually implemented so they do not consume usable
-// GPIOs in the meantime.
-constexpr gpio_num_t kBtStatusUartTx = GPIO_NUM_NC;
-constexpr gpio_num_t kBtStatusUartRx = GPIO_NUM_NC;
+// Provisional inter-board UART transport to the Bluetooth sidecar.
+//
+// GPIO20 is already used by the front-panel LED on this hardware revision, so
+// GPIO19 remains available only if you do not need the native USB D- signal.
+// That matches the current project direction, because the front-panel LED has
+// already claimed GPIO20. GPIO26 is presently unused in this project and gives the controller
+// a straightforward TX pin for the sidecar link.
+//
+// Replace these with the final PCB / harness routing once the two-board wiring
+// is locked down.
+constexpr gpio_num_t kBtLinkUartTx = GPIO_NUM_26;
+constexpr gpio_num_t kBtLinkUartRx = GPIO_NUM_19;
 
 // Pmod I2S2 wired-audio test path.
 //

@@ -1,0 +1,32 @@
+{
+    "folders": [
+        {
+            "name": "Repo Root",
+            "path": "."
+        },
+        {
+            "name": "Main Controller",
+            "path": "firmware/main_controller"
+        },
+        {
+            "name": "Bluetooth Module",
+            "path": "firmware/bt_module"
+        }
+    ],
+    "settings": {
+        "platformio-ide.autoRebuildAutocompleteIndex": false,
+        "files.associations": {
+            "*.ipp": "cpp",
+            "*.tcc": "cpp"
+        }
+    },
+    "extensions": {
+        "recommendations": [
+            "platformio.platformio-ide",
+            "ms-vscode.cpptools"
+        ],
+        "unwantedRecommendations": [
+            "ms-vscode.cpptools-extension-pack"
+        ]
+    }
+}

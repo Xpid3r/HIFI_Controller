@@ -8,6 +8,13 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
 - keep the shared packet format small and explicit
 - version the link from day one
 - separate transport framing from product-level commands
+- get the two ESPs talking over UART before attempting full Bluetooth-stack work
+
+## Current bring-up slice
+- physical transport: UART
+- frame shape: `PacketHeader + payload + CRC16-CCITT`
+- first implemented messages: `Hello`, `Heartbeat`, and `Status`
+- first implemented controller behavior: translate sidecar `Connected` / `Streaming` into controller `BtConnected`, and all other sidecar states into `BtDisconnected`
 
 ## Planned topics
 - transport framing and CRC
