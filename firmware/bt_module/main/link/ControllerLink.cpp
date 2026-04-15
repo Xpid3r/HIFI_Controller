@@ -90,9 +90,10 @@ void ControllerLink::poll() {
 
     if (stateChanged && helloSent_) {
         ESP_LOGI(TAG,
-                 "Sidecar state -> %s (mode=%s)",
+                 "Sidecar update -> state=%s mode=%s playback=%s",
                  bt_protocol::toString(stateMachine_->state()),
-                 bt_protocol::toString(stateMachine_->requestedMode()));
+                 bt_protocol::toString(stateMachine_->requestedMode()),
+                 bt_protocol::toString(stateMachine_->playbackState()));
         (void)sendStatus();
         (void)sendMetadata();
     }

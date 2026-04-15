@@ -289,16 +289,26 @@ void BtLinkManager::updateMetadata(const bt_protocol::MetadataPayload& payload) 
     std::memcpy(nextTitle.data(), payload.title, bt_protocol::kMetadataTitleBytes);
     std::memcpy(nextArtist.data(), payload.artist, bt_protocol::kMetadataArtistBytes);
 
+    const bool linkChanged = !linkOnline_;
+    linkOnline_ = true;
+
     const bool playbackChanged = remotePlaybackState_ != payload.playbackState;
     const bool titleChanged = remoteTitle_ != nextTitle;
     const bool artistChanged = remoteArtist_ != nextArtist;
     if (!playbackChanged && !titleChanged && !artistChanged) {
+        if (linkChanged) {
+            ESP_LOGI(TAG, "BT sidecar link -> online");
+            postLinkReport(linkOnline_, remoteState_);
+        }
         return;
     }
 
     remotePlaybackState_ = payload.playbackState;
     remoteTitle_ = nextTitle;
     remoteArtist_ = nextArtist;
+    if (linkChanged) {
+        ESP_LOGI(TAG, "BT sidecar link -> online");
+    }
     postLinkReport(linkOnline_, remoteState_);
 }
 

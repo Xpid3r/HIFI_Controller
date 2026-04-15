@@ -544,6 +544,7 @@ bool LvglUi::createWidgets() {
     mainBtLabel_ = lv_label_create(mainCard);
     lv_obj_set_width(mainBtLabel_, statusLabelWidth);
     lv_obj_align(mainBtLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 2);
+    lv_label_set_long_mode(mainBtLabel_, LV_LABEL_LONG_DOT);
 
     mainArtistLabel_ = lv_label_create(mainCard);
     lv_obj_set_width(mainArtistLabel_, statusLabelWidth);

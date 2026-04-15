@@ -36,6 +36,34 @@ const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::s
     return buffer;
 }
 
+const char* a2dpInitStateText(const esp_a2d_init_state_t state) {
+    switch (state) {
+        case ESP_A2D_INIT_SUCCESS:
+            return "ESP_A2D_INIT_SUCCESS";
+        default:
+            return "ESP_A2D_INIT_UNKNOWN";
+    }
+}
+
+const char* avrcInitStateText(const esp_avrc_init_state_t state) {
+    switch (state) {
+        case ESP_AVRC_INIT_SUCCESS:
+            return "ESP_AVRC_INIT_SUCCESS";
+        case ESP_AVRC_INIT_ALREADY:
+            return "ESP_AVRC_INIT_ALREADY";
+        case ESP_AVRC_INIT_FAIL:
+            return "ESP_AVRC_INIT_FAIL";
+        case ESP_AVRC_DEINIT_SUCCESS:
+            return "ESP_AVRC_DEINIT_SUCCESS";
+        case ESP_AVRC_DEINIT_ALREADY:
+            return "ESP_AVRC_DEINIT_ALREADY";
+        case ESP_AVRC_DEINIT_FAIL:
+            return "ESP_AVRC_DEINIT_FAIL";
+        default:
+            return "ESP_AVRC_INIT_UNKNOWN";
+    }
+}
+
 esp_bt_connection_mode_t connectionModeFor(const bt_protocol::BtMode mode) {
     return mode == bt_protocol::BtMode::Idle ? ESP_BT_NON_CONNECTABLE : ESP_BT_CONNECTABLE;
 }
@@ -464,7 +492,9 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                 portEXIT_CRITICAL(&lock_);
                 ESP_LOGI(TAG, "A2DP sink is ready");
             } else {
-                markFault("A2DP profile init", static_cast<int>(param->a2d_prof_stat.init_state));
+                markFault("A2DP profile init",
+                          static_cast<int>(param->a2d_prof_stat.init_state),
+                          a2dpInitStateText(param->a2d_prof_stat.init_state));
             }
             break;
 
@@ -561,7 +591,9 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
             if (param->avrc_ct_init_stat.state == ESP_AVRC_INIT_SUCCESS) {
                 ESP_LOGI(TAG, "AVRCP controller is ready");
             } else if (param->avrc_ct_init_stat.state != ESP_AVRC_INIT_ALREADY) {
-                markFault("AVRCP controller init", static_cast<int>(param->avrc_ct_init_stat.state));
+                markFault("AVRCP controller init",
+                          static_cast<int>(param->avrc_ct_init_stat.state),
+                          avrcInitStateText(param->avrc_ct_init_stat.state));
             }
             break;
 
@@ -778,6 +810,13 @@ void ClassicBtService::requestDisconnectForIdle() {
 }
 
 void ClassicBtService::requestMetadata() {
+    portENTER_CRITICAL(&lock_);
+    const bool canRequest = avrcConnected_ && !faulted_;
+    portEXIT_CRITICAL(&lock_);
+    if (!canRequest) {
+        return;
+    }
+
     const esp_err_t err = esp_avrc_ct_send_metadata_cmd(nextTransactionLabel(), kMetadataAttributeMask);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to request AVRCP metadata: %s", esp_err_to_name(err));
@@ -785,6 +824,13 @@ void ClassicBtService::requestMetadata() {
 }
 
 void ClassicBtService::requestPlayStatus() {
+    portENTER_CRITICAL(&lock_);
+    const bool canRequest = avrcConnected_ && !faulted_;
+    portEXIT_CRITICAL(&lock_);
+    if (!canRequest) {
+        return;
+    }
+
     const esp_err_t err = esp_avrc_ct_send_get_play_status_cmd(nextTransactionLabel());
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to request AVRCP play status: %s", esp_err_to_name(err));
@@ -792,6 +838,13 @@ void ClassicBtService::requestPlayStatus() {
 }
 
 void ClassicBtService::registerNotification(const std::uint8_t eventId) {
+    portENTER_CRITICAL(&lock_);
+    const bool canRequest = avrcConnected_ && !faulted_;
+    portEXIT_CRITICAL(&lock_);
+    if (!canRequest) {
+        return;
+    }
+
     const esp_err_t err = esp_avrc_ct_send_register_notification_cmd(nextTransactionLabel(), eventId, 0);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to register AVRCP notification %u: %s", static_cast<unsigned>(eventId), esp_err_to_name(err));
@@ -806,14 +859,18 @@ std::uint8_t ClassicBtService::nextTransactionLabel() {
     return label;
 }
 
-void ClassicBtService::markFault(const char* step, const int errorCode) {
+void ClassicBtService::markFault(const char* step, const int errorCode, const char* errorName) {
     portENTER_CRITICAL(&lock_);
     faulted_ = true;
     modeDirty_ = false;
     markChangedLocked();
     portEXIT_CRITICAL(&lock_);
 
-    ESP_LOGE(TAG, "%s failed: %s (%d)", step, esp_err_to_name(static_cast<esp_err_t>(errorCode)), errorCode);
+    ESP_LOGE(TAG,
+             "%s failed: %s (%d)",
+             step,
+             errorName != nullptr ? errorName : esp_err_to_name(static_cast<esp_err_t>(errorCode)),
+             errorCode);
 }
 
 void ClassicBtService::clearConnectionStateLocked() {

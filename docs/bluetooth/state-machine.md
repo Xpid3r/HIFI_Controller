@@ -33,6 +33,10 @@ This document describes the controller-facing mode requests and the sidecar-faci
 - when the phone reports track or now-playing changes, the sidecar refreshes metadata and republishes it over the UART link
 - controller transport commands (`Play`, `Pause`, `Next`, `Previous`) are translated into AVRCP passthrough commands on the sidecar
 
+## Current limitation
+- the main controller currently enables transport controls based on Bluetooth runtime connection state (`Connected` / `Streaming`) rather than explicit AVRCP-session health
+- this works for the current bring-up devices, but a future refinement may be needed if a source keeps A2DP connected while AVRCP control is unavailable
+
 ## Pairing behavior
 - the sidecar uses a headless-friendly policy for this bring-up stage
 - Security Simple Pairing confirmations are auto-accepted

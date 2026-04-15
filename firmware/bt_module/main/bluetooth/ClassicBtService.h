@@ -40,7 +40,7 @@ private:
     void requestPlayStatus();
     void registerNotification(std::uint8_t eventId);
     std::uint8_t nextTransactionLabel();
-    void markFault(const char* step, int errorCode);
+    void markFault(const char* step, int errorCode, const char* errorName = nullptr);
     void clearConnectionStateLocked();
     void clearPlaybackDetailsLocked();
     void markChangedLocked();
