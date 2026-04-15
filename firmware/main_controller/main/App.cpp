@@ -13,6 +13,16 @@ constexpr const char* TAG = "App";
 constexpr bt_protocol::BtMode defaultBtModeForSource(const AudioSource source) {
     return source == AudioSource::Bluetooth ? bt_protocol::BtMode::Ready : bt_protocol::BtMode::Idle;
 }
+
+void clearBluetoothPresentation(BluetoothState* const state) {
+    if (state == nullptr) {
+        return;
+    }
+
+    state->playbackState = bt_protocol::BtPlaybackState::Unknown;
+    state->title.fill('\0');
+    state->artist.fill('\0');
+}
 }
 
 void App::start() {
@@ -137,6 +147,7 @@ bool App::initializeModules() {
         state_.bluetooth.requestedMode = defaultBtModeForSource(settings.preferredSource);
         state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
         state_.bluetooth.linkOnline = false;
+        clearBluetoothPresentation(&state_.bluetooth);
         state_.fanState = relayManager_.fanEnabled() ? FanState::Cooling : FanState::Off;
         state_.relay.ampEnabled = relayManager_.ampEnabled();
         state_.relay.speakerMuted = relayManager_.speakerMuted();
@@ -537,6 +548,7 @@ void App::queueSourceSelection(const AudioSource source, const TickType_t nowTic
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.selectedSource = source;
         state_.audioReady = false;
+        clearBluetoothPresentation(&state_.bluetooth);
         relayMuteRequired = updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }
@@ -560,6 +572,7 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
                 state_.bluetooth.requestedMode = bt_protocol::BtMode::Ready;
                 state_.bluetooth.reportedState = bt_protocol::BtState::Booting;
                 state_.bluetooth.linkOnline = false;
+                clearBluetoothPresentation(&state_.bluetooth);
                 state_.relay.btPowerEnabled = true;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
@@ -581,6 +594,7 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
                 state_.bluetooth.requestedMode = bt_protocol::BtMode::Idle;
                 state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
                 state_.bluetooth.linkOnline = false;
+                clearBluetoothPresentation(&state_.bluetooth);
                 state_.relay.btPowerEnabled = false;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
@@ -598,6 +612,7 @@ void App::commitPendingSourceSelection(const TickType_t nowTicks) {
                 state_.bluetooth.requestedMode = bt_protocol::BtMode::Idle;
                 state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
                 state_.bluetooth.linkOnline = false;
+                clearBluetoothPresentation(&state_.bluetooth);
                 state_.relay.btPowerEnabled = false;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
@@ -676,6 +691,7 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
                 state_.bluetooth.requestedMode = bt_protocol::BtMode::Idle;
                 state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
                 state_.bluetooth.linkOnline = false;
+                clearBluetoothPresentation(&state_.bluetooth);
                 state_.fanState = FanState::Off;
                 state_.relay.ampEnabled = false;
                 state_.relay.inrushEnabled = false;
@@ -763,6 +779,29 @@ void App::handleCommand(const Command& command) {
             break;
         }
 
+        case CommandType::BtMediaControl: {
+            bool canApply = false;
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                canApply = state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::Bluetooth &&
+                           state_.relay.btPowerEnabled && state_.bluetooth.linkOnline &&
+                           bt_protocol::isConnectedState(state_.bluetooth.reportedState) && !state_.faults.any();
+                xSemaphoreGive(stateMutex_);
+            }
+
+            if (!canApply) {
+                ESP_LOGW(TAG, "Ignoring BT media command while Bluetooth playback is inactive");
+                break;
+            }
+
+            if (!btLinkManager_.sendMediaControl(command.btMediaCommand)) {
+                ESP_LOGW(TAG, "Failed to send BT media command %s", bt_protocol::toString(command.btMediaCommand));
+                break;
+            }
+
+            ESP_LOGI(TAG, "Bluetooth media command -> %s", bt_protocol::toString(command.btMediaCommand));
+            break;
+        }
+
         case CommandType::SetMuteState:
             setMuteState(command.muteState);
             break;
@@ -784,6 +823,9 @@ void App::handleCommand(const Command& command) {
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.bluetooth.linkOnline = command.linkOnline;
                 state_.bluetooth.reportedState = command.btState;
+                state_.bluetooth.playbackState = command.btPlaybackState;
+                state_.bluetooth.title = command.btTitle;
+                state_.bluetooth.artist = command.btArtist;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
@@ -876,7 +918,9 @@ void App::transitionToRunning() {
         state_.audioReady = false;
         state_.audioTestToneActive = false;
         state_.bluetooth.requestedMode = defaultBtModeForSource(pendingSource_);
+        state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
         state_.bluetooth.linkOnline = false;
+        clearBluetoothPresentation(&state_.bluetooth);
         state_.relay.ampEnabled = false;
         state_.relay.inrushEnabled = true;
         updateMuteStateLocked();
@@ -905,6 +949,7 @@ void App::transitionToStandby() {
         state_.bluetooth.requestedMode = bt_protocol::BtMode::Idle;
         state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
         state_.bluetooth.linkOnline = false;
+        clearBluetoothPresentation(&state_.bluetooth);
         updateMuteStateLocked();
         xSemaphoreGive(stateMutex_);
     }

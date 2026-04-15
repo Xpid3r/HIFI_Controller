@@ -83,6 +83,7 @@ void BtLinkManager::setPowered(const bool powered) {
         modeSyncPending_ = true;
         rxBufferLength_ = 0;
         remoteState_ = bt_protocol::BtState::Idle;
+        clearMetadata();
         lastRxTick_ = 0;
         lastTxTick_ = 0;
         (void)uart_flush_input(kBtLinkUartPort);
@@ -93,6 +94,7 @@ void BtLinkManager::setPowered(const bool powered) {
     rxBufferLength_ = 0;
     linkOnline_ = false;
     remoteState_ = bt_protocol::BtState::Booting;
+    clearMetadata();
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
     helloSent_ = false;
@@ -109,6 +111,15 @@ void BtLinkManager::setRequestedMode(const bt_protocol::BtMode mode) {
     desiredMode_ = mode;
     modeSyncPending_ = true;
     ESP_LOGI(TAG, "BT mode request -> %s", bt_protocol::toString(desiredMode_));
+}
+
+bool BtLinkManager::sendMediaControl(const bt_protocol::BtMediaCommand command) {
+    if (!transportReady_ || !powered_ || !linkOnline_ || !bt_protocol::isConnectedState(remoteState_)) {
+        ESP_LOGW(TAG, "Ignoring BT media command %s because the link is not ready", bt_protocol::toString(command));
+        return false;
+    }
+
+    return sendMediaControlPacket(command);
 }
 
 void BtLinkManager::poll() {
@@ -250,8 +261,18 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
+        case bt_protocol::MessageType::Metadata: {
+            bt_protocol::MetadataPayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed BT metadata");
+                return;
+            }
+            updateMetadata(payload);
+            break;
+        }
+
         case bt_protocol::MessageType::SetMode:
-        case bt_protocol::MessageType::Metadata:
+        case bt_protocol::MessageType::MediaControl:
         case bt_protocol::MessageType::Fault:
             ESP_LOGI(TAG, "Ignoring unexpected sidecar packet: %s", bt_protocol::toString(packet.header.type));
             break;
@@ -262,12 +283,41 @@ void BtLinkManager::updateRemoteState(const bt_protocol::BtState state) {
     updateLinkStatus(true, state);
 }
 
+void BtLinkManager::updateMetadata(const bt_protocol::MetadataPayload& payload) {
+    std::array<char, bt_protocol::kMetadataTitleBytes + 1U> nextTitle {};
+    std::array<char, bt_protocol::kMetadataArtistBytes + 1U> nextArtist {};
+    std::memcpy(nextTitle.data(), payload.title, bt_protocol::kMetadataTitleBytes);
+    std::memcpy(nextArtist.data(), payload.artist, bt_protocol::kMetadataArtistBytes);
+
+    const bool playbackChanged = remotePlaybackState_ != payload.playbackState;
+    const bool titleChanged = remoteTitle_ != nextTitle;
+    const bool artistChanged = remoteArtist_ != nextArtist;
+    if (!playbackChanged && !titleChanged && !artistChanged) {
+        return;
+    }
+
+    remotePlaybackState_ = payload.playbackState;
+    remoteTitle_ = nextTitle;
+    remoteArtist_ = nextArtist;
+    postLinkReport(linkOnline_, remoteState_);
+}
+
+void BtLinkManager::clearMetadata() {
+    remotePlaybackState_ = bt_protocol::BtPlaybackState::Unknown;
+    remoteTitle_.fill('\0');
+    remoteArtist_.fill('\0');
+}
+
 void BtLinkManager::updateLinkStatus(const bool linkOnline, const bt_protocol::BtState state) {
     const bool linkChanged = (linkOnline_ != linkOnline);
     const bool stateChanged = (remoteState_ != state);
 
     linkOnline_ = linkOnline;
     remoteState_ = state;
+
+    if (!linkOnline_ || !bt_protocol::isConnectedState(remoteState_)) {
+        clearMetadata();
+    }
 
     if (!linkChanged && !stateChanged) {
         return;
@@ -329,6 +379,16 @@ bool BtLinkManager::sendSetMode() {
     return sent;
 }
 
+bool BtLinkManager::sendMediaControlPacket(const bt_protocol::BtMediaCommand command) {
+    bt_protocol::MediaControlPayload payload {};
+    payload.command = command;
+    const bool sent = sendPacket(bt_protocol::MessageType::MediaControl, &payload, sizeof(payload));
+    if (sent) {
+        lastTxTick_ = xTaskGetTickCount();
+    }
+    return sent;
+}
+
 bool BtLinkManager::sendHeartbeat(const TickType_t nowTicks) {
     bt_protocol::HeartbeatPayload payload {};
     payload.state = bt_protocol::BtState::Idle;
@@ -351,5 +411,8 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.type = CommandType::BtLinkReport;
     command.linkOnline = linkOnline;
     command.btState = state;
+    command.btPlaybackState = remotePlaybackState_;
+    command.btTitle = remoteTitle_;
+    command.btArtist = remoteArtist_;
     (void)commandBus_->post(command, 0);
 }

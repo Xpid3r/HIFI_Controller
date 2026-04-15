@@ -9,8 +9,10 @@ namespace bt_protocol {
 
 constexpr std::uint8_t kMagic0 = 'B';
 constexpr std::uint8_t kMagic1 = 'T';
-constexpr std::uint16_t kProtocolVersion = 1;
+constexpr std::uint16_t kProtocolVersion = 2;
 constexpr std::size_t kMaxPayloadBytes = 64;
+constexpr std::size_t kMetadataTitleBytes = 24;
+constexpr std::size_t kMetadataArtistBytes = 24;
 
 enum class DeviceRole : std::uint8_t {
     MainController = 0,
@@ -33,12 +35,30 @@ enum class BtState : std::uint8_t {
     Fault,
 };
 
+enum class BtPlaybackState : std::uint8_t {
+    Unknown = 0,
+    Stopped,
+    Playing,
+    Paused,
+    SeekingForward,
+    SeekingReverse,
+    Error,
+};
+
+enum class BtMediaCommand : std::uint8_t {
+    Play = 0,
+    Pause,
+    Next,
+    Previous,
+};
+
 enum class MessageType : std::uint8_t {
     Hello = 0,
     Heartbeat,
     SetMode,
     Status,
     Metadata,
+    MediaControl,
     Fault,
 };
 
@@ -99,6 +119,21 @@ struct __attribute__((packed)) SetModePayload {
     std::uint16_t reserved1 {0};
 };
 
+struct __attribute__((packed)) MetadataPayload {
+    BtPlaybackState playbackState {BtPlaybackState::Unknown};
+    std::uint8_t titleLength {0};
+    std::uint8_t artistLength {0};
+    std::uint8_t reserved {0};
+    char title[kMetadataTitleBytes] {};
+    char artist[kMetadataArtistBytes] {};
+};
+
+struct __attribute__((packed)) MediaControlPayload {
+    BtMediaCommand command {BtMediaCommand::Play};
+    std::uint8_t reserved0 {0};
+    std::uint16_t reserved1 {0};
+};
+
 struct DecodedPacket {
     PacketHeader header {};
     const std::uint8_t* payload {nullptr};
@@ -115,6 +150,8 @@ static_assert(sizeof(HelloPayload) == 8, "Unexpected hello payload size");
 static_assert(sizeof(HeartbeatPayload) == 8, "Unexpected heartbeat payload size");
 static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
 static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
+static_assert(sizeof(MetadataPayload) == 52, "Unexpected metadata payload size");
+static_assert(sizeof(MediaControlPayload) == 4, "Unexpected media control payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {
     return kHeaderBytes + payloadBytes + kFooterBytes;
@@ -125,6 +162,8 @@ bool isConnectedState(BtState state);
 const char* toString(MessageType type);
 const char* toString(BtMode mode);
 const char* toString(BtState state);
+const char* toString(BtPlaybackState state);
+const char* toString(BtMediaCommand command);
 std::uint16_t crc16Ccitt(const std::uint8_t* data, std::size_t sizeBytes);
 bool encodePacket(MessageType type,
                   std::uint8_t sequence,

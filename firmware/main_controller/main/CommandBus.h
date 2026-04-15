@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "AppState.h"
@@ -17,6 +18,7 @@ enum class CommandType : uint8_t {
     ApplyClipVolumeBackoff,
     SetEqEnabled,
     BtLinkReport,
+    BtMediaControl,
     AudioReady,
     AudioLost,
     PlayAudioTestTone,
@@ -29,6 +31,10 @@ struct Command {
     AudioSource source {AudioSource::None};
     bt_protocol::BtMode btMode {bt_protocol::BtMode::Idle};
     bt_protocol::BtState btState {bt_protocol::BtState::Idle};
+    bt_protocol::BtPlaybackState btPlaybackState {bt_protocol::BtPlaybackState::Unknown};
+    bt_protocol::BtMediaCommand btMediaCommand {bt_protocol::BtMediaCommand::Play};
+    std::array<char, bt_protocol::kMetadataTitleBytes + 1U> btTitle {};
+    std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     bool enabled {false};

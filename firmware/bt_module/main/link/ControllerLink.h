@@ -23,6 +23,7 @@ private:
     bool sendHello();
     bool sendHeartbeat(TickType_t nowTicks);
     bool sendStatus();
+    bool sendMetadata();
 
     BtModeStateMachine* stateMachine_ {nullptr};
     bool transportReady_ {false};

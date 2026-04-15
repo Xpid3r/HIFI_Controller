@@ -13,13 +13,30 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
 ## Current bring-up slice
 - physical transport: UART
 - frame shape: `PacketHeader + payload + CRC16-CCITT`
-- first implemented messages: `Hello`, `Heartbeat`, `SetMode`, and `Status`
+- implemented messages: `Hello`, `Heartbeat`, `SetMode`, `Status`, `Metadata`, and `MediaControl`
 - controller intent is sent as `BtMode`: `Idle`, `Ready`, or `Pairing`
 - sidecar runtime is reported as `BtState`: `Booting`, `Idle`, `Pairing`, `Connected`, `Streaming`, or `Fault`
+- sidecar playback state is reported separately as `BtPlaybackState`: `Unknown`, `Stopped`, `Playing`, `Paused`, `SeekingForward`, `SeekingReverse`, or `Error`
+- controller playback intent is sent as `BtMediaCommand`: `Play`, `Pause`, `Next`, or `Previous`
 - `Ready` and `Pairing` are intentionally different:
   - `Ready` keeps the sidecar connectable but not generally discoverable
   - `Pairing` makes the sidecar discoverable for new-device pairing
 - controller-side transport timeout is treated as a local offline condition rather than a sidecar-reported state
+- metadata packets currently carry:
+  - playback state
+  - track title
+  - artist
+
+## UI-facing behavior
+- the main controller uses the debug BT mode button to cycle `Idle -> Ready -> Pairing`
+- when the sidecar reports live AVRCP metadata, the main screen shows:
+  - Bluetooth link/runtime/playback state
+  - current track title
+  - current artist
+- the main screen also exposes transport commands:
+  - previous
+  - play/pause
+  - next
 
 ## Planned topics
 - transport framing and CRC

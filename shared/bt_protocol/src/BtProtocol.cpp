@@ -38,6 +38,8 @@ const char* toString(const MessageType type) {
             return "Status";
         case MessageType::Metadata:
             return "Metadata";
+        case MessageType::MediaControl:
+            return "MediaControl";
         case MessageType::Fault:
             return "Fault";
         default:
@@ -74,6 +76,42 @@ const char* toString(const BtState state) {
             return "Streaming";
         case BtState::Fault:
             return "Fault";
+        default:
+            return "Unknown";
+    }
+}
+
+const char* toString(const BtPlaybackState state) {
+    switch (state) {
+        case BtPlaybackState::Unknown:
+            return "Unknown";
+        case BtPlaybackState::Stopped:
+            return "Stopped";
+        case BtPlaybackState::Playing:
+            return "Playing";
+        case BtPlaybackState::Paused:
+            return "Paused";
+        case BtPlaybackState::SeekingForward:
+            return "Seek+";
+        case BtPlaybackState::SeekingReverse:
+            return "Seek-";
+        case BtPlaybackState::Error:
+            return "Error";
+        default:
+            return "Unknown";
+    }
+}
+
+const char* toString(const BtMediaCommand command) {
+    switch (command) {
+        case BtMediaCommand::Play:
+            return "Play";
+        case BtMediaCommand::Pause:
+            return "Pause";
+        case BtMediaCommand::Next:
+            return "Next";
+        case BtMediaCommand::Previous:
+            return "Previous";
         default:
             return "Unknown";
     }

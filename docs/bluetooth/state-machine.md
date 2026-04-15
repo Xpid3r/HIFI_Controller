@@ -16,6 +16,22 @@ This document describes the controller-facing mode requests and the sidecar-faci
   - `Connected` when an A2DP source is connected
   - `Streaming` when the A2DP audio state reports active audio
   - `Fault` if the sidecar fails to initialize the Classic BT stack
+- playback is reported in parallel through AVRCP metadata and play-status callbacks:
+  - `Stopped`
+  - `Playing`
+  - `Paused`
+  - `SeekingForward`
+  - `SeekingReverse`
+  - `Error`
+
+## AVRCP behavior
+- the sidecar runs an AVRCP controller alongside the A2DP sink
+- when AVRCP connects, the sidecar:
+  - queries supported remote notifications
+  - requests current play status
+  - requests title and artist metadata
+- when the phone reports track or now-playing changes, the sidecar refreshes metadata and republishes it over the UART link
+- controller transport commands (`Play`, `Pause`, `Next`, `Previous`) are translated into AVRCP passthrough commands on the sidecar
 
 ## Pairing behavior
 - the sidecar uses a headless-friendly policy for this bring-up stage

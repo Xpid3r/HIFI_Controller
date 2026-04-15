@@ -29,6 +29,9 @@ private:
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
     static void onBtModeButtonClicked(lv_event_t* event);
+    static void onBtPrevButtonClicked(lv_event_t* event);
+    static void onBtPlayPauseButtonClicked(lv_event_t* event);
+    static void onBtNextButtonClicked(lv_event_t* event);
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
@@ -63,10 +66,15 @@ private:
     lv_obj_t* mainStatusLabel_ {nullptr};
     lv_obj_t* mainAudioLabel_ {nullptr};
     lv_obj_t* mainBtLabel_ {nullptr};
+    lv_obj_t* mainArtistLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};
     lv_obj_t* mainVolumeSlider_ {nullptr};
     lv_obj_t* mainMuteButton_ {nullptr};
     lv_obj_t* mainMuteButtonLabel_ {nullptr};
+    lv_obj_t* mainBtPrevButton_ {nullptr};
+    lv_obj_t* mainBtPlayPauseButton_ {nullptr};
+    lv_obj_t* mainBtPlayPauseButtonLabel_ {nullptr};
+    lv_obj_t* mainBtNextButton_ {nullptr};
     lv_obj_t* debugPanel_ {nullptr};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};

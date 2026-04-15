@@ -15,6 +15,7 @@ public:
     bool init(CommandBus* commandBus);
     void setPowered(bool powered);
     void setRequestedMode(bt_protocol::BtMode mode);
+    bool sendMediaControl(bt_protocol::BtMediaCommand command);
     void poll();
 
 private:
@@ -22,10 +23,13 @@ private:
     void processRxBuffer();
     void handlePacket(const bt_protocol::DecodedPacket& packet);
     void updateRemoteState(bt_protocol::BtState state);
+    void updateMetadata(const bt_protocol::MetadataPayload& payload);
+    void clearMetadata();
     void updateLinkStatus(bool linkOnline, bt_protocol::BtState state);
     bool sendPacket(bt_protocol::MessageType type, const void* payload, std::size_t payloadBytes);
     bool sendHello();
     bool sendSetMode();
+    bool sendMediaControlPacket(bt_protocol::BtMediaCommand command);
     bool sendHeartbeat(TickType_t nowTicks);
     void postLinkReport(bool linkOnline, bt_protocol::BtState state) const;
 
@@ -38,6 +42,9 @@ private:
     std::uint8_t nextSequence_ {0};
     bt_protocol::BtMode desiredMode_ {bt_protocol::BtMode::Idle};
     bt_protocol::BtState remoteState_ {bt_protocol::BtState::Idle};
+    bt_protocol::BtPlaybackState remotePlaybackState_ {bt_protocol::BtPlaybackState::Unknown};
+    std::array<char, bt_protocol::kMetadataTitleBytes + 1U> remoteTitle_ {};
+    std::array<char, bt_protocol::kMetadataArtistBytes + 1U> remoteArtist_ {};
     TickType_t lastRxTick_ {0};
     TickType_t lastTxTick_ {0};
     TickType_t lastLogTick_ {0};

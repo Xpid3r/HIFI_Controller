@@ -84,6 +84,7 @@ void ControllerLink::poll() {
         if (helloSent_) {
             lastHeartbeatTxTick_ = nowTicks;
             lastStatusTxTick_ = nowTicks;
+            (void)sendMetadata();
         }
     }
 
@@ -93,6 +94,7 @@ void ControllerLink::poll() {
                  bt_protocol::toString(stateMachine_->state()),
                  bt_protocol::toString(stateMachine_->requestedMode()));
         (void)sendStatus();
+        (void)sendMetadata();
     }
 
     if ((nowTicks - lastHeartbeatTxTick_) >= kHeartbeatIntervalTicks) {
@@ -197,6 +199,7 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
                      payload.flags,
                      static_cast<unsigned long>(payload.uptimeMs));
             (void)sendStatus();
+            (void)sendMetadata();
             break;
         }
 
@@ -234,7 +237,24 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
                      stateMachine_ == nullptr ? "Unavailable" : bt_protocol::toString(stateMachine_->state()));
             if (changed && helloSent_) {
                 (void)sendStatus();
+                (void)sendMetadata();
             }
+            break;
+        }
+
+        case bt_protocol::MessageType::MediaControl: {
+            bt_protocol::MediaControlPayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed controller media command");
+                return;
+            }
+
+            if (stateMachine_ == nullptr || !stateMachine_->sendMediaCommand(payload.command)) {
+                ESP_LOGW(TAG, "Failed to apply controller media command %s", bt_protocol::toString(payload.command));
+                return;
+            }
+
+            ESP_LOGI(TAG, "Controller media command -> %s", bt_protocol::toString(payload.command));
             break;
         }
 
@@ -304,4 +324,12 @@ bool ControllerLink::sendStatus() {
         lastStatusTxTick_ = xTaskGetTickCount();
     }
     return sent;
+}
+
+bool ControllerLink::sendMetadata() {
+    bt_protocol::MetadataPayload payload {};
+    if (stateMachine_ != nullptr) {
+        payload = stateMachine_->metadata();
+    }
+    return sendPacket(bt_protocol::MessageType::Metadata, &payload, sizeof(payload));
 }

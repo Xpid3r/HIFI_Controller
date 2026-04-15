@@ -1,9 +1,11 @@
 #include "bluetooth/ClassicBtService.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "esp_a2dp_api.h"
+#include "esp_avrc_api.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_err.h"
@@ -15,6 +17,7 @@ constexpr const char* TAG = "ClassicBt";
 constexpr const char* kDeviceName = "HIFI Controller";
 constexpr char kFixedPinCode[] = "1234";
 constexpr std::uint8_t kFixedPinLength = 4;
+constexpr std::uint8_t kMetadataAttributeMask = ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST;
 
 const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::size_t bufferBytes) {
     if (address == nullptr || buffer == nullptr || bufferBytes < 18U) {
@@ -40,6 +43,59 @@ esp_bt_connection_mode_t connectionModeFor(const bt_protocol::BtMode mode) {
 esp_bt_discovery_mode_t discoveryModeFor(const bt_protocol::BtMode mode) {
     return mode == bt_protocol::BtMode::Pairing ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE;
 }
+
+bt_protocol::BtPlaybackState playbackStateFromEsp(const esp_avrc_playback_stat_t state) {
+    switch (state) {
+        case ESP_AVRC_PLAYBACK_STOPPED:
+            return bt_protocol::BtPlaybackState::Stopped;
+        case ESP_AVRC_PLAYBACK_PLAYING:
+            return bt_protocol::BtPlaybackState::Playing;
+        case ESP_AVRC_PLAYBACK_PAUSED:
+            return bt_protocol::BtPlaybackState::Paused;
+        case ESP_AVRC_PLAYBACK_FWD_SEEK:
+            return bt_protocol::BtPlaybackState::SeekingForward;
+        case ESP_AVRC_PLAYBACK_REV_SEEK:
+            return bt_protocol::BtPlaybackState::SeekingReverse;
+        case ESP_AVRC_PLAYBACK_ERROR:
+            return bt_protocol::BtPlaybackState::Error;
+        default:
+            return bt_protocol::BtPlaybackState::Unknown;
+    }
+}
+
+esp_avrc_pt_cmd_t mediaCommandToEsp(const bt_protocol::BtMediaCommand command) {
+    switch (command) {
+        case bt_protocol::BtMediaCommand::Play:
+            return ESP_AVRC_PT_CMD_PLAY;
+        case bt_protocol::BtMediaCommand::Pause:
+            return ESP_AVRC_PT_CMD_PAUSE;
+        case bt_protocol::BtMediaCommand::Next:
+            return ESP_AVRC_PT_CMD_FORWARD;
+        case bt_protocol::BtMediaCommand::Previous:
+        default:
+            return ESP_AVRC_PT_CMD_BACKWARD;
+    }
+}
+
+template <std::size_t N>
+bool copyMetadataText(const std::uint8_t* source, const int sourceLength, std::array<char, N>* destination) {
+    if (destination == nullptr) {
+        return false;
+    }
+
+    std::array<char, N> nextValue {};
+    if (source != nullptr && sourceLength > 0) {
+        const std::size_t bytesToCopy = std::min<std::size_t>(static_cast<std::size_t>(sourceLength), N - 1U);
+        std::memcpy(nextValue.data(), source, bytesToCopy);
+    }
+
+    if (*destination == nextValue) {
+        return false;
+    }
+
+    *destination = nextValue;
+    return true;
+}
 }  // namespace
 
 ClassicBtService* ClassicBtService::instance_ = nullptr;
@@ -58,9 +114,15 @@ bool ClassicBtService::init() {
         disconnectRequested_ = false;
         a2dpConnected_ = false;
         audioStreaming_ = false;
+        avrcConnected_ = false;
         requestedMode_ = bt_protocol::BtMode::Idle;
+        playbackState_ = bt_protocol::BtPlaybackState::Unknown;
         remoteAddress_.fill(0);
         remoteAddressValid_ = false;
+        title_.fill('\0');
+        artist_.fill('\0');
+        changeRevision_ = 0;
+        avrcTransactionLabel_ = 0;
         portEXIT_CRITICAL(&lock_);
     }
 
@@ -74,9 +136,37 @@ void ClassicBtService::poll() {
 
 void ClassicBtService::setRequestedMode(const bt_protocol::BtMode mode) {
     portENTER_CRITICAL(&lock_);
-    requestedMode_ = mode;
-    modeDirty_ = true;
+    if (requestedMode_ != mode) {
+        requestedMode_ = mode;
+        modeDirty_ = true;
+    }
     portEXIT_CRITICAL(&lock_);
+}
+
+bool ClassicBtService::sendMediaCommand(const bt_protocol::BtMediaCommand command) {
+    portENTER_CRITICAL(&lock_);
+    const bool canSend = initialized_ && stackReady_ && !faulted_ && avrcConnected_;
+    portEXIT_CRITICAL(&lock_);
+
+    if (!canSend) {
+        ESP_LOGW(TAG, "Ignoring media command %s because AVRCP is not connected", bt_protocol::toString(command));
+        return false;
+    }
+
+    const std::uint8_t label = nextTransactionLabel();
+    const esp_avrc_pt_cmd_t espCommand = mediaCommandToEsp(command);
+    esp_err_t err =
+        esp_avrc_ct_send_passthrough_cmd(label, espCommand, ESP_AVRC_PT_CMD_STATE_PRESSED);
+    if (err == ESP_OK) {
+        err = esp_avrc_ct_send_passthrough_cmd(label, espCommand, ESP_AVRC_PT_CMD_STATE_RELEASED);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to send %s passthrough command: %s", bt_protocol::toString(command), esp_err_to_name(err));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "AVRCP passthrough -> %s", bt_protocol::toString(command));
+    return true;
 }
 
 bt_protocol::BtState ClassicBtService::reportedState(const bt_protocol::BtMode requestedMode) const {
@@ -105,6 +195,35 @@ bt_protocol::BtState ClassicBtService::reportedState(const bt_protocol::BtMode r
     return bt_protocol::BtState::Idle;
 }
 
+bt_protocol::BtPlaybackState ClassicBtService::playbackState() const {
+    portENTER_CRITICAL(&lock_);
+    const bt_protocol::BtPlaybackState state = playbackState_;
+    portEXIT_CRITICAL(&lock_);
+    return state;
+}
+
+std::uint32_t ClassicBtService::changeRevision() const {
+    portENTER_CRITICAL(&lock_);
+    const std::uint32_t revision = changeRevision_;
+    portEXIT_CRITICAL(&lock_);
+    return revision;
+}
+
+void ClassicBtService::fillMetadataPayload(bt_protocol::MetadataPayload* payload) const {
+    if (payload == nullptr) {
+        return;
+    }
+
+    portENTER_CRITICAL(&lock_);
+    *payload = bt_protocol::MetadataPayload {};
+    payload->playbackState = playbackState_;
+    payload->titleLength = static_cast<std::uint8_t>(std::strlen(title_.data()));
+    payload->artistLength = static_cast<std::uint8_t>(std::strlen(artist_.data()));
+    std::memcpy(payload->title, title_.data(), bt_protocol::kMetadataTitleBytes);
+    std::memcpy(payload->artist, artist_.data(), bt_protocol::kMetadataArtistBytes);
+    portEXIT_CRITICAL(&lock_);
+}
+
 void ClassicBtService::gapCallback(const esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param) {
     if (instance_ != nullptr) {
         instance_->handleGapEvent(event, param);
@@ -120,6 +239,12 @@ void ClassicBtService::a2dpCallback(const esp_a2d_cb_event_t event, esp_a2d_cb_p
 void ClassicBtService::a2dpAudioDataCallback(const esp_a2d_conn_hdl_t connHandle, esp_a2d_audio_buff_t* audioBuffer) {
     if (instance_ != nullptr) {
         instance_->handleAudioData(connHandle, audioBuffer);
+    }
+}
+
+void ClassicBtService::avrcCallback(const esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param) {
+    if (instance_ != nullptr) {
+        instance_->handleAvrcEvent(event, param);
     }
 }
 
@@ -198,6 +323,18 @@ bool ClassicBtService::initializeStack() {
         return false;
     }
 
+    err = esp_avrc_ct_register_callback(&ClassicBtService::avrcCallback);
+    if (err != ESP_OK) {
+        markFault("esp_avrc_ct_register_callback", err);
+        return false;
+    }
+
+    err = esp_avrc_ct_init();
+    if (err != ESP_OK) {
+        markFault("esp_avrc_ct_init", err);
+        return false;
+    }
+
     err = esp_a2d_register_callback(&ClassicBtService::a2dpCallback);
     if (err != ESP_OK) {
         markFault("esp_a2d_register_callback", err);
@@ -216,7 +353,7 @@ bool ClassicBtService::initializeStack() {
         return false;
     }
 
-    ESP_LOGI(TAG, "Classic BT stack init requested, waiting for A2DP sink to come up");
+    ESP_LOGI(TAG, "Classic BT stack init requested, waiting for AVRCP/A2DP profiles to come up");
     return true;
 }
 
@@ -323,6 +460,7 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                 portENTER_CRITICAL(&lock_);
                 stackReady_ = true;
                 modeDirty_ = true;
+                markChangedLocked();
                 portEXIT_CRITICAL(&lock_);
                 ESP_LOGI(TAG, "A2DP sink is ready");
             } else {
@@ -330,19 +468,25 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
             }
             break;
 
-        case ESP_A2D_CONNECTION_STATE_EVT:
+        case ESP_A2D_CONNECTION_STATE_EVT: {
+            bool connectionChanged = false;
             portENTER_CRITICAL(&lock_);
             switch (param->conn_stat.state) {
                 case ESP_A2D_CONNECTION_STATE_CONNECTED:
                     a2dpConnected_ = true;
                     audioStreaming_ = false;
                     disconnectRequested_ = false;
+                    playbackState_ = bt_protocol::BtPlaybackState::Stopped;
                     std::memcpy(remoteAddress_.data(), param->conn_stat.remote_bda, remoteAddress_.size());
                     remoteAddressValid_ = true;
+                    markChangedLocked();
+                    connectionChanged = true;
                     break;
 
                 case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
                     clearConnectionStateLocked();
+                    markChangedLocked();
+                    connectionChanged = true;
                     break;
 
                 case ESP_A2D_CONNECTION_STATE_CONNECTING:
@@ -358,11 +502,24 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      formatBdAddr(param->conn_stat.remote_bda, addressBuffer, sizeof(addressBuffer)),
                      static_cast<unsigned>(param->conn_stat.audio_mtu),
                      static_cast<unsigned>(param->conn_stat.disc_rsn));
+            if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
+                requestMetadata();
+                requestPlayStatus();
+            }
             break;
+        }
 
         case ESP_A2D_AUDIO_STATE_EVT:
             portENTER_CRITICAL(&lock_);
             audioStreaming_ = (param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
+            if (audioStreaming_) {
+                playbackState_ = bt_protocol::BtPlaybackState::Playing;
+            } else if (a2dpConnected_) {
+                playbackState_ = bt_protocol::BtPlaybackState::Paused;
+            } else {
+                playbackState_ = bt_protocol::BtPlaybackState::Unknown;
+            }
+            markChangedLocked();
             portEXIT_CRITICAL(&lock_);
 
             ESP_LOGI(TAG,
@@ -390,6 +547,163 @@ void ClassicBtService::handleAudioData(const esp_a2d_conn_hdl_t connHandle, esp_
 
     (void)connHandle;
     esp_a2d_audio_buff_free(audioBuffer);
+}
+
+void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param) {
+    if (param == nullptr) {
+        return;
+    }
+
+    char addressBuffer[18] {};
+
+    switch (event) {
+        case ESP_AVRC_CT_PROF_STATE_EVT:
+            if (param->avrc_ct_init_stat.state == ESP_AVRC_INIT_SUCCESS) {
+                ESP_LOGI(TAG, "AVRCP controller is ready");
+            } else if (param->avrc_ct_init_stat.state != ESP_AVRC_INIT_ALREADY) {
+                markFault("AVRCP controller init", static_cast<int>(param->avrc_ct_init_stat.state));
+            }
+            break;
+
+        case ESP_AVRC_CT_CONNECTION_STATE_EVT:
+            portENTER_CRITICAL(&lock_);
+            avrcConnected_ = param->conn_stat.connected;
+            if (avrcConnected_) {
+                std::memcpy(remoteAddress_.data(), param->conn_stat.remote_bda, remoteAddress_.size());
+                remoteAddressValid_ = true;
+                if (!a2dpConnected_) {
+                    playbackState_ = bt_protocol::BtPlaybackState::Stopped;
+                }
+            } else {
+                clearPlaybackDetailsLocked();
+                if (!a2dpConnected_) {
+                    remoteAddress_.fill(0);
+                    remoteAddressValid_ = false;
+                }
+            }
+            markChangedLocked();
+            portEXIT_CRITICAL(&lock_);
+
+            ESP_LOGI(TAG,
+                     "AVRCP connection -> %s with %s",
+                     param->conn_stat.connected ? "connected" : "disconnected",
+                     formatBdAddr(param->conn_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
+
+            if (param->conn_stat.connected) {
+                const std::uint8_t label = nextTransactionLabel();
+                const esp_err_t err = esp_avrc_ct_send_get_rn_capabilities_cmd(label);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "Failed to query AVRCP notification capabilities: %s", esp_err_to_name(err));
+                }
+                requestMetadata();
+                requestPlayStatus();
+            }
+            break;
+
+        case ESP_AVRC_CT_REMOTE_FEATURES_EVT:
+            ESP_LOGI(TAG,
+                     "AVRCP remote features from %s: feat=0x%08lx tg=0x%04x",
+                     formatBdAddr(param->rmt_feats.remote_bda, addressBuffer, sizeof(addressBuffer)),
+                     static_cast<unsigned long>(param->rmt_feats.feat_mask),
+                     static_cast<unsigned>(param->rmt_feats.tg_feat_flag));
+            break;
+
+        case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT: {
+            ESP_LOGI(TAG,
+                     "AVRCP notifications supported by peer: count=%u bits=0x%04x",
+                     static_cast<unsigned>(param->get_rn_caps_rsp.cap_count),
+                     static_cast<unsigned>(param->get_rn_caps_rsp.evt_set.bits));
+
+            esp_avrc_rn_evt_cap_mask_t events = param->get_rn_caps_rsp.evt_set;
+            if (esp_avrc_rn_evt_bit_mask_operation(
+                    ESP_AVRC_BIT_MASK_OP_TEST, &events, ESP_AVRC_RN_PLAY_STATUS_CHANGE)) {
+                registerNotification(ESP_AVRC_RN_PLAY_STATUS_CHANGE);
+            }
+            if (esp_avrc_rn_evt_bit_mask_operation(
+                    ESP_AVRC_BIT_MASK_OP_TEST, &events, ESP_AVRC_RN_TRACK_CHANGE)) {
+                registerNotification(ESP_AVRC_RN_TRACK_CHANGE);
+            }
+            if (esp_avrc_rn_evt_bit_mask_operation(
+                    ESP_AVRC_BIT_MASK_OP_TEST, &events, ESP_AVRC_RN_NOW_PLAYING_CHANGE)) {
+                registerNotification(ESP_AVRC_RN_NOW_PLAYING_CHANGE);
+            }
+            break;
+        }
+
+        case ESP_AVRC_CT_CHANGE_NOTIFY_EVT:
+            ESP_LOGI(TAG, "AVRCP notify -> %u", static_cast<unsigned>(param->change_ntf.event_id));
+            switch (param->change_ntf.event_id) {
+                case ESP_AVRC_RN_PLAY_STATUS_CHANGE:
+                    portENTER_CRITICAL(&lock_);
+                    playbackState_ = playbackStateFromEsp(param->change_ntf.event_parameter.playback);
+                    markChangedLocked();
+                    portEXIT_CRITICAL(&lock_);
+                    registerNotification(ESP_AVRC_RN_PLAY_STATUS_CHANGE);
+                    break;
+
+                case ESP_AVRC_RN_TRACK_CHANGE:
+                case ESP_AVRC_RN_NOW_PLAYING_CHANGE:
+                    requestMetadata();
+                    requestPlayStatus();
+                    registerNotification(static_cast<std::uint8_t>(param->change_ntf.event_id));
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+
+        case ESP_AVRC_CT_PLAY_STATUS_RSP_EVT:
+            portENTER_CRITICAL(&lock_);
+            playbackState_ = playbackStateFromEsp(param->play_status_rsp.play_status);
+            markChangedLocked();
+            portEXIT_CRITICAL(&lock_);
+            ESP_LOGI(TAG,
+                     "AVRCP play status -> %s pos=%lu len=%lu",
+                     bt_protocol::toString(playbackStateFromEsp(param->play_status_rsp.play_status)),
+                     static_cast<unsigned long>(param->play_status_rsp.song_position),
+                     static_cast<unsigned long>(param->play_status_rsp.song_length));
+            break;
+
+        case ESP_AVRC_CT_METADATA_RSP_EVT: {
+            bool metadataChanged = false;
+            portENTER_CRITICAL(&lock_);
+            switch (param->meta_rsp.attr_id) {
+                case ESP_AVRC_MD_ATTR_TITLE:
+                    metadataChanged =
+                        copyMetadataText(param->meta_rsp.attr_text, param->meta_rsp.attr_length, &title_);
+                    break;
+                case ESP_AVRC_MD_ATTR_ARTIST:
+                    metadataChanged =
+                        copyMetadataText(param->meta_rsp.attr_text, param->meta_rsp.attr_length, &artist_);
+                    break;
+                default:
+                    break;
+            }
+            if (metadataChanged) {
+                markChangedLocked();
+            }
+            portEXIT_CRITICAL(&lock_);
+
+            ESP_LOGI(TAG,
+                     "AVRCP metadata attr %u len=%d changed=%d",
+                     static_cast<unsigned>(param->meta_rsp.attr_id),
+                     param->meta_rsp.attr_length,
+                     metadataChanged ? 1 : 0);
+            break;
+        }
+
+        case ESP_AVRC_CT_PASSTHROUGH_RSP_EVT:
+            ESP_LOGI(TAG,
+                     "AVRCP passthrough rsp: key=%u state=%u rsp=%u",
+                     static_cast<unsigned>(param->psth_rsp.key_code),
+                     static_cast<unsigned>(param->psth_rsp.key_state),
+                     static_cast<unsigned>(param->psth_rsp.rsp_code));
+            break;
+
+        default:
+            break;
+    }
 }
 
 void ClassicBtService::applyPendingMode() {
@@ -463,10 +777,40 @@ void ClassicBtService::requestDisconnectForIdle() {
              formatBdAddr(remoteAddress.data(), addressBuffer, sizeof(addressBuffer)));
 }
 
+void ClassicBtService::requestMetadata() {
+    const esp_err_t err = esp_avrc_ct_send_metadata_cmd(nextTransactionLabel(), kMetadataAttributeMask);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to request AVRCP metadata: %s", esp_err_to_name(err));
+    }
+}
+
+void ClassicBtService::requestPlayStatus() {
+    const esp_err_t err = esp_avrc_ct_send_get_play_status_cmd(nextTransactionLabel());
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to request AVRCP play status: %s", esp_err_to_name(err));
+    }
+}
+
+void ClassicBtService::registerNotification(const std::uint8_t eventId) {
+    const esp_err_t err = esp_avrc_ct_send_register_notification_cmd(nextTransactionLabel(), eventId, 0);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to register AVRCP notification %u: %s", static_cast<unsigned>(eventId), esp_err_to_name(err));
+    }
+}
+
+std::uint8_t ClassicBtService::nextTransactionLabel() {
+    portENTER_CRITICAL(&lock_);
+    const std::uint8_t label = static_cast<std::uint8_t>(avrcTransactionLabel_ & 0x0FU);
+    avrcTransactionLabel_ = static_cast<std::uint8_t>((avrcTransactionLabel_ + 1U) & 0x0FU);
+    portEXIT_CRITICAL(&lock_);
+    return label;
+}
+
 void ClassicBtService::markFault(const char* step, const int errorCode) {
     portENTER_CRITICAL(&lock_);
     faulted_ = true;
     modeDirty_ = false;
+    markChangedLocked();
     portEXIT_CRITICAL(&lock_);
 
     ESP_LOGE(TAG, "%s failed: %s (%d)", step, esp_err_to_name(static_cast<esp_err_t>(errorCode)), errorCode);
@@ -475,7 +819,19 @@ void ClassicBtService::markFault(const char* step, const int errorCode) {
 void ClassicBtService::clearConnectionStateLocked() {
     a2dpConnected_ = false;
     audioStreaming_ = false;
+    avrcConnected_ = false;
     disconnectRequested_ = false;
     remoteAddress_.fill(0);
     remoteAddressValid_ = false;
+    clearPlaybackDetailsLocked();
+}
+
+void ClassicBtService::clearPlaybackDetailsLocked() {
+    playbackState_ = bt_protocol::BtPlaybackState::Unknown;
+    title_.fill('\0');
+    artist_.fill('\0');
+}
+
+void ClassicBtService::markChangedLocked() {
+    ++changeRevision_;
 }

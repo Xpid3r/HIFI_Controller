@@ -27,6 +27,7 @@ That workspace opens the repo root for top-level files like `CHANGELOG.md`, plus
 - project root: `firmware/bt_module/`
 - build entry: `firmware/bt_module/platformio.ini`
 - application sources: `firmware/bt_module/main/`
+- partition table: `firmware/bt_module/partitions.csv` currently allocates one large factory app slot across the remaining 8 MB flash after NVS and PHY data
 
 ## Shared code
 - `shared/bt_protocol/` is an ESP-IDF component shared by both firmware projects

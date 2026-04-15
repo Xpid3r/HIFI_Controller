@@ -30,7 +30,7 @@ constexpr int kButtonTopOffset = 16;
 constexpr int kButtonFooterGap = 10;
 constexpr int kDebugButtonCount = 4;
 constexpr int kStatusLineSpacing = 19;
-constexpr int kMainStatusLineSpacing = 20;
+constexpr int kMainStatusLineSpacing = 18;
 constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 12;
@@ -52,11 +52,42 @@ const char* bluetoothLinkText(const AppState& state) {
     return state.bluetooth.linkOnline ? "up" : "down";
 }
 
+bool bluetoothPlaybackControlsAvailable(const AppState& state) {
+    return state.powerState == PowerState::Run && state.selectedSource == AudioSource::Bluetooth &&
+           state.relay.btPowerEnabled && state.bluetooth.linkOnline &&
+           bt_protocol::isConnectedState(state.bluetooth.reportedState);
+}
+
+bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
+    switch (state.bluetooth.playbackState) {
+        case bt_protocol::BtPlaybackState::Playing:
+        case bt_protocol::BtPlaybackState::SeekingForward:
+        case bt_protocol::BtPlaybackState::SeekingReverse:
+            return bt_protocol::BtMediaCommand::Pause;
+        case bt_protocol::BtPlaybackState::Unknown:
+        case bt_protocol::BtPlaybackState::Stopped:
+        case bt_protocol::BtPlaybackState::Paused:
+        case bt_protocol::BtPlaybackState::Error:
+        default:
+            return bt_protocol::BtMediaCommand::Play;
+    }
+}
+
+const char* playPauseLabelFor(const AppState& state) {
+    return playPauseCommandFor(state) == bt_protocol::BtMediaCommand::Pause ? "Pause" : "Play";
+}
+
+const char* metadataTextOrDefault(const char* const text) {
+    return (text != nullptr && text[0] != '\0') ? text : "--";
+}
+
 bool displayedStateEquals(const AppState& left, const AppState& right) {
     return left.powerState == right.powerState && left.selectedSource == right.selectedSource &&
            left.mute.state == right.mute.state &&
            left.bluetooth.requestedMode == right.bluetooth.requestedMode &&
            left.bluetooth.reportedState == right.bluetooth.reportedState &&
+           left.bluetooth.playbackState == right.bluetooth.playbackState &&
+           left.bluetooth.title == right.bluetooth.title && left.bluetooth.artist == right.bluetooth.artist &&
            left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
            left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
            temperatureReadingEquals(left.temperatures.sensors[0], right.temperatures.sensors[0]) &&
@@ -281,6 +312,45 @@ void LvglUi::onBtModeButtonClicked(lv_event_t* event) {
     self->recordUiAction(bt_protocol::toString(command.btMode));
 }
 
+void LvglUi::onBtPrevButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::BtMediaControl;
+    command.btMediaCommand = bt_protocol::BtMediaCommand::Previous;
+    self->postCommand(command);
+    self->recordUiAction("Prev");
+}
+
+void LvglUi::onBtPlayPauseButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::BtMediaControl;
+    command.btMediaCommand = playPauseCommandFor(self->lastState_);
+    self->postCommand(command);
+    self->recordUiAction(bt_protocol::toString(command.btMediaCommand));
+}
+
+void LvglUi::onBtNextButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::BtMediaControl;
+    command.btMediaCommand = bt_protocol::BtMediaCommand::Next;
+    self->postCommand(command);
+    self->recordUiAction("Next");
+}
+
 void LvglUi::onDebugButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -409,9 +479,10 @@ bool LvglUi::createWidgets() {
     const int cardHeight = screenHeight - kCardTop - kScreenMargin;
     const int statusLabelWidth = cardWidth - (kCardPadding * 2);
     const int mainButtonWidth = (statusLabelWidth - (kMainButtonGap * 2)) / 3;
-    const int mainButtonRowTop = 66;
-    const int mainVolumeLabelTop = 114;
-    const int mainVolumeSliderTop = 140;
+    const int mainButtonRowTop = 80;
+    const int mainTransportRowTop = 118;
+    const int mainVolumeLabelTop = 156;
+    const int mainVolumeSliderTop = 176;
     const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
     const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
     const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
@@ -468,10 +539,16 @@ bool LvglUi::createWidgets() {
     mainAudioLabel_ = lv_label_create(mainCard);
     lv_obj_set_width(mainAudioLabel_, statusLabelWidth);
     lv_obj_align(mainAudioLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing);
+    lv_label_set_long_mode(mainAudioLabel_, LV_LABEL_LONG_DOT);
 
     mainBtLabel_ = lv_label_create(mainCard);
     lv_obj_set_width(mainBtLabel_, statusLabelWidth);
     lv_obj_align(mainBtLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 2);
+
+    mainArtistLabel_ = lv_label_create(mainCard);
+    lv_obj_set_width(mainArtistLabel_, statusLabelWidth);
+    lv_obj_align(mainArtistLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 3);
+    lv_label_set_long_mode(mainArtistLabel_, LV_LABEL_LONG_DOT);
 
     lv_obj_t* sourceButton = lv_button_create(mainCard);
     lv_obj_set_size(sourceButton, mainButtonWidth, kMainButtonHeight);
@@ -505,6 +582,39 @@ bool LvglUi::createWidgets() {
     lv_obj_t* debugButtonLabel = lv_label_create(debugButton);
     lv_label_set_text_static(debugButtonLabel, "Debug");
     lv_obj_center(debugButtonLabel);
+
+    mainBtPrevButton_ = lv_button_create(mainCard);
+    lv_obj_set_size(mainBtPrevButton_, mainButtonWidth, kMainButtonHeight);
+    lv_obj_align(mainBtPrevButton_, LV_ALIGN_TOP_LEFT, 0, mainTransportRowTop);
+    lv_obj_set_style_radius(mainBtPrevButton_, 20, 0);
+    lv_obj_set_style_shadow_width(mainBtPrevButton_, 0, 0);
+    lv_obj_add_event_cb(mainBtPrevButton_, &LvglUi::onBtPrevButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* prevButtonLabel = lv_label_create(mainBtPrevButton_);
+    lv_label_set_text_static(prevButtonLabel, "Prev");
+    lv_obj_center(prevButtonLabel);
+
+    mainBtPlayPauseButton_ = lv_button_create(mainCard);
+    lv_obj_set_size(mainBtPlayPauseButton_, mainButtonWidth, kMainButtonHeight);
+    lv_obj_align(mainBtPlayPauseButton_, LV_ALIGN_TOP_LEFT, mainButtonWidth + kMainButtonGap, mainTransportRowTop);
+    lv_obj_set_style_radius(mainBtPlayPauseButton_, 20, 0);
+    lv_obj_set_style_shadow_width(mainBtPlayPauseButton_, 0, 0);
+    lv_obj_add_event_cb(mainBtPlayPauseButton_, &LvglUi::onBtPlayPauseButtonClicked, LV_EVENT_CLICKED, this);
+
+    mainBtPlayPauseButtonLabel_ = lv_label_create(mainBtPlayPauseButton_);
+    lv_label_set_text_static(mainBtPlayPauseButtonLabel_, "Play");
+    lv_obj_center(mainBtPlayPauseButtonLabel_);
+
+    mainBtNextButton_ = lv_button_create(mainCard);
+    lv_obj_set_size(mainBtNextButton_, mainButtonWidth, kMainButtonHeight);
+    lv_obj_align(mainBtNextButton_, LV_ALIGN_TOP_LEFT, (mainButtonWidth + kMainButtonGap) * 2, mainTransportRowTop);
+    lv_obj_set_style_radius(mainBtNextButton_, 20, 0);
+    lv_obj_set_style_shadow_width(mainBtNextButton_, 0, 0);
+    lv_obj_add_event_cb(mainBtNextButton_, &LvglUi::onBtNextButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* nextButtonLabel = lv_label_create(mainBtNextButton_);
+    lv_label_set_text_static(nextButtonLabel, "Next");
+    lv_obj_center(nextButtonLabel);
 
     mainVolumeLabel_ = lv_label_create(mainCard);
     lv_obj_set_width(mainVolumeLabel_, statusLabelWidth);
@@ -738,8 +848,10 @@ void LvglUi::updateStateLabels(const AppState& state) {
         temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
         frontPanelLabel_ == nullptr || touchLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr ||
         mainStatusLabel_ == nullptr || mainAudioLabel_ == nullptr || mainBtLabel_ == nullptr ||
-        mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr || mainMuteButtonLabel_ == nullptr ||
-        btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
+        mainArtistLabel_ == nullptr || mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr ||
+        mainMuteButtonLabel_ == nullptr || mainBtPrevButton_ == nullptr || mainBtPlayPauseButton_ == nullptr ||
+        mainBtPlayPauseButtonLabel_ == nullptr || mainBtNextButton_ == nullptr || btModeButton_ == nullptr ||
+        btModeButtonLabel_ == nullptr) {
         return;
     }
 
@@ -750,20 +862,17 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "Mute: %s   Aud: %s   Sig: %s",
-                  toString(state.mute.state),
-                  state.audioReady ? "ready" : "idle",
-                  state.audioSignalPresent ? "yes" : "no");
-    setLabelTextIfChanged(mainAudioLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "BT: %s %s  Req:%s  Peak:%u%%",
+                  "BT: %s  %s  Pb:%s",
                   bluetoothLinkText(state),
                   bt_protocol::toString(state.bluetooth.reportedState),
-                  bt_protocol::toString(state.bluetooth.requestedMode),
-                  static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U));
+                  bt_protocol::toString(state.bluetooth.playbackState));
+    setLabelTextIfChanged(mainAudioLabel_, text);
+
+    std::snprintf(text, sizeof(text), "Track: %s", metadataTextOrDefault(state.bluetooth.title.data()));
     setLabelTextIfChanged(mainBtLabel_, text);
+
+    std::snprintf(text, sizeof(text), "Artist: %s", metadataTextOrDefault(state.bluetooth.artist.data()));
+    setLabelTextIfChanged(mainArtistLabel_, text);
 
     if (!volumePreviewActive_) {
         volumePreviewDb_ = state.volumeDb;
@@ -775,6 +884,27 @@ void LvglUi::updateStateLabels(const AppState& state) {
     setLabelTextIfChanged(mainMuteButtonLabel_, manualMuted ? "Unmute" : "Mute");
     lv_obj_set_style_bg_color(mainMuteButton_, manualMuted ? lv_color_hex(0xA63B2E) : lv_color_hex(0x3AA7D8), 0);
     lv_obj_set_style_bg_opa(mainMuteButton_, LV_OPA_COVER, 0);
+
+    const bool playbackControlsAvailable = bluetoothPlaybackControlsAvailable(state);
+    const lv_color_t playbackButtonColor =
+        playbackControlsAvailable ? lv_color_hex(0x4E8F45) : lv_color_hex(0x55606A);
+    const bool playbackButtonsDisabled = lv_obj_has_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
+    if (playbackControlsAvailable && playbackButtonsDisabled) {
+        lv_obj_clear_state(mainBtPrevButton_, LV_STATE_DISABLED);
+        lv_obj_clear_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
+        lv_obj_clear_state(mainBtNextButton_, LV_STATE_DISABLED);
+    } else if (!playbackControlsAvailable && !playbackButtonsDisabled) {
+        lv_obj_add_state(mainBtPrevButton_, LV_STATE_DISABLED);
+        lv_obj_add_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
+        lv_obj_add_state(mainBtNextButton_, LV_STATE_DISABLED);
+    }
+    lv_obj_set_style_bg_color(mainBtPrevButton_, playbackButtonColor, 0);
+    lv_obj_set_style_bg_color(mainBtPlayPauseButton_, playbackButtonColor, 0);
+    lv_obj_set_style_bg_color(mainBtNextButton_, playbackButtonColor, 0);
+    lv_obj_set_style_bg_opa(mainBtPrevButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(mainBtPlayPauseButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(mainBtNextButton_, LV_OPA_COVER, 0);
+    setLabelTextIfChanged(mainBtPlayPauseButtonLabel_, playPauseLabelFor(state));
 
     std::snprintf(text, sizeof(text), "Pwr: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
     setLabelTextIfChanged(powerLabel_, text);
@@ -815,11 +945,11 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "BT: %s st:%s rq:%s F:%s",
+                  "BT: %s st:%s rq:%s pb:%s",
                   bluetoothLinkText(state),
                   bt_protocol::toString(state.bluetooth.reportedState),
                   bt_protocol::toString(state.bluetooth.requestedMode),
-                  toString(state.fanState));
+                  bt_protocol::toString(state.bluetooth.playbackState));
     setLabelTextIfChanged(btLabel_, text);
 
     if (!state.faults.any()) {

@@ -3,12 +3,14 @@
 void BtModeStateMachine::init() {
     requestedMode_ = bt_protocol::BtMode::Idle;
     state_ = bt_protocol::BtState::Booting;
+    lastChangeRevision_ = 0;
     initialized_ = true;
     if (!classicBtService_.init()) {
         state_ = bt_protocol::BtState::Fault;
         return;
     }
 
+    lastChangeRevision_ = classicBtService_.changeRevision();
     state_ = classicBtService_.reportedState(requestedMode_);
 }
 
@@ -19,7 +21,11 @@ bool BtModeStateMachine::poll() {
     }
 
     classicBtService_.poll();
-    return refreshReportedState();
+    const bool stateChanged = refreshReportedState();
+    const std::uint32_t revision = classicBtService_.changeRevision();
+    const bool metadataChanged = revision != lastChangeRevision_;
+    lastChangeRevision_ = revision;
+    return stateChanged || metadataChanged;
 }
 
 bool BtModeStateMachine::setRequestedMode(const bt_protocol::BtMode mode) {
@@ -38,6 +44,20 @@ bt_protocol::BtMode BtModeStateMachine::requestedMode() const {
 
 bt_protocol::BtState BtModeStateMachine::state() const {
     return state_;
+}
+
+bool BtModeStateMachine::sendMediaCommand(const bt_protocol::BtMediaCommand command) {
+    return classicBtService_.sendMediaCommand(command);
+}
+
+bt_protocol::BtPlaybackState BtModeStateMachine::playbackState() const {
+    return classicBtService_.playbackState();
+}
+
+bt_protocol::MetadataPayload BtModeStateMachine::metadata() const {
+    bt_protocol::MetadataPayload payload {};
+    classicBtService_.fillMetadataPayload(&payload);
+    return payload;
 }
 
 bool BtModeStateMachine::refreshReportedState() {
