@@ -20,6 +20,7 @@ constexpr std::size_t kI2sDmaDescriptorCount = 8;
 constexpr std::size_t kI2sDmaFrameCount = 511;
 constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
 constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(50);
+constexpr std::uint32_t kI2sWriteTimeoutRetries = 4;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
 }  // namespace
 
@@ -34,7 +35,8 @@ bool BtAudioOutput::init() {
         return false;
     }
 
-    ringBuffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(kPreferredRingBufferBytes, MALLOC_CAP_8BIT));
+    ringBuffer_ =
+        static_cast<std::uint8_t*>(heap_caps_malloc(kPreferredRingBufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     ringBufferCapacity_ = kPreferredRingBufferBytes;
     if (ringBuffer_ == nullptr) {
         ringBuffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(kFallbackRingBufferBytes, MALLOC_CAP_8BIT));
@@ -55,6 +57,8 @@ bool BtAudioOutput::init() {
                  "BT audio ring buffer reduced to %u bytes (preferred %u bytes)",
                  static_cast<unsigned>(ringBufferCapacity_),
                  static_cast<unsigned>(kPreferredRingBufferBytes));
+    } else {
+        ESP_LOGI(TAG, "BT audio ring buffer allocated in PSRAM (%u bytes)", static_cast<unsigned>(ringBufferCapacity_));
     }
 
     writeChunk_ = static_cast<std::uint8_t*>(heap_caps_malloc(kWriteChunkBytes, MALLOC_CAP_8BIT));
@@ -240,28 +244,48 @@ void BtAudioOutput::writerTask() {
                 break;
             }
 
-            const std::size_t bytesToWrite = popBytes(writeChunk_, writeChunkCapacity_);
-            if (bytesToWrite == 0) {
+            std::size_t pendingOffset = 0;
+            std::size_t pendingBytes = popBytes(writeChunk_, writeChunkCapacity_);
+            if (pendingBytes == 0) {
                 break;
             }
 
-            std::size_t totalBytesWritten = 0;
-            while (enabled_ && totalBytesWritten < bytesToWrite) {
+            std::uint32_t consecutiveTimeouts = 0;
+            while (enabled_ && pendingBytes > 0) {
                 std::size_t bytesWritten = 0;
                 const esp_err_t writeErr = i2s_channel_write(txHandle_,
-                                                             writeChunk_ + totalBytesWritten,
-                                                             bytesToWrite - totalBytesWritten,
+                                                             writeChunk_ + pendingOffset,
+                                                             pendingBytes,
                                                              &bytesWritten,
                                                              kI2sWriteTimeout);
-                if (writeErr == ESP_OK && bytesWritten > 0) {
-                    totalBytesWritten += bytesWritten;
+                if (bytesWritten > 0) {
+                    pendingOffset += bytesWritten;
+                    pendingBytes -= bytesWritten;
+                    consecutiveTimeouts = 0;
+                }
+
+                if (pendingBytes == 0) {
+                    continue;
+                }
+
+                if (writeErr == ESP_ERR_TIMEOUT) {
+                    if (bytesWritten > 0) {
+                        continue;
+                    }
+
+                    ++consecutiveTimeouts;
+                    if (consecutiveTimeouts <= kI2sWriteTimeoutRetries) {
+                        continue;
+                    }
+                    consecutiveTimeouts = 0;
+                    taskYIELD();
                     continue;
                 }
 
                 if (writeErr != ESP_ERR_TIMEOUT) {
                     ESP_LOGW(TAG, "I2S audio write failed: %s", esp_err_to_name(writeErr));
                 }
-                noteOverflow(bytesToWrite - totalBytesWritten);
+                noteOverflow(pendingBytes);
                 break;
             }
         }

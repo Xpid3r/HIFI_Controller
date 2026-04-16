@@ -11,5 +11,6 @@ idf_component_register(
         bt
         bt_protocol
         driver
+        esp_psram
         nvs_flash
 )
