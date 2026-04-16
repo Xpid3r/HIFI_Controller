@@ -19,8 +19,8 @@ constexpr std::size_t kPrefetchBytes = 10240;
 constexpr std::size_t kI2sDmaDescriptorCount = 8;
 constexpr std::size_t kI2sDmaFrameCount = 511;
 constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
-constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(50);
-constexpr std::uint32_t kI2sWriteTimeoutRetries = 4;
+constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(250);
+constexpr std::uint32_t kI2sWriteTimeoutRetries = 1;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
 constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
 }  // namespace
@@ -251,11 +251,13 @@ void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::si
         bufferedBytes_ += chunkBytes;
         queuedBytes += chunkBytes;
 
-        if ((bufferMode_ == BufferMode::Prefetching || bufferMode_ == BufferMode::Dropping) &&
+        if ((bufferMode_ == BufferMode::Prefetching || bufferMode_ == BufferMode::Dropping ||
+             txStallRecoveryPending_) &&
             bufferedBytes_ >= kPrefetchBytes) {
             bufferMode_ = BufferMode::Processing;
+            txStallRecoveryPending_ = false;
         }
-        shouldWakeWriter = shouldWakeWriter || (bufferMode_ == BufferMode::Processing);
+        shouldWakeWriter = shouldWakeWriter || (bufferMode_ == BufferMode::Processing && !txStallRecoveryPending_);
         portEXIT_CRITICAL(&lock_);
 
         samplesQueued += chunkSamples;
@@ -284,6 +286,10 @@ void BtAudioOutput::writerTask() {
                 break;
             }
 
+            if (txStallRecoveryPending()) {
+                break;
+            }
+
             if (writeChunk_ == nullptr || writeChunkCapacity_ == 0) {
                 vTaskDelay(pdMS_TO_TICKS(20));
                 break;
@@ -296,6 +302,7 @@ void BtAudioOutput::writerTask() {
             }
 
             std::uint32_t consecutiveTimeouts = 0;
+            bool waitForRefill = false;
             while (enabled_ && pendingBytes > 0) {
                 std::size_t bytesWritten = 0;
                 const esp_err_t writeErr = i2s_channel_write(txHandle_,
@@ -324,22 +331,33 @@ void BtAudioOutput::writerTask() {
                     if (consecutiveTimeouts <= kI2sWriteTimeoutRetries) {
                         continue;
                     }
-                    std::size_t queuedBytesPreserved = 0;
-                    portENTER_CRITICAL(&lock_);
-                    queuedBytesPreserved = bufferedBytes_;
-                    if (bufferedBytes_ < kPrefetchBytes) {
-                        bufferMode_ = BufferMode::Prefetching;
-                    }
-                    portEXIT_CRITICAL(&lock_);
+                    std::size_t bufferedBytesAfterRequeue = 0;
+                    if (requeueFront(writeChunk_ + pendingOffset, pendingBytes, &bufferedBytesAfterRequeue)) {
+                        ESP_LOGW(TAG,
+                                 "BT audio TX stalled after %u zero-progress timeouts; re-queued %u-byte tail and buffered %u bytes for refill",
+                                 static_cast<unsigned>(consecutiveTimeouts),
+                                 static_cast<unsigned>(pendingBytes),
+                                 static_cast<unsigned>(bufferedBytesAfterRequeue));
+                        waitForRefill = true;
+                    } else {
+                        std::size_t queuedBytesPreserved = 0;
+                        portENTER_CRITICAL(&lock_);
+                        queuedBytesPreserved = bufferedBytes_;
+                        if (bufferedBytes_ < kPrefetchBytes) {
+                            bufferMode_ = BufferMode::Prefetching;
+                        }
+                        txStallRecoveryPending_ = false;
+                        portEXIT_CRITICAL(&lock_);
 
-                    const std::size_t droppedBytes = pendingBytes;
-                    ESP_LOGW(TAG,
-                             "BT audio TX stalled after %u zero-progress timeouts; dropping %u-byte tail and preserving %u queued bytes",
-                             static_cast<unsigned>(consecutiveTimeouts),
-                             static_cast<unsigned>(droppedBytes),
-                             static_cast<unsigned>(queuedBytesPreserved));
-                    noteDroppedBytes(DropReason::TxWriteDrop, droppedBytes);
-                    vTaskDelay(1);
+                        const std::size_t droppedBytes = pendingBytes;
+                        ESP_LOGW(TAG,
+                                 "BT audio TX stalled after %u zero-progress timeouts; dropping %u-byte tail and preserving %u queued bytes",
+                                 static_cast<unsigned>(consecutiveTimeouts),
+                                 static_cast<unsigned>(droppedBytes),
+                                 static_cast<unsigned>(queuedBytesPreserved));
+                        noteDroppedBytes(DropReason::TxWriteDrop, droppedBytes);
+                    }
+                    taskYIELD();
                     break;
                 }
 
@@ -347,6 +365,10 @@ void BtAudioOutput::writerTask() {
                     ESP_LOGW(TAG, "I2S audio write failed: %s", esp_err_to_name(writeErr));
                 }
                 noteDroppedBytes(DropReason::TxWriteDrop, pendingBytes);
+                break;
+            }
+
+            if (waitForRefill) {
                 break;
             }
         }
@@ -477,6 +499,7 @@ void BtAudioOutput::resetBufferLocked() {
     recoveredPartialTimeoutsSinceLastLog_ = 0;
     recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
     lastRecoveredLogTick_ = 0;
+    txStallRecoveryPending_ = false;
 }
 
 void BtAudioOutput::noteDroppedBytes(const DropReason reason, const std::size_t droppedBytes) {
@@ -556,6 +579,47 @@ void BtAudioOutput::noteRecoveredTxTimeout(const bool madeProgress) {
                  static_cast<unsigned>(partialTimeouts),
                  static_cast<unsigned>(zeroProgressTimeouts));
     }
+}
+
+bool BtAudioOutput::requeueFront(const std::uint8_t* const data,
+                                 const std::size_t sizeBytes,
+                                 std::size_t* const bufferedBytesAfter) {
+    if (data == nullptr || sizeBytes == 0 || ringBuffer_ == nullptr || ringBufferCapacity_ == 0) {
+        if (bufferedBytesAfter != nullptr) {
+            *bufferedBytesAfter = 0;
+        }
+        return false;
+    }
+
+    bool requeued = false;
+    portENTER_CRITICAL(&lock_);
+    if (sizeBytes <= (ringBufferCapacity_ - bufferedBytes_)) {
+        const std::size_t newTail =
+            (tail_ + ringBufferCapacity_ - (sizeBytes % ringBufferCapacity_)) % ringBufferCapacity_;
+        const std::size_t firstChunkBytes = std::min(sizeBytes, ringBufferCapacity_ - newTail);
+        std::memcpy(ringBuffer_ + newTail, data, firstChunkBytes);
+        if (sizeBytes > firstChunkBytes) {
+            std::memcpy(ringBuffer_, data + firstChunkBytes, sizeBytes - firstChunkBytes);
+        }
+        tail_ = newTail;
+        bufferedBytes_ += sizeBytes;
+        bufferMode_ = BufferMode::Prefetching;
+        txStallRecoveryPending_ = true;
+        requeued = true;
+    }
+    if (bufferedBytesAfter != nullptr) {
+        *bufferedBytesAfter = bufferedBytes_;
+    }
+    portEXIT_CRITICAL(&lock_);
+    return requeued;
+}
+
+bool BtAudioOutput::txStallRecoveryPending() const {
+    bool pending = false;
+    portENTER_CRITICAL(&lock_);
+    pending = txStallRecoveryPending_;
+    portEXIT_CRITICAL(&lock_);
+    return pending;
 }
 
 std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t maxBytes) {

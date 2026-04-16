@@ -23,6 +23,7 @@ constexpr uint16_t kAlignmentProbePeakPermille = 30;
 constexpr std::size_t kAlignmentProbeMinNonZeroSamples = 64;
 constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 constexpr std::size_t kSlotMisalignMinNonZeroLsbWords = 8;
+constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
 
 static_assert(config::kAudioSampleBits == 24U, "AudioI2s expects 24-bit valid audio samples");
 static_assert(config::kAudioTransportBits == 32U, "AudioI2s transport expects 32-bit slot-aligned words");
@@ -489,6 +490,13 @@ bool AudioI2s::start() {
     startupSlipDetected_ = false;
     startupSlotMisaligned_ = false;
     startupSlotDiagLogged_ = false;
+    rxReadTimeoutsSinceLastLog_ = 0;
+    rxZeroByteReadsSinceLastLog_ = 0;
+    txPartialTimeoutsSinceLastLog_ = 0;
+    txZeroProgressTimeoutsSinceLastLog_ = 0;
+    txZeroByteWritesSinceLastLog_ = 0;
+    txWriteErrorsSinceLastLog_ = 0;
+    lastTransferDiagLogMs_ = 0;
     ESP_LOGI(TAG,
              "Started I2S audio path: %u Hz stereo, RX %u-bit in %u-bit slots, TX %u-bit in %u-bit slots, RX DIN=%d, DMA %ux%u frames (RX=%u bytes TX=%u bytes)",
              sampleRateHz_,
@@ -522,6 +530,13 @@ void AudioI2s::stop() {
     destroyChannels();
     clearTransferBuffer();
     lastStopTick_ = xTaskGetTickCount();
+    rxReadTimeoutsSinceLastLog_ = 0;
+    rxZeroByteReadsSinceLastLog_ = 0;
+    txPartialTimeoutsSinceLastLog_ = 0;
+    txZeroProgressTimeoutsSinceLastLog_ = 0;
+    txZeroByteWritesSinceLastLog_ = 0;
+    txWriteErrorsSinceLastLog_ = 0;
+    lastTransferDiagLogMs_ = 0;
 }
 
 bool AudioI2s::isRunning() const {
@@ -595,9 +610,15 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                                &bytesRead,
                                                config::kAudioTransferTimeoutMs);
     if (readErr != ESP_OK) {
+        if (readErr == ESP_ERR_TIMEOUT) {
+            rxReadTimeoutsSinceLastLog_ += 1;
+        }
+        maybeLogTransferDiagnostics();
         return readErr;
     }
     if (bytesRead == 0) {
+        rxZeroByteReadsSinceLastLog_ += 1;
+        maybeLogTransferDiagnostics();
         return ESP_ERR_TIMEOUT;
     }
 
@@ -658,6 +679,7 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     if (writeErr == ESP_OK && bytesTransferred != nullptr) {
         *bytesTransferred = bytesRead;
     }
+    maybeLogTransferDiagnostics();
     return writeErr;
 }
 
@@ -720,19 +742,70 @@ esp_err_t AudioI2s::writeTxBlock(const std::uint8_t* const txBytes,
         }
         if (writeErr == ESP_ERR_TIMEOUT) {
             if (bytesWritten > 0) {
+                txPartialTimeoutsSinceLastLog_ += 1;
+                maybeLogTransferDiagnostics();
                 continue;
             }
+            txZeroProgressTimeoutsSinceLastLog_ += 1;
+            maybeLogTransferDiagnostics();
             return ESP_ERR_TIMEOUT;
         }
         if (writeErr != ESP_OK) {
+            txWriteErrorsSinceLastLog_ += 1;
+            maybeLogTransferDiagnostics();
             return writeErr;
         }
         if (bytesWritten == 0) {
+            txZeroByteWritesSinceLastLog_ += 1;
+            maybeLogTransferDiagnostics();
             return ESP_ERR_TIMEOUT;
         }
     }
 
+    maybeLogTransferDiagnostics();
     return ESP_OK;
+}
+
+void AudioI2s::maybeLogTransferDiagnostics() {
+    const uint32_t nowMs = esp_log_timestamp();
+    if (lastTransferDiagLogMs_ == 0) {
+        lastTransferDiagLogMs_ = nowMs;
+        return;
+    }
+    if ((nowMs - lastTransferDiagLogMs_) < kTransferDiagLogPeriodMs) {
+        return;
+    }
+
+    const uint32_t rxReadTimeouts = rxReadTimeoutsSinceLastLog_;
+    const uint32_t rxZeroByteReads = rxZeroByteReadsSinceLastLog_;
+    const uint32_t txPartialTimeouts = txPartialTimeoutsSinceLastLog_;
+    const uint32_t txZeroProgressTimeouts = txZeroProgressTimeoutsSinceLastLog_;
+    const uint32_t txZeroByteWrites = txZeroByteWritesSinceLastLog_;
+    const uint32_t txWriteErrors = txWriteErrorsSinceLastLog_;
+
+    rxReadTimeoutsSinceLastLog_ = 0;
+    rxZeroByteReadsSinceLastLog_ = 0;
+    txPartialTimeoutsSinceLastLog_ = 0;
+    txZeroProgressTimeoutsSinceLastLog_ = 0;
+    txZeroByteWritesSinceLastLog_ = 0;
+    txWriteErrorsSinceLastLog_ = 0;
+    lastTransferDiagLogMs_ = nowMs;
+
+    if (rxReadTimeouts == 0 && rxZeroByteReads == 0 && txPartialTimeouts == 0 && txZeroProgressTimeouts == 0 &&
+        txZeroByteWrites == 0 && txWriteErrors == 0) {
+        return;
+    }
+
+    ESP_LOGI(TAG,
+             "I2S transfer stalls over last 5 s: rx_timeout=%" PRIu32 " rx_zero=%" PRIu32
+             " tx_partial=%" PRIu32 " tx_zero=%" PRIu32 " tx_zero_write=%" PRIu32
+             " tx_err=%" PRIu32,
+             rxReadTimeouts,
+             rxZeroByteReads,
+             txPartialTimeouts,
+             txZeroProgressTimeouts,
+             txZeroByteWrites,
+             txWriteErrors);
 }
 
 esp_err_t AudioI2s::ensureChannelsReady() {

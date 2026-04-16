@@ -52,6 +52,7 @@ private:
     esp_err_t ensureChannelsReady();
     void destroyChannels();
     void clearTransferBuffer();
+    void maybeLogTransferDiagnostics();
     [[nodiscard]] std::size_t transportSampleBytes(AudioWireFormat format) const;
     [[nodiscard]] std::size_t rxTransferBlockBytes() const;
     [[nodiscard]] std::size_t txTransferBlockBytes() const;
@@ -67,6 +68,13 @@ private:
     bool startupSlotMisaligned_ {false};
     bool startupSlotDiagLogged_ {false};
     TickType_t lastStopTick_ {0};
+    uint32_t rxReadTimeoutsSinceLastLog_ {0};
+    uint32_t rxZeroByteReadsSinceLastLog_ {0};
+    uint32_t txPartialTimeoutsSinceLastLog_ {0};
+    uint32_t txZeroProgressTimeoutsSinceLastLog_ {0};
+    uint32_t txZeroByteWritesSinceLastLog_ {0};
+    uint32_t txWriteErrorsSinceLastLog_ {0};
+    uint32_t lastTransferDiagLogMs_ {0};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};
     std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};
     AudioWireFormat rxWireFormat_ {AudioWireFormat::Slot24In32};
