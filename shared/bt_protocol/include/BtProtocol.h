@@ -102,14 +102,14 @@ struct __attribute__((packed)) HelloPayload {
 struct __attribute__((packed)) HeartbeatPayload {
     BtState state {BtState::Offline};
     std::uint8_t flags {0};
-    std::uint16_t reserved {0};
+    std::uint16_t sampleRateHz {0};
     std::uint32_t uptimeMs {0};
 };
 
 struct __attribute__((packed)) StatusPayload {
     BtState state {BtState::Offline};
     std::uint8_t flags {0};
-    std::uint16_t reserved {0};
+    std::uint16_t sampleRateHz {0};
     std::uint32_t uptimeMs {0};
 };
 

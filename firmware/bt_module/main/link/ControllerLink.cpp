@@ -305,7 +305,7 @@ bool ControllerLink::sendHeartbeat(const TickType_t nowTicks) {
     bt_protocol::HeartbeatPayload payload {};
     payload.state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
     payload.flags = makeStatusFlags();
-    payload.reserved = 0;
+    payload.sampleRateHz = stateMachine_ != nullptr ? stateMachine_->sampleRateHz() : 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(nowTicks));
     const bool sent = sendPacket(bt_protocol::MessageType::Heartbeat, &payload, sizeof(payload));
     if (sent) {
@@ -318,7 +318,7 @@ bool ControllerLink::sendStatus() {
     bt_protocol::StatusPayload payload {};
     payload.state = stateMachine_ != nullptr ? stateMachine_->state() : bt_protocol::BtState::Idle;
     payload.flags = makeStatusFlags();
-    payload.reserved = 0;
+    payload.sampleRateHz = stateMachine_ != nullptr ? stateMachine_->sampleRateHz() : 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(xTaskGetTickCount()));
     const bool sent = sendPacket(bt_protocol::MessageType::Status, &payload, sizeof(payload));
     if (sent) {

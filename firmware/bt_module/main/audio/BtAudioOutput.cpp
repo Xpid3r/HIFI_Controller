@@ -1,0 +1,441 @@
+#include "audio/BtAudioOutput.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "board/board_pins.h"
+#include "esp_err.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "soc/soc_caps.h"
+
+namespace {
+constexpr const char* TAG = "BtAudioOut";
+constexpr std::size_t kPreferredRingBufferBytes = 128U * 1024U;
+constexpr std::size_t kFallbackRingBufferBytes = 64U * 1024U;
+constexpr std::size_t kTransportSampleBytes = 4;
+constexpr std::size_t kWriteChunkBytes = 2048;
+constexpr std::size_t kPrefetchBytes = 10240;
+constexpr std::size_t kI2sDmaDescriptorCount = 8;
+constexpr std::size_t kI2sDmaFrameCount = 511;
+constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
+constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(50);
+constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
+}  // namespace
+
+bool BtAudioOutput::init() {
+    if (initialized_) {
+        return true;
+    }
+
+    writerWakeSemaphore_ = xSemaphoreCreateBinary();
+    if (writerWakeSemaphore_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to create audio writer semaphore");
+        return false;
+    }
+
+    ringBuffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(kPreferredRingBufferBytes, MALLOC_CAP_8BIT));
+    ringBufferCapacity_ = kPreferredRingBufferBytes;
+    if (ringBuffer_ == nullptr) {
+        ringBuffer_ = static_cast<std::uint8_t*>(heap_caps_malloc(kFallbackRingBufferBytes, MALLOC_CAP_8BIT));
+        ringBufferCapacity_ = kFallbackRingBufferBytes;
+    }
+    if (ringBuffer_ == nullptr) {
+        ESP_LOGE(TAG,
+                 "Failed to allocate BT audio ring buffer (%u-byte preferred, %u-byte fallback)",
+                 static_cast<unsigned>(kPreferredRingBufferBytes),
+                 static_cast<unsigned>(kFallbackRingBufferBytes));
+        ringBufferCapacity_ = 0;
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+    if (ringBufferCapacity_ != kPreferredRingBufferBytes) {
+        ESP_LOGW(TAG,
+                 "BT audio ring buffer reduced to %u bytes (preferred %u bytes)",
+                 static_cast<unsigned>(ringBufferCapacity_),
+                 static_cast<unsigned>(kPreferredRingBufferBytes));
+    }
+
+    writeChunk_ = static_cast<std::uint8_t*>(heap_caps_malloc(kWriteChunkBytes, MALLOC_CAP_8BIT));
+    if (writeChunk_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to allocate %u-byte BT audio write chunk", static_cast<unsigned>(kWriteChunkBytes));
+        heap_caps_free(ringBuffer_);
+        ringBuffer_ = nullptr;
+        ringBufferCapacity_ = 0;
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+    writeChunkCapacity_ = kWriteChunkBytes;
+
+    if (!ensureChannelReady()) {
+        heap_caps_free(writeChunk_);
+        writeChunk_ = nullptr;
+        writeChunkCapacity_ = 0;
+        heap_caps_free(ringBuffer_);
+        ringBuffer_ = nullptr;
+        ringBufferCapacity_ = 0;
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+
+    const BaseType_t taskCreated =
+        xTaskCreatePinnedToCore(&BtAudioOutput::writerTaskEntry, "bt_audio_out", 6144, this, 6, &writerTaskHandle_, 1);
+    if (taskCreated != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create audio writer task");
+        destroyChannel();
+        heap_caps_free(writeChunk_);
+        writeChunk_ = nullptr;
+        writeChunkCapacity_ = 0;
+        heap_caps_free(ringBuffer_);
+        ringBuffer_ = nullptr;
+        ringBufferCapacity_ = 0;
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+
+    initialized_ = true;
+    ESP_LOGI(TAG,
+             "BT audio output ready on I2S0 slave BCLK=%d WS=%d DOUT=%d",
+             static_cast<int>(board::kAudioBclk),
+             static_cast<int>(board::kAudioWs),
+             static_cast<int>(board::kAudioDout));
+    return true;
+}
+
+void BtAudioOutput::setEnabled(const bool enabled) {
+    if (!initialized_) {
+        return;
+    }
+
+    if (enabled_ == enabled) {
+        return;
+    }
+
+    enabled_ = enabled;
+    if (enabled_) {
+        if (!preloadSilence()) {
+            ESP_LOGE(TAG, "I2S TX preload failed");
+            enabled_ = false;
+            return;
+        }
+
+        const esp_err_t enableErr = i2s_channel_enable(txHandle_);
+        if (enableErr != ESP_OK && enableErr != ESP_ERR_INVALID_STATE) {
+            ESP_LOGE(TAG, "I2S TX enable failed: %s", esp_err_to_name(enableErr));
+            enabled_ = false;
+            return;
+        }
+
+        portENTER_CRITICAL(&lock_);
+        bufferMode_ = BufferMode::Prefetching;
+        portEXIT_CRITICAL(&lock_);
+        ESP_LOGI(TAG, "BT audio output enabled");
+        return;
+    }
+
+    clearBufferedAudio();
+    const esp_err_t disableErr = i2s_channel_disable(txHandle_);
+    if (disableErr != ESP_OK && disableErr != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "I2S TX disable failed: %s", esp_err_to_name(disableErr));
+    }
+    (void)xSemaphoreGive(writerWakeSemaphore_);
+    ESP_LOGI(TAG, "BT audio output disabled");
+}
+
+void BtAudioOutput::setSampleRateHz(const std::uint32_t sampleRateHz) {
+    const std::uint32_t nextSampleRateHz = sampleRateHz == 0 ? 48000U : sampleRateHz;
+    if (sampleRateHz_ == nextSampleRateHz) {
+        return;
+    }
+
+    sampleRateHz_ = nextSampleRateHz;
+    if (initialized_ && !reconfigureChannel()) {
+        ESP_LOGE(TAG, "BT audio output failed to reconfigure for %lu Hz", static_cast<unsigned long>(sampleRateHz_));
+        return;
+    }
+    ESP_LOGI(TAG, "BT audio stream sample rate -> %lu Hz", static_cast<unsigned long>(sampleRateHz_));
+}
+
+std::uint32_t BtAudioOutput::sampleRateHz() const {
+    return sampleRateHz_;
+}
+
+void BtAudioOutput::clearBufferedAudio() {
+    portENTER_CRITICAL(&lock_);
+    resetBufferLocked();
+    portEXIT_CRITICAL(&lock_);
+}
+
+void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::size_t sizeBytes) {
+    if (!enabled_ || data == nullptr || sizeBytes < sizeof(std::int16_t)) {
+        return;
+    }
+
+    const std::size_t sampleCount = sizeBytes / sizeof(std::int16_t);
+    const std::size_t requiredBytes = sampleCount * kTransportSampleBytes;
+
+    portENTER_CRITICAL(&lock_);
+
+    if (ringBuffer_ == nullptr || requiredBytes > (ringBufferCapacity_ - bufferedBytes_)) {
+        bufferMode_ = BufferMode::Dropping;
+        portEXIT_CRITICAL(&lock_);
+        noteOverflow(requiredBytes);
+        return;
+    }
+
+    for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+        const std::size_t sourceOffset = sampleIndex * sizeof(std::int16_t);
+        const std::uint16_t raw16 =
+            static_cast<std::uint16_t>(data[sourceOffset]) | (static_cast<std::uint16_t>(data[sourceOffset + 1U]) << 8U);
+        const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
+        const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
+        ringBuffer_[head_] = static_cast<std::uint8_t>(packed32 & 0xFFU);
+        head_ = (head_ + 1U) % ringBufferCapacity_;
+        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
+        head_ = (head_ + 1U) % ringBufferCapacity_;
+        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
+        head_ = (head_ + 1U) % ringBufferCapacity_;
+        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
+        head_ = (head_ + 1U) % ringBufferCapacity_;
+    }
+    bufferedBytes_ += requiredBytes;
+
+    if (bufferMode_ == BufferMode::Prefetching && bufferedBytes_ >= kPrefetchBytes) {
+        bufferMode_ = BufferMode::Processing;
+    } else if (bufferMode_ == BufferMode::Dropping && bufferedBytes_ < kPrefetchBytes) {
+        bufferMode_ = BufferMode::Processing;
+    }
+    const bool shouldWakeWriter = bufferMode_ == BufferMode::Processing;
+
+    portEXIT_CRITICAL(&lock_);
+
+    if (shouldWakeWriter) {
+        (void)xSemaphoreGive(writerWakeSemaphore_);
+    }
+}
+
+void BtAudioOutput::writerTaskEntry(void* const context) {
+    static_cast<BtAudioOutput*>(context)->writerTask();
+}
+
+void BtAudioOutput::writerTask() {
+    for (;;) {
+        if (writerWakeSemaphore_ == nullptr) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        (void)xSemaphoreTake(writerWakeSemaphore_, portMAX_DELAY);
+        for (;;) {
+            if (!enabled_) {
+                break;
+            }
+
+            if (writeChunk_ == nullptr || writeChunkCapacity_ == 0) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                break;
+            }
+
+            const std::size_t bytesToWrite = popBytes(writeChunk_, writeChunkCapacity_);
+            if (bytesToWrite == 0) {
+                break;
+            }
+
+            std::size_t totalBytesWritten = 0;
+            while (enabled_ && totalBytesWritten < bytesToWrite) {
+                std::size_t bytesWritten = 0;
+                const esp_err_t writeErr = i2s_channel_write(txHandle_,
+                                                             writeChunk_ + totalBytesWritten,
+                                                             bytesToWrite - totalBytesWritten,
+                                                             &bytesWritten,
+                                                             kI2sWriteTimeout);
+                if (writeErr == ESP_OK && bytesWritten > 0) {
+                    totalBytesWritten += bytesWritten;
+                    continue;
+                }
+
+                if (writeErr != ESP_ERR_TIMEOUT) {
+                    ESP_LOGW(TAG, "I2S audio write failed: %s", esp_err_to_name(writeErr));
+                }
+                noteOverflow(bytesToWrite - totalBytesWritten);
+                break;
+            }
+        }
+    }
+}
+
+bool BtAudioOutput::ensureChannelReady() {
+    if (txHandle_ != nullptr) {
+        return true;
+    }
+
+    i2s_chan_config_t channelConfig = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+    channelConfig.dma_desc_num = kI2sDmaDescriptorCount;
+    channelConfig.dma_frame_num = kI2sDmaFrameCount;
+    channelConfig.auto_clear_after_cb = true;
+    channelConfig.auto_clear_before_cb = false;
+
+    const esp_err_t newChannelErr = i2s_new_channel(&channelConfig, &txHandle_, nullptr);
+    if (newChannelErr != ESP_OK) {
+        ESP_LOGE(TAG, "I2S channel allocation failed: %s", esp_err_to_name(newChannelErr));
+        destroyChannel();
+        return false;
+    }
+
+    i2s_std_config_t standardConfig {};
+    standardConfig.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sampleRateHz_);
+#if SOC_I2S_SUPPORTS_APLL
+    // Espressif's own slave-mode tests move to APLL plus a larger BCLK
+    // divider to reduce slave-side latency. The BT sidecar only needs to
+    // follow externally supplied BCLK/WS, so favoring the stronger source
+    // here gives the TX DMA more breathing room.
+    standardConfig.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+#endif
+    standardConfig.clk_cfg.bclk_div = kI2sSlaveBclkDiv;
+    standardConfig.slot_cfg =
+        I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
+    standardConfig.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    standardConfig.gpio_cfg.bclk = board::kAudioBclk;
+    standardConfig.gpio_cfg.ws = board::kAudioWs;
+    standardConfig.gpio_cfg.dout = board::kAudioDout;
+    standardConfig.gpio_cfg.din = I2S_GPIO_UNUSED;
+    standardConfig.gpio_cfg.invert_flags.mclk_inv = false;
+    standardConfig.gpio_cfg.invert_flags.bclk_inv = false;
+    standardConfig.gpio_cfg.invert_flags.ws_inv = false;
+    standardConfig.slot_cfg.ws_width = 32;
+    standardConfig.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+
+    const esp_err_t initErr = i2s_channel_init_std_mode(txHandle_, &standardConfig);
+    if (initErr != ESP_OK) {
+        ESP_LOGE(TAG, "I2S TX standard-mode init failed: %s", esp_err_to_name(initErr));
+        destroyChannel();
+        return false;
+    }
+
+    return true;
+}
+
+bool BtAudioOutput::preloadSilence() {
+    if (txHandle_ == nullptr || writeChunk_ == nullptr || writeChunkCapacity_ == 0) {
+        return false;
+    }
+
+    std::memset(writeChunk_, 0, writeChunkCapacity_);
+    std::size_t bytesLoaded = writeChunkCapacity_;
+    while (bytesLoaded == writeChunkCapacity_) {
+        const esp_err_t preloadErr = i2s_channel_preload_data(txHandle_, writeChunk_, writeChunkCapacity_, &bytesLoaded);
+        if (preloadErr != ESP_OK) {
+            ESP_LOGW(TAG, "I2S TX preload failed: %s", esp_err_to_name(preloadErr));
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool BtAudioOutput::reconfigureChannel() {
+    const bool wasEnabled = enabled_;
+    if (wasEnabled && txHandle_ != nullptr) {
+        const esp_err_t disableErr = i2s_channel_disable(txHandle_);
+        if (disableErr != ESP_OK && disableErr != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "I2S TX disable before reconfigure failed: %s", esp_err_to_name(disableErr));
+        }
+    }
+
+    destroyChannel();
+    if (!ensureChannelReady()) {
+        enabled_ = false;
+        return false;
+    }
+
+    clearBufferedAudio();
+    if (wasEnabled) {
+        if (!preloadSilence()) {
+            enabled_ = false;
+            return false;
+        }
+        const esp_err_t enableErr = i2s_channel_enable(txHandle_);
+        if (enableErr != ESP_OK && enableErr != ESP_ERR_INVALID_STATE) {
+            ESP_LOGE(TAG, "I2S TX enable after reconfigure failed: %s", esp_err_to_name(enableErr));
+            enabled_ = false;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void BtAudioOutput::destroyChannel() {
+    if (txHandle_ == nullptr) {
+        return;
+    }
+
+    const esp_err_t deleteErr = i2s_del_channel(txHandle_);
+    if (deleteErr != ESP_OK) {
+        ESP_LOGW(TAG, "I2S TX delete failed: %s", esp_err_to_name(deleteErr));
+    }
+    txHandle_ = nullptr;
+}
+
+void BtAudioOutput::resetBufferLocked() {
+    head_ = 0;
+    tail_ = 0;
+    bufferedBytes_ = 0;
+    bufferMode_ = BufferMode::Prefetching;
+    droppedBytesSinceLastLog_ = 0;
+    lastOverflowLogTick_ = 0;
+}
+
+void BtAudioOutput::noteOverflow(const std::size_t droppedBytes) {
+    if (droppedBytes == 0) {
+        return;
+    }
+
+    TickType_t now = 0;
+    std::size_t droppedSinceLastLog = 0;
+    bool shouldLog = false;
+
+    portENTER_CRITICAL(&lock_);
+    droppedBytesSinceLastLog_ += droppedBytes;
+    now = xTaskGetTickCount();
+    if (lastOverflowLogTick_ == 0 || (now - lastOverflowLogTick_) >= kOverflowLogPeriod) {
+        droppedSinceLastLog = droppedBytesSinceLastLog_;
+        droppedBytesSinceLastLog_ = 0;
+        lastOverflowLogTick_ = now;
+        shouldLog = true;
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (shouldLog) {
+        ESP_LOGW(TAG,
+                 "BT audio ring buffer overflow, dropped %u bytes in the last second",
+                 static_cast<unsigned>(droppedSinceLastLog));
+    }
+}
+
+std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t maxBytes) {
+    if (out == nullptr || maxBytes == 0 || ringBuffer_ == nullptr || ringBufferCapacity_ == 0) {
+        return 0;
+    }
+
+    portENTER_CRITICAL(&lock_);
+    const std::size_t bytesToCopy = std::min(bufferedBytes_, maxBytes);
+    if (bytesToCopy > 0) {
+        const std::size_t firstChunkBytes = std::min(bytesToCopy, ringBufferCapacity_ - tail_);
+        std::memcpy(out, ringBuffer_ + tail_, firstChunkBytes);
+        if (bytesToCopy > firstChunkBytes) {
+            std::memcpy(out + firstChunkBytes, ringBuffer_, bytesToCopy - firstChunkBytes);
+        }
+        tail_ = (tail_ + bytesToCopy) % ringBufferCapacity_;
+    }
+    bufferedBytes_ -= bytesToCopy;
+    if (bufferedBytes_ < kPrefetchBytes) {
+        bufferMode_ = BufferMode::Prefetching;
+    }
+    portEXIT_CRITICAL(&lock_);
+    return bytesToCopy;
+}

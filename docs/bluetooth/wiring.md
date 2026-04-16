@@ -10,8 +10,37 @@ This document will capture the physical interface between the main controller an
 - any audio-path connections that are separate from the control link
 
 ## Current bring-up assumption
-- transport: UART
-- main controller provisional pins on `ESP32-S3-WROOM-2-N32R16V`: `TX GPIO17`, `RX GPIO18`
-- Bluetooth sidecar provisional pins on `ESP32-DEVKITC-VIE` (`ESP32-WROVER-IE`): `TX GPIO25`, `RX GPIO26`
-- avoid `GPIO16` and `GPIO17` on the sidecar, because the WROVER module uses them internally
-- all UART pin assignments are still provisional until the final two-board harness is fixed
+- control transport: UART
+- audio transport: I2S
+- the ESP32-S3 main controller remains the only audio clock master
+- the Bluetooth sidecar joins the same audio clock domain as an I2S slave transmitter
+
+## Control UART
+- main controller on `ESP32-S3-WROOM-2-N32R16V`:
+  - `TX GPIO17`
+  - `RX GPIO18`
+- Bluetooth sidecar on `ESP32-DEVKITC-VIE` (`ESP32-WROVER-IE`):
+  - `TX GPIO25`
+  - `RX GPIO26`
+- wire as:
+  - `S3 GPIO17 -> BT GPIO26`
+  - `BT GPIO25 -> S3 GPIO18`
+  - `GND -> GND`
+
+## Audio I2S handoff
+- shared S3-generated clocks:
+  - `S3 GPIO12 (BCLK) -> Pmod I2S2 SCLK and BT GPIO22`
+  - `S3 GPIO13 (WS/LRCK) -> Pmod I2S2 LRCK and BT GPIO23`
+  - `S3 GPIO9 (MCLK) -> Pmod I2S2 MCLK`
+- DAC/output data:
+  - `S3 GPIO15 (DOUT) -> Pmod I2S2 D/A SDIN`
+- wired line-in ADC data:
+  - `Pmod I2S2 A/D SDOUT -> S3 GPIO14`
+- Bluetooth-sidecar audio data:
+  - `BT GPIO21 -> S3 GPIO16`
+
+## Notes
+- avoid `GPIO16` and `GPIO17` on the BT sidecar for general wiring because the WROVER module uses them internally
+- the S3 does not need a second audio clock set for Bluetooth on this design; it only switches which data input pin it reads
+- the sidecar does not need `MCLK` for the current handoff plan because it follows `BCLK` / `WS` as an I2S slave transmitter
+- the audio wiring above reflects the current firmware design and build-tested pin map, but it still needs real hardware validation on this branch

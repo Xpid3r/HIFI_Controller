@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cinttypes>
 
+#include "board_pins.h"
 #include "config.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -26,6 +27,14 @@ constexpr std::int32_t kAudioTestToneAmplitude24 =
 
 bool sourceUsesPmodPassthrough(const AudioSource source) {
     return source == AudioSource::LineIn1;
+}
+
+bool sourceUsesI2sPassthrough(const AudioSource source) {
+    return source == AudioSource::LineIn1 || source == AudioSource::Bluetooth;
+}
+
+const char* activeAudioPathName(const AudioSource source) {
+    return source == AudioSource::Bluetooth ? "BT I2S handoff" : "Pmod I2S2 line-in";
 }
 
 std::uint32_t gainDbToQ16(const float gainDb) {
@@ -98,10 +107,31 @@ void AudioManager::clearRuntimeStateLocked() {
     clearTestTone();
 }
 
+bool AudioManager::configureActiveRouteLocked() {
+    gpio_num_t rxDinPin = board::kI2S0Din;
+    std::uint32_t sampleRateHz = config::kAudioSampleRateHz;
+    audio::AudioWireFormat rxWireFormat = audio::AudioWireFormat::Slot24In32;
+    audio::AudioWireFormat txWireFormat = audio::AudioWireFormat::Slot24In32;
+
+    if (activeSource_ == AudioSource::Bluetooth) {
+        rxDinPin = board::kBtAudioDin;
+        sampleRateHz = btSampleRateHz_ != 0 ? btSampleRateHz_ : config::kAudioSampleRateHz;
+        rxWireFormat = audio::AudioWireFormat::Slot24In32;
+    }
+
+    bool changed = false;
+    changed |= lineI2s_.setRxDinPin(rxDinPin);
+    changed |= lineI2s_.setSampleRateHz(sampleRateHz);
+    changed |= lineI2s_.setRxWireFormat(rxWireFormat);
+    changed |= lineI2s_.setTxWireFormat(txWireFormat);
+    return changed;
+}
+
 void AudioManager::restartHardwareLocked() {
     lineI2s_.stop();
     clearRuntimeStateLocked();
     lastAudioValid_ = false;
+    (void)configureActiveRouteLocked();
     if (processingActive_ && lineI2s_.start()) {
         armStartupPrimeLocked();
     }
@@ -129,19 +159,21 @@ bool AudioManager::init() {
     startupResyncAttempts_ = 0;
     startupMandatoryRestartPassesRemaining_ = 0;
     livePassthroughStarted_ = false;
+    btSampleRateHz_ = 0;
     clearInputMeter();
     clearTestTone();
     silentBuffer_.fill(0);
+    (void)configureActiveRouteLocked();
 
     ESP_LOGI(TAG,
-             "Audio step-1 ready: Pmod I2S2 passthrough at %u Hz, %u-bit in %u-bit slots, block=%u bytes, DMA=%u bytes, PSRAM=%d",
+             "Audio step-1 ready: I2S passthrough engine at %u Hz, %u-bit in %u-bit slots, block=%u bytes, DMA=%u bytes, PSRAM=%d",
              config::kAudioSampleRateHz,
              config::kAudioSampleBits,
              config::kAudioSlotBits,
              static_cast<unsigned>(workingBufferBytes_),
              static_cast<unsigned>(config::kAudioDmaRingBytes),
              psramAvailable_);
-    ESP_LOGI(TAG, "Bluetooth, EQ, and routing remain disabled in this bring-up step");
+    ESP_LOGI(TAG, "Line-in passthrough is active today, and the Bluetooth I2S handoff can now reuse the same DAC path");
     unlock();
     return true;
 }
@@ -154,12 +186,13 @@ void AudioManager::start() {
     processingActive_ = true;
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
+    (void)configureActiveRouteLocked();
 
     const bool wasRunning = lineI2s_.isRunning();
     if (!wasRunning && !lineI2s_.start()) {
         processingActive_ = false;
         clearInputMeter();
-        ESP_LOGE(TAG, "Failed to start Pmod I2S2 passthrough");
+        ESP_LOGE(TAG, "Failed to start active I2S audio path");
     } else if (!wasRunning) {
         // Let the codec clocks and the first RX/TX DMA blocks settle while we
         // are still muted. This keeps the first user-audible start consistent
@@ -192,10 +225,40 @@ void AudioManager::setSource(const AudioSource source) {
     }
 
     activeSource_ = source;
-    if (sourceUsesPmodPassthrough(source) && processingActive_ && lineI2s_.isRunning() && !livePassthroughStarted_) {
+    const bool routeChanged = configureActiveRouteLocked();
+    if (routeChanged && processingActive_ && lineI2s_.isRunning()) {
+        ESP_LOGI(TAG,
+                 "Reconfiguring audio route for %s (RX DIN=%d rate=%lu Hz)",
+                 activeAudioPathName(source),
+                 static_cast<int>(lineI2s_.rxDinPin()),
+                 static_cast<unsigned long>(lineI2s_.sampleRateHz()));
+        restartHardwareLocked();
+    } else if (sourceUsesPmodPassthrough(source) && processingActive_ && lineI2s_.isRunning() &&
+               !livePassthroughStarted_) {
         startupResyncAttempts_ = 0;
         startupMandatoryRestartPassesRemaining_ = config::kAudioStartupMandatoryRestartPasses;
         ESP_LOGI(TAG, "Re-priming Pmod I2S2 before first live Line In handoff");
+        restartHardwareLocked();
+    }
+    unlock();
+}
+
+void AudioManager::setBluetoothSampleRateHz(const uint16_t sampleRateHz) {
+    if (!lock()) {
+        return;
+    }
+
+    if (btSampleRateHz_ == sampleRateHz) {
+        unlock();
+        return;
+    }
+
+    btSampleRateHz_ = sampleRateHz;
+    const bool routeChanged = configureActiveRouteLocked();
+    if (routeChanged && activeSource_ == AudioSource::Bluetooth && processingActive_ && lineI2s_.isRunning()) {
+        ESP_LOGI(TAG,
+                 "Restarting BT audio path for negotiated sample rate %u Hz",
+                 static_cast<unsigned>(lineI2s_.sampleRateHz()));
         restartHardwareLocked();
     }
     unlock();
@@ -246,7 +309,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
 
     const bool shouldRunHardware = processingActive_;
     const bool shouldRunPassthrough =
-        shouldRunHardware && state.powerState == PowerState::Run && sourceUsesPmodPassthrough(activeSource_);
+        shouldRunHardware && state.powerState == PowerState::Run && sourceUsesI2sPassthrough(activeSource_);
     const bool startupFailureLatched = startupFailureLatched_;
     const bool softwareMuted = state.mute.state != MuteState::Unmuted;
     if (!shouldRunHardware) {
@@ -301,7 +364,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         }
         maybeLogTransferWarning(transferErr);
         if (transferErr != ESP_ERR_TIMEOUT) {
-            ESP_LOGW(TAG, "Pmod passthrough block failed: %s", esp_err_to_name(transferErr));
+            ESP_LOGW(TAG, "%s block failed: %s", activeAudioPathName(activeSource_), esp_err_to_name(transferErr));
             lineI2s_.stop();
         }
         clearInputMeter();
@@ -333,7 +396,8 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             if (startupResyncAttempts_ < config::kAudioStartupResyncMaxRetries) {
                 startupResyncAttempts_ += 1;
                 ESP_LOGW(TAG,
-                         "Restarting Pmod I2S2 startup prime after %s (%u/%u)",
+                         "Restarting %s startup prime after %s (%u/%u)",
+                         activeAudioPathName(activeSource_),
                          startupSlotMisaligned ? "slot misalignment" : "framing slip",
                          static_cast<unsigned>(startupResyncAttempts_),
                          static_cast<unsigned>(config::kAudioStartupResyncMaxRetries));
@@ -375,7 +439,7 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             clearInputMeter();
             lastAudioValid_ = false;
             ESP_LOGE(TAG,
-                     "Startup RX corruption persisted after %u retries; latching startup failure until the next line-in restart",
+                     "Startup RX corruption persisted after %u retries; latching startup failure until the next audio-path restart",
                      static_cast<unsigned>(startupResyncAttempts_));
             unlock();
             return AudioLoopEvent::None;
@@ -417,7 +481,8 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             if (startupResyncAttempts_ < config::kAudioStartupResyncMaxRetries) {
                 startupResyncAttempts_ += 1;
                 ESP_LOGW(TAG,
-                         "Restarting Pmod I2S2 after suspicious startup clipping (%u/%u, peak=%u%%, vol=%.1f dB)",
+                         "Restarting %s after suspicious startup clipping (%u/%u, peak=%u%%, vol=%.1f dB)",
+                         activeAudioPathName(activeSource_),
                          static_cast<unsigned>(startupResyncAttempts_),
                          static_cast<unsigned>(config::kAudioStartupResyncMaxRetries),
                          static_cast<unsigned>((blockPeakPermille + 5U) / 10U),
@@ -475,7 +540,8 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
             livePassthroughStarted_ = true;
         }
         ESP_LOGI(TAG,
-                 "Pmod I2S2 passthrough stream is live (input peak %u%%)",
+                 "%s stream is live (input peak %u%%)",
+                 activeAudioPathName(activeSource_),
                  static_cast<unsigned>((inputPeakPermille_ + 5U) / 10U));
         unlock();
         return AudioLoopEvent::AudioReady;

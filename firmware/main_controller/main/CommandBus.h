@@ -33,6 +33,7 @@ struct Command {
     bt_protocol::BtState btState {bt_protocol::BtState::Idle};
     bt_protocol::BtPlaybackState btPlaybackState {bt_protocol::BtPlaybackState::Unknown};
     bt_protocol::BtMediaCommand btMediaCommand {bt_protocol::BtMediaCommand::Play};
+    uint16_t btSampleRateHz {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> btTitle {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
     MuteState muteState {MuteState::AutoMuted};

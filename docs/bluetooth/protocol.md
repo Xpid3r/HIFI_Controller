@@ -26,6 +26,7 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
   - playback state
   - track title
   - artist
+- status and heartbeat packets now also carry the currently negotiated Bluetooth audio sample rate in `Hz`
 
 ## UI-facing behavior
 - the main controller uses the debug BT mode button to cycle `Idle -> Ready -> Pairing`
@@ -43,4 +44,5 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
 - boot and heartbeat behavior
 - mode requests from the main controller
 - Bluetooth status, metadata, and fault detail flowing back from the sidecar
+- negotiated Bluetooth audio sample rate flowing back to the controller so the S3 can stay the only I2S clock master
 - recovery behavior after reset or link loss

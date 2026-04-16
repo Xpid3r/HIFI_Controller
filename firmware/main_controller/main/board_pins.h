@@ -68,10 +68,13 @@ constexpr gpio_num_t kI2S0Ws = GPIO_NUM_13;
 constexpr gpio_num_t kI2S0Din = GPIO_NUM_14;
 constexpr gpio_num_t kI2S0Dout = GPIO_NUM_15;
 
-// Reserved for a later, separate Bluetooth digital-audio input path.
-constexpr gpio_num_t kI2S1Bclk = GPIO_NUM_16;
-constexpr gpio_num_t kI2S1Ws = GPIO_NUM_NC;
-constexpr gpio_num_t kI2S1Din = GPIO_NUM_NC;
+// Bluetooth sidecar digital-audio input.
+//
+// The S3 remains the clock master for both the Pmod DAC path and the BT
+// sidecar handoff. The BT board receives BCLK/WS from I2S0 and only drives a
+// separate data line back into the S3, so we need just one extra RX-capable
+// pin here.
+constexpr gpio_num_t kBtAudioDin = GPIO_NUM_16;
 
 constexpr gpio_num_t kTempSensor0 = GPIO_NUM_1;
 constexpr gpio_num_t kTempSensor1 = GPIO_NUM_2;

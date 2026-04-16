@@ -145,6 +145,7 @@ bool ClassicBtService::init() {
         avrcConnected_ = false;
         requestedMode_ = bt_protocol::BtMode::Idle;
         playbackState_ = bt_protocol::BtPlaybackState::Unknown;
+        sampleRateHz_ = 0;
         remoteAddress_.fill(0);
         remoteAddressValid_ = false;
         title_.fill('\0');
@@ -230,6 +231,13 @@ bt_protocol::BtPlaybackState ClassicBtService::playbackState() const {
     return state;
 }
 
+std::uint16_t ClassicBtService::sampleRateHz() const {
+    portENTER_CRITICAL(&lock_);
+    const std::uint16_t sampleRateHz = sampleRateHz_;
+    portEXIT_CRITICAL(&lock_);
+    return sampleRateHz;
+}
+
 std::uint32_t ClassicBtService::changeRevision() const {
     portENTER_CRITICAL(&lock_);
     const std::uint32_t revision = changeRevision_;
@@ -264,9 +272,9 @@ void ClassicBtService::a2dpCallback(const esp_a2d_cb_event_t event, esp_a2d_cb_p
     }
 }
 
-void ClassicBtService::a2dpAudioDataCallback(const esp_a2d_conn_hdl_t connHandle, esp_a2d_audio_buff_t* audioBuffer) {
+void ClassicBtService::a2dpDataCallback(const std::uint8_t* data, const std::uint32_t len) {
     if (instance_ != nullptr) {
-        instance_->handleAudioData(connHandle, audioBuffer);
+        instance_->handlePcmData(data, len);
     }
 }
 
@@ -375,9 +383,15 @@ bool ClassicBtService::initializeStack() {
         return false;
     }
 
-    err = esp_a2d_sink_register_audio_data_callback(&ClassicBtService::a2dpAudioDataCallback);
+    if (!audioOutput_.init()) {
+        markFault("BtAudioOutput::init", ESP_FAIL);
+        return false;
+    }
+    audioOutput_.setEnabled(false);
+
+    err = esp_a2d_sink_register_data_callback(&ClassicBtService::a2dpDataCallback);
     if (err != ESP_OK) {
-        markFault("esp_a2d_sink_register_audio_data_callback", err);
+        markFault("esp_a2d_sink_register_data_callback", err);
         return false;
     }
 
@@ -535,6 +549,8 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
             if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
                 requestMetadata();
                 requestPlayStatus();
+            } else if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+                audioOutput_.clearBufferedAudio();
             }
             break;
         }
@@ -558,25 +574,47 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      formatBdAddr(param->audio_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
             break;
 
-        case ESP_A2D_AUDIO_CFG_EVT:
+        case ESP_A2D_AUDIO_CFG_EVT: {
+            std::uint16_t sampleRateHz = 0;
+            if (param->audio_cfg.mcc.type == ESP_A2D_MCT_SBC) {
+                sampleRateHz = 16000;
+                if (param->audio_cfg.mcc.cie.sbc_info.samp_freq & ESP_A2D_SBC_CIE_SF_32K) {
+                    sampleRateHz = 32000;
+                } else if (param->audio_cfg.mcc.cie.sbc_info.samp_freq & ESP_A2D_SBC_CIE_SF_44K) {
+                    sampleRateHz = 44100;
+                } else if (param->audio_cfg.mcc.cie.sbc_info.samp_freq & ESP_A2D_SBC_CIE_SF_48K) {
+                    sampleRateHz = 48000;
+                }
+            }
+
+            if (sampleRateHz != 0) {
+                portENTER_CRITICAL(&lock_);
+                if (sampleRateHz_ != sampleRateHz) {
+                    sampleRateHz_ = sampleRateHz;
+                    markChangedLocked();
+                }
+                portEXIT_CRITICAL(&lock_);
+                audioOutput_.setSampleRateHz(sampleRateHz);
+            }
+
             ESP_LOGI(TAG,
-                     "A2DP codec configured by %s (codec=%u)",
+                     "A2DP codec configured by %s (codec=%u sampleRate=%u Hz)",
                      formatBdAddr(param->audio_cfg.remote_bda, addressBuffer, sizeof(addressBuffer)),
-                     static_cast<unsigned>(param->audio_cfg.mcc.type));
+                     static_cast<unsigned>(param->audio_cfg.mcc.type),
+                     static_cast<unsigned>(sampleRateHz));
             break;
+        }
 
         default:
             break;
     }
 }
 
-void ClassicBtService::handleAudioData(const esp_a2d_conn_hdl_t connHandle, esp_a2d_audio_buff_t* audioBuffer) {
-    if (audioBuffer == nullptr) {
+void ClassicBtService::handlePcmData(const std::uint8_t* const data, const std::uint32_t len) {
+    if (data == nullptr || len == 0) {
         return;
     }
-
-    (void)connHandle;
-    esp_a2d_audio_buff_free(audioBuffer);
+    audioOutput_.queuePcmFrames(data, len);
 }
 
 void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param) {
@@ -752,6 +790,9 @@ void ClassicBtService::applyPendingMode() {
     }
 
     bool applied = applyScanMode(requestedMode);
+    if (applied) {
+        audioOutput_.setEnabled(requestedMode != bt_protocol::BtMode::Idle);
+    }
     if (applied && requestedMode == bt_protocol::BtMode::Idle) {
         requestDisconnectForIdle();
     }
@@ -860,6 +901,8 @@ std::uint8_t ClassicBtService::nextTransactionLabel() {
 }
 
 void ClassicBtService::markFault(const char* step, const int errorCode, const char* errorName) {
+    audioOutput_.setEnabled(false);
+
     portENTER_CRITICAL(&lock_);
     faulted_ = true;
     modeDirty_ = false;
@@ -878,6 +921,7 @@ void ClassicBtService::clearConnectionStateLocked() {
     audioStreaming_ = false;
     avrcConnected_ = false;
     disconnectRequested_ = false;
+    sampleRateHz_ = 0;
     remoteAddress_.fill(0);
     remoteAddressValid_ = false;
     clearPlaybackDetailsLocked();

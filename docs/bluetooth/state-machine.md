@@ -46,3 +46,15 @@ This document describes the controller-facing mode requests and the sidecar-faci
 ## Transport behavior
 - the sidecar emits `Hello` once and then periodic `Heartbeat` packets over the UART link
 - the controller keeps transport health local: if heartbeats stop arriving, the controller marks the sidecar link offline without redefining the sidecar's last reported runtime state
+- `Status` and `Heartbeat` also carry the negotiated Bluetooth sample rate so the controller can retune its audio clocking when a phone negotiates `44.1 kHz` vs `48 kHz`
+
+## Audio handoff behavior
+- the Bluetooth sidecar now exposes a first I2S audio output path for decoded A2DP sink PCM
+- the sidecar is intended to run as an I2S slave transmitter:
+  - `BCLK` and `WS` come from the ESP32-S3 main controller
+  - decoded PCM is driven back on a dedicated sidecar-to-controller data line
+- the main controller keeps the DAC path on its existing `I2S0` master clock domain and switches only the `DIN` source between:
+  - the wired line-in ADC
+  - the Bluetooth sidecar data line
+- this avoids the long-run drift risk of trying to copy audio between two unrelated I2S masters
+- the first audio handoff implementation is in code and builds cleanly, but it still needs hardware validation and tuning

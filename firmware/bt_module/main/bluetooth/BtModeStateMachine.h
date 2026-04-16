@@ -14,6 +14,7 @@ public:
     [[nodiscard]] bt_protocol::BtMode requestedMode() const;
     [[nodiscard]] bt_protocol::BtState state() const;
     [[nodiscard]] bt_protocol::BtPlaybackState playbackState() const;
+    [[nodiscard]] std::uint16_t sampleRateHz() const;
     [[nodiscard]] bt_protocol::MetadataPayload metadata() const;
 
 private:

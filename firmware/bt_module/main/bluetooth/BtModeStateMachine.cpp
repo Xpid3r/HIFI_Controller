@@ -54,6 +54,10 @@ bt_protocol::BtPlaybackState BtModeStateMachine::playbackState() const {
     return classicBtService_.playbackState();
 }
 
+std::uint16_t BtModeStateMachine::sampleRateHz() const {
+    return classicBtService_.sampleRateHz();
+}
+
 bt_protocol::MetadataPayload BtModeStateMachine::metadata() const {
     bt_protocol::MetadataPayload payload {};
     classicBtService_.fillMetadataPayload(&payload);

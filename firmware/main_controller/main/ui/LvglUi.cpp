@@ -87,6 +87,7 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.bluetooth.requestedMode == right.bluetooth.requestedMode &&
            left.bluetooth.reportedState == right.bluetooth.reportedState &&
            left.bluetooth.playbackState == right.bluetooth.playbackState &&
+           left.bluetooth.sampleRateHz == right.bluetooth.sampleRateHz &&
            left.bluetooth.title == right.bluetooth.title && left.bluetooth.artist == right.bluetooth.artist &&
            left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
            left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
@@ -946,11 +947,12 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     std::snprintf(text,
                   sizeof(text),
-                  "BT: %s st:%s rq:%s pb:%s",
+                  "BT: %s st:%s rq:%s pb:%s sr:%u",
                   bluetoothLinkText(state),
                   bt_protocol::toString(state.bluetooth.reportedState),
                   bt_protocol::toString(state.bluetooth.requestedMode),
-                  bt_protocol::toString(state.bluetooth.playbackState));
+                  bt_protocol::toString(state.bluetooth.playbackState),
+                  static_cast<unsigned>(state.bluetooth.sampleRateHz));
     setLabelTextIfChanged(btLabel_, text);
 
     if (!state.faults.any()) {

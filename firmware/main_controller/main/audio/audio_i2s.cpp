@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "soc/soc_caps.h"
 
 namespace {
 constexpr const char* TAG = "audio_i2s";
@@ -15,7 +16,6 @@ constexpr std::uint32_t kAudioFullScale24 = 0x7FFFFF;
 constexpr std::uint32_t kUnityGainQ16 = 1U << 16;
 constexpr std::int32_t kAudioMinSample24 = -0x800000;
 constexpr std::int32_t kAudioMaxSample24 = 0x7FFFFF;
-constexpr std::size_t kTransportSampleBytes = config::kAudioSampleBytes;
 constexpr i2s_mclk_multiple_t kAudioMclkMultiple =
     (config::kAudioSlotBits == 32U) ? I2S_MCLK_MULTIPLE_256 : I2S_MCLK_MULTIPLE_384;
 constexpr uint16_t kAlignmentProbeBlocks = 64;
@@ -41,7 +41,13 @@ std::uint32_t absoluteSampleMagnitude(const std::int32_t sample) {
                                                           : sample));
 }
 
-std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
+std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std::size_t sampleBytes) {
+    if (sampleBytes == 2) {
+        const std::uint16_t raw16 =
+            static_cast<std::uint16_t>(bytes[0]) | (static_cast<std::uint16_t>(bytes[1]) << 8U);
+        return static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
+    }
+
     const std::uint32_t rawWord = static_cast<std::uint32_t>(bytes[0]) |
                                   (static_cast<std::uint32_t>(bytes[1]) << 8U) |
                                   (static_cast<std::uint32_t>(bytes[2]) << 16U) |
@@ -49,7 +55,14 @@ std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
     return static_cast<std::int32_t>(rawWord) >> 8;
 }
 
-void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24) {
+void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24, const std::size_t sampleBytes) {
+    if (sampleBytes == 2) {
+        const std::int16_t sample16 = static_cast<std::int16_t>(sample24 >> 8);
+        bytes[0] = static_cast<std::uint8_t>(sample16 & 0xFF);
+        bytes[1] = static_cast<std::uint8_t>((static_cast<std::uint16_t>(sample16) >> 8U) & 0xFFU);
+        return;
+    }
+
     const std::uint32_t raw24 = static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU;
     const std::uint32_t rawWord = raw24 << 8U;
     bytes[0] = static_cast<std::uint8_t>(rawWord & 0xFFU);
@@ -82,13 +95,15 @@ std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint
     return static_cast<std::int32_t>(scaledSample24);
 }
 
-std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes,
+                                    const std::size_t bytesRead,
+                                    const std::size_t sampleBytes) {
+    const std::size_t sampleCount = bytesRead / sampleBytes;
     std::uint32_t peakSample = 0;
 
     for (std::size_t index = 0; index < sampleCount; ++index) {
         const std::uint32_t magnitude =
-            absoluteSampleMagnitude(unpackTransportSample24(bytes + (index * kTransportSampleBytes)));
+            absoluteSampleMagnitude(unpackTransportSample24(bytes + (index * sampleBytes), sampleBytes));
         if (magnitude > peakSample) {
             peakSample = magnitude;
         }
@@ -97,16 +112,22 @@ std::uint16_t measureRxPeakPermille(const std::uint8_t* const bytes, const std::
     return magnitudeToPermille(peakSample);
 }
 
-std::uint16_t measureRightJustifiedPeakPermille(const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+std::uint16_t measureRightJustifiedPeakPermille(const std::uint8_t* const bytes,
+                                                const std::size_t bytesRead,
+                                                const std::size_t sampleBytes) {
+    if (sampleBytes != 4) {
+        return measureRxPeakPermille(bytes, bytesRead, sampleBytes);
+    }
+
+    const std::size_t sampleCount = bytesRead / sampleBytes;
     std::uint32_t peakSample = 0;
 
     for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint8_t* const sampleBytes = bytes + (index * kTransportSampleBytes);
-        const std::uint32_t rawWord = static_cast<std::uint32_t>(sampleBytes[0]) |
-                                      (static_cast<std::uint32_t>(sampleBytes[1]) << 8U) |
-                                      (static_cast<std::uint32_t>(sampleBytes[2]) << 16U) |
-                                      (static_cast<std::uint32_t>(sampleBytes[3]) << 24U);
+        const std::uint8_t* const sampleData = bytes + (index * sampleBytes);
+        const std::uint32_t rawWord = static_cast<std::uint32_t>(sampleData[0]) |
+                                      (static_cast<std::uint32_t>(sampleData[1]) << 8U) |
+                                      (static_cast<std::uint32_t>(sampleData[2]) << 16U) |
+                                      (static_cast<std::uint32_t>(sampleData[3]) << 24U);
         const std::uint32_t raw24 = rawWord & 0x00FFFFFFU;
         const std::int32_t sample24 =
             (raw24 & 0x00800000U) != 0U ? static_cast<std::int32_t>(raw24 | 0xFF000000U)
@@ -120,27 +141,47 @@ std::uint16_t measureRightJustifiedPeakPermille(const std::uint8_t* const bytes,
     return magnitudeToPermille(peakSample);
 }
 
-void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
-    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
-    const std::uint16_t peakRightPermille = measureRightJustifiedPeakPermille(bytes, bytesRead);
+void logSlotDiagnostic(const char* const label,
+                       const std::uint8_t* const bytes,
+                       const std::size_t bytesRead,
+                       const std::size_t sampleBytes) {
+    const std::size_t sampleCount = bytesRead / sampleBytes;
+    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead, sampleBytes);
+    const std::uint16_t peakRightPermille = measureRightJustifiedPeakPermille(bytes, bytesRead, sampleBytes);
+
+    if (sampleBytes != 4) {
+        ESP_LOGI(TAG,
+                 "%s: words=%u pk=%u%% raw=%02X%02X %02X%02X %02X%02X %02X%02X",
+                 label == nullptr ? "RX slot diag" : label,
+                 static_cast<unsigned>(sampleCount),
+                 static_cast<unsigned>((peakLeftPermille + 5U) / 10U),
+                 sampleCount > 0 ? bytes[1] : 0U,
+                 sampleCount > 0 ? bytes[0] : 0U,
+                 sampleCount > 1 ? bytes[3] : 0U,
+                 sampleCount > 1 ? bytes[2] : 0U,
+                 sampleCount > 2 ? bytes[5] : 0U,
+                 sampleCount > 2 ? bytes[4] : 0U,
+                 sampleCount > 3 ? bytes[7] : 0U,
+                 sampleCount > 3 ? bytes[6] : 0U);
+        return;
+    }
 
     std::size_t lsb8NonZeroCount = 0;
     std::size_t byte1NonZeroCount = 0;
     std::size_t byte2NonZeroCount = 0;
     std::size_t byte3MixedCount = 0;
     for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint8_t* const sampleBytes = bytes + (index * kTransportSampleBytes);
-        if (sampleBytes[0] != 0U) {
+        const std::uint8_t* const sampleData = bytes + (index * sampleBytes);
+        if (sampleData[0] != 0U) {
             lsb8NonZeroCount += 1;
         }
-        if (sampleBytes[1] != 0U) {
+        if (sampleData[1] != 0U) {
             byte1NonZeroCount += 1;
         }
-        if (sampleBytes[2] != 0U) {
+        if (sampleData[2] != 0U) {
             byte2NonZeroCount += 1;
         }
-        if (sampleBytes[3] != 0x00U && sampleBytes[3] != 0xFFU) {
+        if (sampleData[3] != 0x00U && sampleData[3] != 0xFFU) {
             byte3MixedCount += 1;
         }
     }
@@ -188,35 +229,44 @@ void logSlotDiagnostic(const char* const label, const std::uint8_t* const bytes,
              raw3);
 }
 
-void maybeLogStartupSlotDiagnostic(const std::uint8_t* const bytes, const std::size_t bytesRead, bool* const logged) {
+void maybeLogStartupSlotDiagnostic(const std::uint8_t* const bytes,
+                                   const std::size_t bytesRead,
+                                   const std::size_t sampleBytes,
+                                   bool* const logged) {
     if (logged == nullptr || *logged) {
         return;
     }
 
-    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
+    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead, sampleBytes);
     if (peakLeftPermille < kAlignmentProbePeakPermille) {
         return;
     }
 
-    logSlotDiagnostic("Startup RX slot diag", bytes, bytesRead);
+    logSlotDiagnostic("Startup RX slot diag", bytes, bytesRead, sampleBytes);
     *logged = true;
 }
 
-bool hasStartupSlotMisalignment(const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+bool hasStartupSlotMisalignment(const std::uint8_t* const bytes,
+                                const std::size_t bytesRead,
+                                const std::size_t sampleBytes) {
+    if (sampleBytes != 4) {
+        return false;
+    }
+
+    const std::size_t sampleCount = bytesRead / sampleBytes;
     if (sampleCount == 0) {
         return false;
     }
 
-    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead);
+    const std::uint16_t peakLeftPermille = measureRxPeakPermille(bytes, bytesRead, sampleBytes);
     if (peakLeftPermille < kAlignmentProbePeakPermille) {
         return false;
     }
 
     std::size_t lsb8NonZeroCount = 0;
     for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::uint8_t* const sampleBytes = bytes + (index * kTransportSampleBytes);
-        if (sampleBytes[0] != 0U) {
+        const std::uint8_t* const sampleData = bytes + (index * sampleBytes);
+        if (sampleData[0] != 0U) {
             lsb8NonZeroCount += 1;
         }
     }
@@ -224,8 +274,14 @@ bool hasStartupSlotMisalignment(const std::uint8_t* const bytes, const std::size
     return lsb8NonZeroCount >= kSlotMisalignMinNonZeroLsbWords;
 }
 
-bool shouldApplyStartupRxShift(const std::uint8_t* const bytes, const std::size_t bytesRead) {
-    const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+bool shouldApplyStartupRxShift(const std::uint8_t* const bytes,
+                               const std::size_t bytesRead,
+                               const std::size_t sampleBytes) {
+    if (sampleBytes != 4) {
+        return false;
+    }
+
+    const std::size_t sampleCount = bytesRead / sampleBytes;
     if (sampleCount == 0) {
         return false;
     }
@@ -234,7 +290,7 @@ bool shouldApplyStartupRxShift(const std::uint8_t* const bytes, const std::size_
     std::size_t evenNonZeroSampleCount = 0;
     std::uint32_t peakSample = 0;
     for (std::size_t index = 0; index < sampleCount; ++index) {
-        const std::int32_t sample24 = unpackTransportSample24(bytes + (index * kTransportSampleBytes));
+        const std::int32_t sample24 = unpackTransportSample24(bytes + (index * sampleBytes), sampleBytes);
         if (sample24 == 0) {
             continue;
         }
@@ -264,6 +320,112 @@ bool shouldApplyStartupRxShift(const std::uint8_t* const bytes, const std::size_
 
 namespace audio {
 
+bool AudioI2s::setRxDinPin(const gpio_num_t rxDinPin) {
+    if (rxDinPin_ == rxDinPin) {
+        return false;
+    }
+
+    rxDinPin_ = rxDinPin;
+    if (!running_) {
+        destroyChannels();
+    }
+    return true;
+}
+
+bool AudioI2s::setSampleRateHz(const std::uint32_t sampleRateHz) {
+    const std::uint32_t nextSampleRateHz = sampleRateHz == 0 ? config::kAudioSampleRateHz : sampleRateHz;
+    if (sampleRateHz_ == nextSampleRateHz) {
+        return false;
+    }
+
+    sampleRateHz_ = nextSampleRateHz;
+    if (!running_) {
+        destroyChannels();
+    }
+    return true;
+}
+
+bool AudioI2s::setRxWireFormat(const AudioWireFormat format) {
+    if (rxWireFormat_ == format) {
+        return false;
+    }
+
+    rxWireFormat_ = format;
+    if (!running_) {
+        destroyChannels();
+    }
+    return true;
+}
+
+bool AudioI2s::setTxWireFormat(const AudioWireFormat format) {
+    if (txWireFormat_ == format) {
+        return false;
+    }
+
+    txWireFormat_ = format;
+    if (!running_) {
+        destroyChannels();
+    }
+    return true;
+}
+
+gpio_num_t AudioI2s::rxDinPin() const {
+    return rxDinPin_;
+}
+
+std::uint32_t AudioI2s::sampleRateHz() const {
+    return sampleRateHz_;
+}
+
+AudioWireFormat AudioI2s::rxWireFormat() const {
+    return rxWireFormat_;
+}
+
+AudioWireFormat AudioI2s::txWireFormat() const {
+    return txWireFormat_;
+}
+
+std::size_t AudioI2s::transportSampleBytes(const AudioWireFormat format) const {
+    switch (format) {
+        case AudioWireFormat::Slot16In16:
+        case AudioWireFormat::Slot16In32:
+            return 2U;
+        case AudioWireFormat::Slot24In32:
+        default:
+            return config::kAudioSampleBytes;
+    }
+}
+
+std::size_t AudioI2s::rxTransferBlockBytes() const {
+    return config::kAudioDmaFrameCount * config::kAudioChannelCount * transportSampleBytes(rxWireFormat_);
+}
+
+std::size_t AudioI2s::txTransferBlockBytes() const {
+    return config::kAudioDmaFrameCount * config::kAudioChannelCount * transportSampleBytes(txWireFormat_);
+}
+
+uint32_t AudioI2s::sampleBits(const AudioWireFormat format) const {
+    switch (format) {
+        case AudioWireFormat::Slot16In16:
+        case AudioWireFormat::Slot16In32:
+            return 16U;
+        case AudioWireFormat::Slot24In32:
+        default:
+            return config::kAudioSampleBits;
+    }
+}
+
+uint32_t AudioI2s::slotBits(const AudioWireFormat format) const {
+    switch (format) {
+        case AudioWireFormat::Slot16In16:
+            return 16U;
+        case AudioWireFormat::Slot16In32:
+        case AudioWireFormat::Slot24In32:
+        default:
+            return config::kAudioSlotBits;
+    }
+}
+
 bool AudioI2s::start() {
     if (running_) {
         return true;
@@ -288,10 +450,11 @@ bool AudioI2s::start() {
 
     // Preload silence until the TX DMA ring is full so the very first live
     // blocks do not start on a partially initialized descriptor chain.
-    size_t bytesLoaded = sizeof(transferBuffer_);
-    while (bytesLoaded == sizeof(transferBuffer_)) {
+    const std::size_t txBlockBytes = txTransferBlockBytes();
+    size_t bytesLoaded = txBlockBytes;
+    while (bytesLoaded == txBlockBytes) {
         const esp_err_t preloadErr =
-            i2s_channel_preload_data(txHandle_, transferBuffer_.data(), sizeof(transferBuffer_), &bytesLoaded);
+            i2s_channel_preload_data(txHandle_, transferBuffer_.data(), txBlockBytes, &bytesLoaded);
         if (logI2sError("I2S preload", preloadErr) != ESP_OK) {
             destroyChannels();
             return false;
@@ -327,13 +490,17 @@ bool AudioI2s::start() {
     startupSlotMisaligned_ = false;
     startupSlotDiagLogged_ = false;
     ESP_LOGI(TAG,
-             "Started Pmod I2S2 passthrough: %u Hz stereo, %u-bit samples in %u-bit slots, DMA %ux%u frames (%u bytes)",
-             config::kAudioSampleRateHz,
-             config::kAudioSampleBits,
-             config::kAudioSlotBits,
+             "Started I2S audio path: %u Hz stereo, RX %u-bit in %u-bit slots, TX %u-bit in %u-bit slots, RX DIN=%d, DMA %ux%u frames (RX=%u bytes TX=%u bytes)",
+             sampleRateHz_,
+             sampleBits(rxWireFormat_),
+             slotBits(rxWireFormat_),
+             sampleBits(txWireFormat_),
+             slotBits(txWireFormat_),
+             static_cast<int>(rxDinPin_),
              config::kAudioDmaDescriptorCount,
              config::kAudioDmaFrameCount,
-             static_cast<unsigned>(config::kAudioDmaRingBytes));
+             static_cast<unsigned>(rxTransferBlockBytes() * config::kAudioDmaDescriptorCount),
+             static_cast<unsigned>(txTransferBlockBytes() * config::kAudioDmaDescriptorCount));
     return true;
 }
 
@@ -395,7 +562,8 @@ void AudioI2s::logCurrentRxDiagnostic(const char* const label) const {
 
     logSlotDiagnostic(label == nullptr ? "Runtime RX slot diag" : label,
                       transferBuffer_.data(),
-                      transferBuffer_.size());
+                      rxTransferBlockBytes(),
+                      transportSampleBytes(rxWireFormat_));
 }
 
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
@@ -418,9 +586,12 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     }
 
     std::size_t bytesRead = 0;
+    const std::size_t rxSampleBytes = transportSampleBytes(rxWireFormat_);
+    const std::size_t txSampleBytes = transportSampleBytes(txWireFormat_);
+    const std::size_t rxBlockBytes = rxTransferBlockBytes();
     const esp_err_t readErr = i2s_channel_read(rxHandle_,
                                                transferBuffer_.data(),
-                                               sizeof(transferBuffer_),
+                                               rxBlockBytes,
                                                &bytesRead,
                                                config::kAudioTransferTimeoutMs);
     if (readErr != ESP_OK) {
@@ -435,27 +606,31 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     }
 
     if (alignmentProbeBlocksRemaining_ > 0) {
-        maybeLogStartupSlotDiagnostic(transferBuffer_.data(), bytesRead, &startupSlotDiagLogged_);
+        maybeLogStartupSlotDiagnostic(transferBuffer_.data(), bytesRead, rxSampleBytes, &startupSlotDiagLogged_);
         alignmentProbeBlocksRemaining_ -= 1;
-        if (!startupSlotMisaligned_ && hasStartupSlotMisalignment(transferBuffer_.data(), bytesRead)) {
+        if (!startupSlotMisaligned_ &&
+            hasStartupSlotMisalignment(transferBuffer_.data(), bytesRead, rxSampleBytes)) {
             startupSlotMisaligned_ = true;
             ESP_LOGW(TAG, "Detected startup RX slot misalignment; requesting muted re-sync");
         }
         if (rxShiftRightBits_ == 0 && !startupSlipDetected_ &&
-            shouldApplyStartupRxShift(transferBuffer_.data(), bytesRead)) {
+            shouldApplyStartupRxShift(transferBuffer_.data(), bytesRead, rxSampleBytes)) {
             startupSlipDetected_ = true;
             ESP_LOGW(TAG, "Detected startup RX 1-bit framing slip; requesting muted re-sync");
         }
     }
 
+    const std::size_t frameCount = bytesRead / (config::kAudioChannelCount * rxSampleBytes);
+    const std::size_t txBytesToWrite = frameCount * config::kAudioChannelCount * txSampleBytes;
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
-    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0) {
+    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 || rxWireFormat_ != txWireFormat_) {
         std::uint32_t correctedPeakSample = 0;
         bool clipped = false;
-        const std::size_t sampleCount = bytesRead / kTransportSampleBytes;
+        const std::size_t sourceSampleBytes = txOverrideBytes != nullptr ? txSampleBytes : rxSampleBytes;
+        const std::size_t sampleCount = frameCount * config::kAudioChannelCount;
         for (std::size_t index = 0; index < sampleCount; ++index) {
-            const std::size_t offset = index * kTransportSampleBytes;
-            std::int32_t sample24 = unpackTransportSample24(txBytes + offset);
+            const std::size_t sourceOffset = index * sourceSampleBytes;
+            std::int32_t sample24 = unpackTransportSample24(txBytes + sourceOffset, sourceSampleBytes);
             if (rxShiftRightBits_ != 0) {
                 sample24 >>= rxShiftRightBits_;
             }
@@ -466,7 +641,7 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
             if (txGainQ16 != kUnityGainQ16) {
                 sample24 = applyGainQ16ToSample24(sample24, txGainQ16, &clipped);
             }
-            packTransportSample24(txBuffer_.data() + offset, sample24);
+            packTransportSample24(txBuffer_.data() + (index * txSampleBytes), sample24, txSampleBytes);
         }
         txBytes = txBuffer_.data();
         if (rxPeakPermille != nullptr) {
@@ -476,15 +651,65 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
             *txClipped = clipped;
         }
     } else if (rxPeakPermille != nullptr) {
-        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead);
+        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead, rxSampleBytes);
+    }
+
+    const esp_err_t writeErr = writeTxBlock(txBytes, txBytesToWrite, nullptr, kUnityGainQ16, nullptr);
+    if (writeErr == ESP_OK && bytesTransferred != nullptr) {
+        *bytesTransferred = bytesRead;
+    }
+    return writeErr;
+}
+
+esp_err_t AudioI2s::writeTxBlock(const std::uint8_t* const txBytes,
+                                 const std::size_t bytesToWrite,
+                                 std::uint16_t* const sourcePeakPermille,
+                                 const std::uint32_t txGainQ16,
+                                 bool* const txClipped) {
+    if (sourcePeakPermille != nullptr) {
+        *sourcePeakPermille = 0;
+    }
+    if (txClipped != nullptr) {
+        *txClipped = false;
+    }
+
+    if (!running_ || txHandle_ == nullptr || txBytes == nullptr || bytesToWrite == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const std::uint8_t* bytesForWrite = txBytes;
+    if (txGainQ16 != kUnityGainQ16) {
+        std::uint32_t peakSample = 0;
+        bool clipped = false;
+        const std::size_t sampleBytes = transportSampleBytes(txWireFormat_);
+        const std::size_t sampleCount = bytesToWrite / sampleBytes;
+        for (std::size_t index = 0; index < sampleCount; ++index) {
+            const std::size_t offset = index * sampleBytes;
+            const std::int32_t sample24 = unpackTransportSample24(txBytes + offset, sampleBytes);
+            const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
+            if (magnitude > peakSample) {
+                peakSample = magnitude;
+            }
+            packTransportSample24(
+                txBuffer_.data() + offset, applyGainQ16ToSample24(sample24, txGainQ16, &clipped), sampleBytes);
+        }
+        if (sourcePeakPermille != nullptr) {
+            *sourcePeakPermille = magnitudeToPermille(peakSample);
+        }
+        if (txClipped != nullptr) {
+            *txClipped = clipped;
+        }
+        bytesForWrite = txBuffer_.data();
+    } else if (sourcePeakPermille != nullptr) {
+        *sourcePeakPermille = measureRxPeakPermille(txBytes, bytesToWrite, transportSampleBytes(txWireFormat_));
     }
 
     std::size_t totalBytesWritten = 0;
-    while (totalBytesWritten < bytesRead) {
+    while (totalBytesWritten < bytesToWrite) {
         std::size_t bytesWritten = 0;
         const esp_err_t writeErr = i2s_channel_write(txHandle_,
-                                                     txBytes + totalBytesWritten,
-                                                     bytesRead - totalBytesWritten,
+                                                     bytesForWrite + totalBytesWritten,
+                                                     bytesToWrite - totalBytesWritten,
                                                      &bytesWritten,
                                                      config::kAudioTransferTimeoutMs);
         if (writeErr != ESP_OK) {
@@ -496,9 +721,6 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         totalBytesWritten += bytesWritten;
     }
 
-    if (bytesTransferred != nullptr) {
-        *bytesTransferred = totalBytesWritten;
-    }
     return ESP_OK;
 }
 
@@ -519,52 +741,73 @@ esp_err_t AudioI2s::ensureChannelsReady() {
         return newChannelErr;
     }
 
-    i2s_std_config_t standardConfig {};
-    standardConfig.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(config::kAudioSampleRateHz);
-    standardConfig.slot_cfg =
-        I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
-    standardConfig.gpio_cfg.mclk = board::kI2S0Mclk;
-    standardConfig.gpio_cfg.bclk = board::kI2S0Bclk;
-    standardConfig.gpio_cfg.ws = board::kI2S0Ws;
-    standardConfig.gpio_cfg.dout = board::kI2S0Dout;
-    standardConfig.gpio_cfg.din = board::kI2S0Din;
-    standardConfig.gpio_cfg.invert_flags.mclk_inv = 0;
-    standardConfig.gpio_cfg.invert_flags.bclk_inv = 0;
-    standardConfig.gpio_cfg.invert_flags.ws_inv = 0;
-    // Use a 32-bit transport word so the ESP-IDF RX/TX buffers stay slot
-    // aligned. The valid audio payload remains 24-bit, left-justified inside
-    // the 32-bit slot, which matches the external 64 Fs stereo frame expected
-    // by the Pmod codecs.
-    standardConfig.slot_cfg.ws_width = config::kAudioSlotBits;
-    standardConfig.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
-    // With 32-bit stereo slots, BCLK is 64 Fs. Using 256 Fs MCLK keeps that
-    // relationship integral while lowering the external MCLK rate from
-    // 18.432 MHz to 12.288 MHz, which is friendlier for jumper-wire bring-up.
-    standardConfig.clk_cfg.mclk_multiple = kAudioMclkMultiple;
+    auto makeStandardConfig = [this](const AudioWireFormat format) {
+        i2s_std_config_t config {};
+        config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sampleRateHz_);
+#if SOC_I2S_SUPPORTS_APLL
+        // Bluetooth handoff is sensitive to small long-term sample-rate drift.
+        // Using APLL on the S3 master side gives the 44.1 kHz family a more
+        // precise clock and reduces the slow BT-side ring-buffer creep that
+        // shows up as occasional crackle.
+        config.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+#endif
+        if (format == AudioWireFormat::Slot16In16 || format == AudioWireFormat::Slot16In32) {
+            config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+            if (format == AudioWireFormat::Slot16In16) {
+                config.slot_cfg.ws_width = 16;
+                config.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_16BIT;
+            } else {
+                config.slot_cfg.ws_width = 32;
+                config.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+            }
+        } else {
+            config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
+            config.slot_cfg.ws_width = config::kAudioSlotBits;
+            config.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+        }
+        config.gpio_cfg.mclk = board::kI2S0Mclk;
+        config.gpio_cfg.bclk = board::kI2S0Bclk;
+        config.gpio_cfg.ws = board::kI2S0Ws;
+        config.gpio_cfg.dout = board::kI2S0Dout;
+        config.gpio_cfg.din = (rxDinPin_ == GPIO_NUM_NC) ? board::kI2S0Din : rxDinPin_;
+        config.gpio_cfg.invert_flags.mclk_inv = 0;
+        config.gpio_cfg.invert_flags.bclk_inv = 0;
+        config.gpio_cfg.invert_flags.ws_inv = 0;
+        // With 32-bit stereo slots, BCLK is 64 Fs. Using 256 Fs MCLK keeps that
+        // relationship integral while lowering the external MCLK rate from
+        // 18.432 MHz to 12.288 MHz, which is friendlier for jumper-wire bring-up.
+        config.clk_cfg.mclk_multiple = kAudioMclkMultiple;
+        return config;
+    };
 
-    const esp_err_t txInitErr = i2s_channel_init_std_mode(txHandle_, &standardConfig);
+    i2s_std_config_t txStandardConfig = makeStandardConfig(txWireFormat_);
+    i2s_std_config_t rxStandardConfig = makeStandardConfig(rxWireFormat_);
+
+    const esp_err_t txInitErr = i2s_channel_init_std_mode(txHandle_, &txStandardConfig);
     if (logI2sError("I2S TX standard-mode init", txInitErr) != ESP_OK) {
         destroyChannels();
         return txInitErr;
     }
 
-    const esp_err_t rxInitErr = i2s_channel_init_std_mode(rxHandle_, &standardConfig);
+    const esp_err_t rxInitErr = i2s_channel_init_std_mode(rxHandle_, &rxStandardConfig);
     if (logI2sError("I2S RX standard-mode init", rxInitErr) != ESP_OK) {
         destroyChannels();
         return rxInitErr;
     }
 
     ESP_LOGI(TAG,
-             "Configured I2S0 for Pmod I2S2 slave-mode clocks on GPIO MCLK=%d BCLK=%d WS=%d DIN=%d DOUT=%d"
-             " (MCLK=%uxFs, BCLK=%uxFs, WS high=%u BCLKs)",
+             "Configured I2S0 audio path on GPIO MCLK=%d BCLK=%d WS=%d DIN=%d DOUT=%d"
+             " (MCLK=%uxFs, RX BCLK=%uxFs WS=%u, TX BCLK=%uxFs WS=%u)",
              static_cast<int>(board::kI2S0Mclk),
              static_cast<int>(board::kI2S0Bclk),
              static_cast<int>(board::kI2S0Ws),
-             static_cast<int>(board::kI2S0Din),
+             static_cast<int>(rxStandardConfig.gpio_cfg.din),
              static_cast<int>(board::kI2S0Dout),
              static_cast<unsigned>(kAudioMclkMultiple),
-             static_cast<unsigned>(config::kAudioChannelCount * config::kAudioSlotBits),
-             static_cast<unsigned>(standardConfig.slot_cfg.ws_width));
+             static_cast<unsigned>(config::kAudioChannelCount * slotBits(rxWireFormat_)),
+             static_cast<unsigned>(rxStandardConfig.slot_cfg.ws_width),
+             static_cast<unsigned>(config::kAudioChannelCount * slotBits(txWireFormat_)),
+             static_cast<unsigned>(txStandardConfig.slot_cfg.ws_width));
     return ESP_OK;
 }
 

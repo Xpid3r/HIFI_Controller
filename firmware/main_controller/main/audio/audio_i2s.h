@@ -5,14 +5,29 @@
 #include <cstdint>
 
 #include "freertos/FreeRTOS.h"
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 
 #include "config.h"
 
 namespace audio {
 
+enum class AudioWireFormat : std::uint8_t {
+    Slot24In32 = 0,
+    Slot16In16,
+    Slot16In32,
+};
+
 class AudioI2s {
 public:
+    bool setRxDinPin(gpio_num_t rxDinPin);
+    bool setSampleRateHz(std::uint32_t sampleRateHz);
+    bool setRxWireFormat(AudioWireFormat format);
+    bool setTxWireFormat(AudioWireFormat format);
+    [[nodiscard]] gpio_num_t rxDinPin() const;
+    [[nodiscard]] std::uint32_t sampleRateHz() const;
+    [[nodiscard]] AudioWireFormat rxWireFormat() const;
+    [[nodiscard]] AudioWireFormat txWireFormat() const;
     bool start();
     void stop();
     [[nodiscard]] bool isRunning() const;
@@ -22,6 +37,11 @@ public:
     void clearStartupSlotMisaligned();
     void applyStartupShiftFallback();
     void logCurrentRxDiagnostic(const char* label) const;
+    esp_err_t writeTxBlock(const std::uint8_t* txBytes,
+                           std::size_t bytesToWrite,
+                           std::uint16_t* sourcePeakPermille = nullptr,
+                           std::uint32_t txGainQ16 = (1U << 16),
+                           bool* txClipped = nullptr);
     esp_err_t passthroughBlock(std::size_t* bytesTransferred = nullptr,
                                std::uint16_t* rxPeakPermille = nullptr,
                                const std::uint8_t* txOverrideBytes = nullptr,
@@ -32,6 +52,11 @@ private:
     esp_err_t ensureChannelsReady();
     void destroyChannels();
     void clearTransferBuffer();
+    [[nodiscard]] std::size_t transportSampleBytes(AudioWireFormat format) const;
+    [[nodiscard]] std::size_t rxTransferBlockBytes() const;
+    [[nodiscard]] std::size_t txTransferBlockBytes() const;
+    [[nodiscard]] uint32_t sampleBits(AudioWireFormat format) const;
+    [[nodiscard]] uint32_t slotBits(AudioWireFormat format) const;
 
     i2s_chan_handle_t txHandle_ {nullptr};
     i2s_chan_handle_t rxHandle_ {nullptr};
@@ -42,6 +67,10 @@ private:
     bool startupSlotMisaligned_ {false};
     bool startupSlotDiagLogged_ {false};
     TickType_t lastStopTick_ {0};
+    gpio_num_t rxDinPin_ {GPIO_NUM_NC};
+    std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};
+    AudioWireFormat rxWireFormat_ {AudioWireFormat::Slot24In32};
+    AudioWireFormat txWireFormat_ {AudioWireFormat::Slot24In32};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> transferBuffer_ {};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> txBuffer_ {};
 };

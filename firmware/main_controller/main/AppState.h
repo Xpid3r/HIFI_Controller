@@ -106,6 +106,7 @@ struct BluetoothState {
     bt_protocol::BtMode requestedMode {bt_protocol::BtMode::Idle};
     bt_protocol::BtState reportedState {bt_protocol::BtState::Idle};
     bt_protocol::BtPlaybackState playbackState {bt_protocol::BtPlaybackState::Unknown};
+    std::uint16_t sampleRateHz {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> title {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> artist {};
     bool linkOnline {false};

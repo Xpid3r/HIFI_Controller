@@ -83,6 +83,7 @@ void BtLinkManager::setPowered(const bool powered) {
         modeSyncPending_ = true;
         rxBufferLength_ = 0;
         remoteState_ = bt_protocol::BtState::Idle;
+        remoteSampleRateHz_ = 0;
         clearMetadata();
         lastRxTick_ = 0;
         lastTxTick_ = 0;
@@ -94,6 +95,7 @@ void BtLinkManager::setPowered(const bool powered) {
     rxBufferLength_ = 0;
     linkOnline_ = false;
     remoteState_ = bt_protocol::BtState::Booting;
+    remoteSampleRateHz_ = 0;
     clearMetadata();
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
@@ -152,7 +154,7 @@ void BtLinkManager::poll() {
 
     if (linkOnline_ && (now - lastRxTick_) >= kHeartbeatTimeoutTicks) {
         ESP_LOGW(TAG, "BT sidecar heartbeat timed out");
-        updateLinkStatus(false, remoteState_);
+        updateLinkStatus(false, remoteState_, 0);
     }
 
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(5000)) {
@@ -237,7 +239,7 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
                      payload.flags,
                      static_cast<unsigned long>(payload.uptimeMs));
             modeSyncPending_ = true;
-            updateRemoteState(payload.state);
+            updateRemoteState(payload.state, 0);
             break;
         }
 
@@ -247,7 +249,7 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
                 ESP_LOGW(TAG, "Ignoring malformed BT heartbeat");
                 return;
             }
-            updateRemoteState(payload.state);
+            updateRemoteState(payload.state, payload.sampleRateHz);
             break;
         }
 
@@ -257,7 +259,7 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
                 ESP_LOGW(TAG, "Ignoring malformed BT status");
                 return;
             }
-            updateRemoteState(payload.state);
+            updateRemoteState(payload.state, payload.sampleRateHz);
             break;
         }
 
@@ -279,8 +281,8 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
     }
 }
 
-void BtLinkManager::updateRemoteState(const bt_protocol::BtState state) {
-    updateLinkStatus(true, state);
+void BtLinkManager::updateRemoteState(const bt_protocol::BtState state, const std::uint16_t sampleRateHz) {
+    updateLinkStatus(true, state, sampleRateHz);
 }
 
 void BtLinkManager::updateMetadata(const bt_protocol::MetadataPayload& payload) {
@@ -318,23 +320,31 @@ void BtLinkManager::clearMetadata() {
     remoteArtist_.fill('\0');
 }
 
-void BtLinkManager::updateLinkStatus(const bool linkOnline, const bt_protocol::BtState state) {
+void BtLinkManager::updateLinkStatus(const bool linkOnline,
+                                     const bt_protocol::BtState state,
+                                     const std::uint16_t sampleRateHz) {
     const bool linkChanged = (linkOnline_ != linkOnline);
     const bool stateChanged = (remoteState_ != state);
+    const std::uint16_t nextSampleRateHz = bt_protocol::isConnectedState(state) ? sampleRateHz : 0;
+    const bool sampleRateChanged = (remoteSampleRateHz_ != nextSampleRateHz);
 
     linkOnline_ = linkOnline;
     remoteState_ = state;
+    remoteSampleRateHz_ = nextSampleRateHz;
 
     if (!linkOnline_ || !bt_protocol::isConnectedState(remoteState_)) {
         clearMetadata();
     }
 
-    if (!linkChanged && !stateChanged) {
+    if (!linkChanged && !stateChanged && !sampleRateChanged) {
         return;
     }
 
     if (stateChanged) {
         ESP_LOGI(TAG, "BT sidecar state -> %s", bt_protocol::toString(remoteState_));
+    }
+    if (sampleRateChanged && remoteSampleRateHz_ > 0) {
+        ESP_LOGI(TAG, "BT audio sample rate -> %u Hz", static_cast<unsigned>(remoteSampleRateHz_));
     }
     if (linkChanged) {
         ESP_LOGI(TAG, "BT sidecar link -> %s", linkOnline_ ? "online" : "offline");
@@ -403,7 +413,7 @@ bool BtLinkManager::sendHeartbeat(const TickType_t nowTicks) {
     bt_protocol::HeartbeatPayload payload {};
     payload.state = bt_protocol::BtState::Idle;
     payload.flags = 0;
-    payload.reserved = 0;
+    payload.sampleRateHz = 0;
     payload.uptimeMs = static_cast<std::uint32_t>(pdTICKS_TO_MS(nowTicks));
     const bool sent = sendPacket(bt_protocol::MessageType::Heartbeat, &payload, sizeof(payload));
     if (sent) {
@@ -422,6 +432,7 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.linkOnline = linkOnline;
     command.btState = state;
     command.btPlaybackState = remotePlaybackState_;
+    command.btSampleRateHz = remoteSampleRateHz_;
     command.btTitle = remoteTitle_;
     command.btArtist = remoteArtist_;
     (void)commandBus_->post(command, 0);

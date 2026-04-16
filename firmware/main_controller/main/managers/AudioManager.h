@@ -20,6 +20,7 @@ public:
     void start();
     void stop();
     void setSource(AudioSource source);
+    void setBluetoothSampleRateHz(uint16_t sampleRateHz);
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
@@ -37,6 +38,7 @@ public:
 private:
     bool lock() const;
     void unlock() const;
+    bool configureActiveRouteLocked();
     void armStartupPrimeLocked();
     void clearRuntimeStateLocked();
     void restartHardwareLocked();
@@ -53,6 +55,7 @@ private:
     bool eqEnabled_ {false};
     bool processingActive_ {false};
     bool lastAudioValid_ {false};
+    uint16_t btSampleRateHz_ {0};
     bool psramAvailable_ {false};
     std::size_t workingBufferBytes_ {0};
     bool signalPresent_ {false};
