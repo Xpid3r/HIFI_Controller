@@ -25,6 +25,11 @@ private:
         Dropping,
     };
 
+    enum class DropReason : std::uint8_t {
+        ProducerOverflow = 0,
+        TxWriteDrop,
+    };
+
     static void writerTaskEntry(void* context);
     void writerTask();
     bool ensureChannelReady();
@@ -32,13 +37,14 @@ private:
     bool reconfigureChannel();
     void destroyChannel();
     void resetBufferLocked();
-    void noteOverflow(std::size_t droppedBytes);
+    void noteDroppedBytes(DropReason reason, std::size_t droppedBytes);
     std::size_t popBytes(std::uint8_t* out, std::size_t maxBytes);
 
     mutable portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     i2s_chan_handle_t txHandle_ {nullptr};
     TaskHandle_t writerTaskHandle_ {nullptr};
     SemaphoreHandle_t writerWakeSemaphore_ {nullptr};
+    SemaphoreHandle_t queueMutex_ {nullptr};
     bool initialized_ {false};
     bool enabled_ {false};
     std::uint32_t sampleRateHz_ {48000};
@@ -46,8 +52,9 @@ private:
     std::size_t head_ {0};
     std::size_t tail_ {0};
     std::size_t bufferedBytes_ {0};
-    std::size_t droppedBytesSinceLastLog_ {0};
-    TickType_t lastOverflowLogTick_ {0};
+    std::size_t producerDroppedBytesSinceLastLog_ {0};
+    std::size_t txDroppedBytesSinceLastLog_ {0};
+    TickType_t lastDropLogTick_ {0};
     std::uint8_t* ringBuffer_ {nullptr};
     std::size_t ringBufferCapacity_ {0};
     std::uint8_t* writeChunk_ {nullptr};

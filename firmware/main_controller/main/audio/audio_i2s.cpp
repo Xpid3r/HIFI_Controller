@@ -712,13 +712,24 @@ esp_err_t AudioI2s::writeTxBlock(const std::uint8_t* const txBytes,
                                                      bytesToWrite - totalBytesWritten,
                                                      &bytesWritten,
                                                      config::kAudioTransferTimeoutMs);
+        if (bytesWritten > 0) {
+            totalBytesWritten += bytesWritten;
+        }
+        if (totalBytesWritten >= bytesToWrite) {
+            break;
+        }
+        if (writeErr == ESP_ERR_TIMEOUT) {
+            if (bytesWritten > 0) {
+                continue;
+            }
+            return ESP_ERR_TIMEOUT;
+        }
         if (writeErr != ESP_OK) {
             return writeErr;
         }
         if (bytesWritten == 0) {
             return ESP_ERR_TIMEOUT;
         }
-        totalBytesWritten += bytesWritten;
     }
 
     return ESP_OK;

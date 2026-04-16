@@ -35,6 +35,14 @@ bool BtAudioOutput::init() {
         return false;
     }
 
+    queueMutex_ = xSemaphoreCreateMutex();
+    if (queueMutex_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to create audio queue mutex");
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+
     ringBuffer_ =
         static_cast<std::uint8_t*>(heap_caps_malloc(kPreferredRingBufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     ringBufferCapacity_ = kPreferredRingBufferBytes;
@@ -48,6 +56,8 @@ bool BtAudioOutput::init() {
                  static_cast<unsigned>(kPreferredRingBufferBytes),
                  static_cast<unsigned>(kFallbackRingBufferBytes));
         ringBufferCapacity_ = 0;
+        vSemaphoreDelete(queueMutex_);
+        queueMutex_ = nullptr;
         vSemaphoreDelete(writerWakeSemaphore_);
         writerWakeSemaphore_ = nullptr;
         return false;
@@ -67,6 +77,8 @@ bool BtAudioOutput::init() {
         heap_caps_free(ringBuffer_);
         ringBuffer_ = nullptr;
         ringBufferCapacity_ = 0;
+        vSemaphoreDelete(queueMutex_);
+        queueMutex_ = nullptr;
         vSemaphoreDelete(writerWakeSemaphore_);
         writerWakeSemaphore_ = nullptr;
         return false;
@@ -80,6 +92,8 @@ bool BtAudioOutput::init() {
         heap_caps_free(ringBuffer_);
         ringBuffer_ = nullptr;
         ringBufferCapacity_ = 0;
+        vSemaphoreDelete(queueMutex_);
+        queueMutex_ = nullptr;
         vSemaphoreDelete(writerWakeSemaphore_);
         writerWakeSemaphore_ = nullptr;
         return false;
@@ -96,6 +110,8 @@ bool BtAudioOutput::init() {
         heap_caps_free(ringBuffer_);
         ringBuffer_ = nullptr;
         ringBufferCapacity_ = 0;
+        vSemaphoreDelete(queueMutex_);
+        queueMutex_ = nullptr;
         vSemaphoreDelete(writerWakeSemaphore_);
         writerWakeSemaphore_ = nullptr;
         return false;
@@ -178,44 +194,72 @@ void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::si
     if (!enabled_ || data == nullptr || sizeBytes < sizeof(std::int16_t)) {
         return;
     }
+    if (queueMutex_ == nullptr || xSemaphoreTake(queueMutex_, portMAX_DELAY) != pdTRUE) {
+        return;
+    }
 
     const std::size_t sampleCount = sizeBytes / sizeof(std::int16_t);
     const std::size_t requiredBytes = sampleCount * kTransportSampleBytes;
+    std::size_t queuedBytes = 0;
+    bool shouldWakeWriter = false;
 
     portENTER_CRITICAL(&lock_);
 
     if (ringBuffer_ == nullptr || requiredBytes > (ringBufferCapacity_ - bufferedBytes_)) {
         bufferMode_ = BufferMode::Dropping;
         portEXIT_CRITICAL(&lock_);
-        noteOverflow(requiredBytes);
+        xSemaphoreGive(queueMutex_);
+        noteDroppedBytes(DropReason::ProducerOverflow, requiredBytes);
         return;
     }
-
-    for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
-        const std::size_t sourceOffset = sampleIndex * sizeof(std::int16_t);
-        const std::uint16_t raw16 =
-            static_cast<std::uint16_t>(data[sourceOffset]) | (static_cast<std::uint16_t>(data[sourceOffset + 1U]) << 8U);
-        const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
-        const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
-        ringBuffer_[head_] = static_cast<std::uint8_t>(packed32 & 0xFFU);
-        head_ = (head_ + 1U) % ringBufferCapacity_;
-        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
-        head_ = (head_ + 1U) % ringBufferCapacity_;
-        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
-        head_ = (head_ + 1U) % ringBufferCapacity_;
-        ringBuffer_[head_] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
-        head_ = (head_ + 1U) % ringBufferCapacity_;
-    }
-    bufferedBytes_ += requiredBytes;
-
-    if (bufferMode_ == BufferMode::Prefetching && bufferedBytes_ >= kPrefetchBytes) {
-        bufferMode_ = BufferMode::Processing;
-    } else if (bufferMode_ == BufferMode::Dropping && bufferedBytes_ < kPrefetchBytes) {
-        bufferMode_ = BufferMode::Processing;
-    }
-    const bool shouldWakeWriter = bufferMode_ == BufferMode::Processing;
-
     portEXIT_CRITICAL(&lock_);
+
+    std::uint8_t packedChunk[kWriteChunkBytes];
+    std::size_t samplesQueued = 0;
+    while (samplesQueued < sampleCount) {
+        const std::size_t chunkSamples = std::min((sizeof(packedChunk) / kTransportSampleBytes), sampleCount - samplesQueued);
+        const std::size_t chunkBytes = chunkSamples * kTransportSampleBytes;
+        for (std::size_t chunkSampleIndex = 0; chunkSampleIndex < chunkSamples; ++chunkSampleIndex) {
+            const std::size_t sourceOffset = (samplesQueued + chunkSampleIndex) * sizeof(std::int16_t);
+            const std::uint16_t raw16 = static_cast<std::uint16_t>(data[sourceOffset]) |
+                                        (static_cast<std::uint16_t>(data[sourceOffset + 1U]) << 8U);
+            const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
+            const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
+            const std::size_t packedOffset = chunkSampleIndex * kTransportSampleBytes;
+            packedChunk[packedOffset] = static_cast<std::uint8_t>(packed32 & 0xFFU);
+            packedChunk[packedOffset + 1U] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
+            packedChunk[packedOffset + 2U] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
+            packedChunk[packedOffset + 3U] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
+        }
+
+        portENTER_CRITICAL(&lock_);
+        if (ringBuffer_ == nullptr || chunkBytes > (ringBufferCapacity_ - bufferedBytes_)) {
+            bufferMode_ = BufferMode::Dropping;
+            portEXIT_CRITICAL(&lock_);
+            xSemaphoreGive(queueMutex_);
+            noteDroppedBytes(DropReason::ProducerOverflow, requiredBytes - queuedBytes);
+            return;
+        }
+
+        const std::size_t firstChunkBytes = std::min(chunkBytes, ringBufferCapacity_ - head_);
+        std::memcpy(ringBuffer_ + head_, packedChunk, firstChunkBytes);
+        if (chunkBytes > firstChunkBytes) {
+            std::memcpy(ringBuffer_, packedChunk + firstChunkBytes, chunkBytes - firstChunkBytes);
+        }
+        head_ = (head_ + chunkBytes) % ringBufferCapacity_;
+        bufferedBytes_ += chunkBytes;
+        queuedBytes += chunkBytes;
+
+        if ((bufferMode_ == BufferMode::Prefetching || bufferMode_ == BufferMode::Dropping) &&
+            bufferedBytes_ >= kPrefetchBytes) {
+            bufferMode_ = BufferMode::Processing;
+        }
+        shouldWakeWriter = shouldWakeWriter || (bufferMode_ == BufferMode::Processing);
+        portEXIT_CRITICAL(&lock_);
+
+        samplesQueued += chunkSamples;
+    }
+    xSemaphoreGive(queueMutex_);
 
     if (shouldWakeWriter) {
         (void)xSemaphoreGive(writerWakeSemaphore_);
@@ -285,7 +329,7 @@ void BtAudioOutput::writerTask() {
                 if (writeErr != ESP_ERR_TIMEOUT) {
                     ESP_LOGW(TAG, "I2S audio write failed: %s", esp_err_to_name(writeErr));
                 }
-                noteOverflow(pendingBytes);
+                noteDroppedBytes(DropReason::TxWriteDrop, pendingBytes);
                 break;
             }
         }
@@ -410,34 +454,53 @@ void BtAudioOutput::resetBufferLocked() {
     tail_ = 0;
     bufferedBytes_ = 0;
     bufferMode_ = BufferMode::Prefetching;
-    droppedBytesSinceLastLog_ = 0;
-    lastOverflowLogTick_ = 0;
+    producerDroppedBytesSinceLastLog_ = 0;
+    txDroppedBytesSinceLastLog_ = 0;
+    lastDropLogTick_ = 0;
 }
 
-void BtAudioOutput::noteOverflow(const std::size_t droppedBytes) {
+void BtAudioOutput::noteDroppedBytes(const DropReason reason, const std::size_t droppedBytes) {
     if (droppedBytes == 0) {
         return;
     }
 
     TickType_t now = 0;
-    std::size_t droppedSinceLastLog = 0;
+    std::size_t producerDroppedSinceLastLog = 0;
+    std::size_t txDroppedSinceLastLog = 0;
     bool shouldLog = false;
 
     portENTER_CRITICAL(&lock_);
-    droppedBytesSinceLastLog_ += droppedBytes;
+    if (reason == DropReason::ProducerOverflow) {
+        producerDroppedBytesSinceLastLog_ += droppedBytes;
+    } else {
+        txDroppedBytesSinceLastLog_ += droppedBytes;
+    }
     now = xTaskGetTickCount();
-    if (lastOverflowLogTick_ == 0 || (now - lastOverflowLogTick_) >= kOverflowLogPeriod) {
-        droppedSinceLastLog = droppedBytesSinceLastLog_;
-        droppedBytesSinceLastLog_ = 0;
-        lastOverflowLogTick_ = now;
+    if (lastDropLogTick_ == 0 || (now - lastDropLogTick_) >= kOverflowLogPeriod) {
+        producerDroppedSinceLastLog = producerDroppedBytesSinceLastLog_;
+        txDroppedSinceLastLog = txDroppedBytesSinceLastLog_;
+        producerDroppedBytesSinceLastLog_ = 0;
+        txDroppedBytesSinceLastLog_ = 0;
+        lastDropLogTick_ = now;
         shouldLog = true;
     }
     portEXIT_CRITICAL(&lock_);
 
     if (shouldLog) {
-        ESP_LOGW(TAG,
-                 "BT audio ring buffer overflow, dropped %u bytes in the last second",
-                 static_cast<unsigned>(droppedSinceLastLog));
+        if (producerDroppedSinceLastLog > 0 && txDroppedSinceLastLog > 0) {
+            ESP_LOGW(TAG,
+                     "BT audio drops in the last second: producer=%u bytes tx=%u bytes",
+                     static_cast<unsigned>(producerDroppedSinceLastLog),
+                     static_cast<unsigned>(txDroppedSinceLastLog));
+        } else if (producerDroppedSinceLastLog > 0) {
+            ESP_LOGW(TAG,
+                     "BT audio producer overflow, dropped %u bytes in the last second",
+                     static_cast<unsigned>(producerDroppedSinceLastLog));
+        } else if (txDroppedSinceLastLog > 0) {
+            ESP_LOGW(TAG,
+                     "BT audio TX drop, discarded %u bytes in the last second",
+                     static_cast<unsigned>(txDroppedSinceLastLog));
+        }
     }
 }
 
