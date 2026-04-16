@@ -38,6 +38,7 @@ private:
     void destroyChannel();
     void resetBufferLocked();
     void noteDroppedBytes(DropReason reason, std::size_t droppedBytes);
+    void noteRecoveredTxTimeout(bool madeProgress);
     std::size_t popBytes(std::uint8_t* out, std::size_t maxBytes);
 
     mutable portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
@@ -55,6 +56,9 @@ private:
     std::size_t producerDroppedBytesSinceLastLog_ {0};
     std::size_t txDroppedBytesSinceLastLog_ {0};
     TickType_t lastDropLogTick_ {0};
+    std::size_t recoveredPartialTimeoutsSinceLastLog_ {0};
+    std::size_t recoveredZeroProgressTimeoutsSinceLastLog_ {0};
+    TickType_t lastRecoveredLogTick_ {0};
     std::uint8_t* ringBuffer_ {nullptr};
     std::size_t ringBufferCapacity_ {0};
     std::uint8_t* writeChunk_ {nullptr};

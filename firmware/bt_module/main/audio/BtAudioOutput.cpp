@@ -22,6 +22,7 @@ constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
 constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(50);
 constexpr std::uint32_t kI2sWriteTimeoutRetries = 4;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
+constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
 }  // namespace
 
 bool BtAudioOutput::init() {
@@ -314,16 +315,32 @@ void BtAudioOutput::writerTask() {
 
                 if (writeErr == ESP_ERR_TIMEOUT) {
                     if (bytesWritten > 0) {
+                        noteRecoveredTxTimeout(true);
                         continue;
                     }
 
+                    noteRecoveredTxTimeout(false);
                     ++consecutiveTimeouts;
                     if (consecutiveTimeouts <= kI2sWriteTimeoutRetries) {
                         continue;
                     }
-                    consecutiveTimeouts = 0;
-                    taskYIELD();
-                    continue;
+                    std::size_t queuedBytesPreserved = 0;
+                    portENTER_CRITICAL(&lock_);
+                    queuedBytesPreserved = bufferedBytes_;
+                    if (bufferedBytes_ < kPrefetchBytes) {
+                        bufferMode_ = BufferMode::Prefetching;
+                    }
+                    portEXIT_CRITICAL(&lock_);
+
+                    const std::size_t droppedBytes = pendingBytes;
+                    ESP_LOGW(TAG,
+                             "BT audio TX stalled after %u zero-progress timeouts; dropping %u-byte tail and preserving %u queued bytes",
+                             static_cast<unsigned>(consecutiveTimeouts),
+                             static_cast<unsigned>(droppedBytes),
+                             static_cast<unsigned>(queuedBytesPreserved));
+                    noteDroppedBytes(DropReason::TxWriteDrop, droppedBytes);
+                    vTaskDelay(1);
+                    break;
                 }
 
                 if (writeErr != ESP_ERR_TIMEOUT) {
@@ -457,6 +474,9 @@ void BtAudioOutput::resetBufferLocked() {
     producerDroppedBytesSinceLastLog_ = 0;
     txDroppedBytesSinceLastLog_ = 0;
     lastDropLogTick_ = 0;
+    recoveredPartialTimeoutsSinceLastLog_ = 0;
+    recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
+    lastRecoveredLogTick_ = 0;
 }
 
 void BtAudioOutput::noteDroppedBytes(const DropReason reason, const std::size_t droppedBytes) {
@@ -501,6 +521,40 @@ void BtAudioOutput::noteDroppedBytes(const DropReason reason, const std::size_t 
                      "BT audio TX drop, discarded %u bytes in the last second",
                      static_cast<unsigned>(txDroppedSinceLastLog));
         }
+    }
+}
+
+void BtAudioOutput::noteRecoveredTxTimeout(const bool madeProgress) {
+    TickType_t now = 0;
+    std::size_t partialTimeouts = 0;
+    std::size_t zeroProgressTimeouts = 0;
+    bool shouldLog = false;
+
+    portENTER_CRITICAL(&lock_);
+    if (madeProgress) {
+        recoveredPartialTimeoutsSinceLastLog_ += 1;
+    } else {
+        recoveredZeroProgressTimeoutsSinceLastLog_ += 1;
+    }
+
+    now = xTaskGetTickCount();
+    if (lastRecoveredLogTick_ == 0) {
+        lastRecoveredLogTick_ = now;
+    } else if ((now - lastRecoveredLogTick_) >= kRecoveredLogPeriod) {
+        partialTimeouts = recoveredPartialTimeoutsSinceLastLog_;
+        zeroProgressTimeouts = recoveredZeroProgressTimeoutsSinceLastLog_;
+        recoveredPartialTimeoutsSinceLastLog_ = 0;
+        recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
+        lastRecoveredLogTick_ = now;
+        shouldLog = (partialTimeouts > 0 || zeroProgressTimeouts > 0);
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (shouldLog) {
+        ESP_LOGI(TAG,
+                 "BT audio recovered TX stalls over last 5 s: partial=%u zero=%u",
+                 static_cast<unsigned>(partialTimeouts),
+                 static_cast<unsigned>(zeroProgressTimeouts));
     }
 }
 
