@@ -50,11 +50,14 @@ This document describes the controller-facing mode requests and the sidecar-faci
 
 ## Audio handoff behavior
 - the Bluetooth sidecar now exposes a first I2S audio output path for decoded A2DP sink PCM
-- the sidecar is intended to run as an I2S slave transmitter:
+- the sidecar runs as an I2S slave transmitter:
   - `BCLK` and `WS` come from the ESP32-S3 main controller
   - decoded PCM is driven back on a dedicated sidecar-to-controller data line
 - the main controller keeps the DAC path on its existing `I2S0` master clock domain and switches only the `DIN` source between:
   - the wired line-in ADC
   - the Bluetooth sidecar data line
 - this avoids the long-run drift risk of trying to copy audio between two unrelated I2S masters
-- the first audio handoff implementation is in code and builds cleanly, but it still needs hardware validation and tuning
+- the sidecar explicitly expands decoded A2DP `int16` PCM into slot-aligned 32-bit I2S transport words before transmission
+- the sidecar now uses the WROVER module PSRAM for its large Bluetooth audio ring buffer, which substantially improved the final stream stability
+- the audio handoff is now hardware-validated and working well enough for real listening tests
+- remaining work is now minor audio polish rather than architectural bring-up

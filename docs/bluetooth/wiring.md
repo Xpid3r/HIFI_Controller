@@ -43,4 +43,5 @@ This document will capture the physical interface between the main controller an
 - avoid `GPIO16` and `GPIO17` on the BT sidecar for general wiring because the WROVER module uses them internally
 - the S3 does not need a second audio clock set for Bluetooth on this design; it only switches which data input pin it reads
 - the sidecar does not need `MCLK` for the current handoff plan because it follows `BCLK` / `WS` as an I2S slave transmitter
-- the audio wiring above reflects the current firmware design and build-tested pin map, but it still needs real hardware validation on this branch
+- the audio wiring above has now been validated on hardware for the current prototype bring-up
+- the BT sidecar module in use is `ESP32-WROVER-IE-N8R8`, so the board also provides on-module PSRAM for large audio buffering

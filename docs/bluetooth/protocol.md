@@ -27,6 +27,7 @@ The shared protocol component lives under `shared/bt_protocol/` and is intended 
   - track title
   - artist
 - status and heartbeat packets now also carry the currently negotiated Bluetooth audio sample rate in `Hz`
+- that negotiated sample-rate field turned out to be essential for the final audio handoff, because the S3 retunes its single shared clock domain before Bluetooth audio becomes live
 
 ## UI-facing behavior
 - the main controller uses the debug BT mode button to cycle `Idle -> Ready -> Pairing`

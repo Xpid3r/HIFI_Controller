@@ -167,9 +167,14 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - `Line In` uses a minimal passthrough path: Pmod ADC input -> ESP32 RX buffer -> ESP32 TX buffer -> Pmod DAC output.
 - The first Bluetooth audio handoff is now implemented in firmware: the ESP32-S3 stays the only audio clock master, keeps the existing DAC path on `I2S0`, and can switch its RX data pin between the wired line-in ADC and the Bluetooth sidecar's I2S output.
 - The Bluetooth sidecar is intended to join that same clock domain as an I2S slave transmitter, which avoids long-run sample-rate drift between two independent I2S masters.
-- The Bluetooth audio handoff on this branch has been implemented and builds cleanly, but it has not yet been hardware-validated.
+- The Bluetooth audio handoff is now hardware-validated on the current prototype:
+  - negotiated `44.1 kHz` and `48 kHz` sample-rate retuning works
+  - stereo is correct
+  - stutter is now rare
+  - PSRAM-backed buffering on the WROVER sidecar removed the old internal-RAM ceiling on the large BT ring buffer
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
 - Internally, the ESP-IDF transport now uses slot-aligned 32-bit words while preserving the external `24-bit in 32-bit slots` bus format.
+- The sidecar now explicitly expands decoded A2DP `int16` PCM into slot-aligned 32-bit words before I2S TX. That corrected the earlier channel-placement and implicit-packing issues seen during audio bring-up.
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
@@ -184,6 +189,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - `firmware/main_controller/main/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
 - `firmware/main_controller/main/board_pins.h`: centralized Pmod I2S2 pins plus the Bluetooth-sidecar I2S data-input pin
 - `firmware/bt_module/main/audio/BtAudioOutput.*`: sidecar I2S slave transmitter for decoded Bluetooth PCM
+- `docs/bluetooth/audio-handoff.md`: detailed traceable history of the Bluetooth audio bring-up and PSRAM stabilization work
 
 ### Pmod I2S2 pin assumptions
 Current placeholder mapping for the bring-up build:
@@ -202,8 +208,9 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The controller firmware switches the `I2S0` RX data source between:
   - `GPIO14` from the wired line-in ADC
   - `GPIO16` from the Bluetooth sidecar
-- The sidecar expands A2DP sink PCM to the same `24-bit audio packed into 32-bit I2S slots` transport format used by the main-controller audio engine.
+- The sidecar expands decoded A2DP `int16` PCM into explicit slot-aligned 32-bit transport words before transmission.
 - Negotiated Bluetooth sample rate is reported over the UART control link so the controller can retune its clock-master path before audio becomes live.
+- The sidecar now allocates its large Bluetooth audio ring buffer from PSRAM on the `ESP32-WROVER-IE-N8R8` module, while leaving task stacks and the small write chunk in internal memory.
 
 ### Current diagnostics
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
@@ -306,7 +313,7 @@ The front-panel LED policy is controller-owned:
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
-- the Bluetooth source now has a first I2S audio-handoff implementation in code, with negotiated sample-rate reporting between boards and shared-clock-domain routing on the main controller
+- the Bluetooth source now has a hardware-validated I2S audio handoff, with negotiated sample-rate reporting between boards, shared-clock-domain routing on the main controller, and PSRAM-backed buffering on the sidecar
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
@@ -331,7 +338,9 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay outputs, thermal inputs, and some board pin assignments are still partly placeholder-backed.
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
-- The Bluetooth sidecar control plane and first audio handoff are now implemented, but the audio path still needs hardware validation, buffering/latency tuning, and likely later cleanup once real listening tests begin.
+- The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
+  - occasional rare crackle can still be heard
+  - the path should be rechecked after longer listening runs and after any final hardware/layout changes
 - Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 
 ## Coding expectations

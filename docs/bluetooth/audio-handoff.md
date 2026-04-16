@@ -1,0 +1,257 @@
+# Bluetooth Audio Handoff Bring-Up
+
+This document records the actual bring-up path for Bluetooth audio between the ESP32 Bluetooth sidecar and the ESP32-S3 main controller.
+
+It exists for traceability. The final code now works well enough for real listening tests, but getting there required several distinct design changes, failed experiments, and hardware-validated corrections that should not be lost.
+
+## Current validated result
+- the Bluetooth sidecar and main controller now pass real A2DP audio over the inter-board I2S link
+- the sidecar remains an I2S slave transmitter and the ESP32-S3 remains the only audio clock master
+- negotiated Bluetooth sample rate is reported over the UART control link and the controller retunes to match
+- the sidecar now uses the WROVER module's PSRAM for the large Bluetooth audio ring buffer
+- current listening result is:
+  - stereo is correct
+  - stutter is nearly gone
+  - the old frequent overflow pattern is gone in the latest one-minute test
+  - rare crackle can still be heard occasionally, but the stream is now practical and stable enough to treat as a successful bring-up milestone
+
+## Traceable branch history
+- `bt-module-uart-bringup`
+  - first reliable inter-board UART transport
+- `bt-module-control-plane`
+  - sidecar mode-state simulation and controller UI integration
+- `bt-module-pairing-connection-bringup`
+  - real Classic BT pairing, connect, and disconnect behavior
+- `bt-module-avrcp-metadata`
+  - AVRCP metadata and transport controls
+- `bt-module-avrcp-cleanup`
+  - cleanup and documentation of the AVRCP slice
+- `bt-module-audio-handoff`
+  - first end-to-end I2S audio-handoff implementation
+  - checkpoint commit: `20a33ca` `Checkpoint BT audio handoff bring-up`
+- `bt-module-psram-buffering`
+  - PSRAM-backed buffering and final audio-stability work
+  - checkpoint commit: `2a9aae2` `Enable BT PSRAM buffering and stabilize audio handoff`
+
+## Final topology choice
+The chosen topology is:
+- control path over UART
+- audio path over I2S
+- ESP32-S3 as the only audio clock master
+- Bluetooth sidecar as an I2S slave transmitter
+
+This choice survived the full bring-up process and is still the right architecture.
+
+Reasons:
+- it avoids long-run drift between two unrelated I2S masters
+- it keeps the Pmod DAC path on the already-working controller clock domain
+- it lets the main controller switch only its input data source, instead of re-architecting the whole output side around Bluetooth
+
+## Wiring that was validated
+- control UART:
+  - `S3 GPIO17 -> BT GPIO26`
+  - `BT GPIO25 -> S3 GPIO18`
+  - `GND -> GND`
+- shared audio clocks:
+  - `S3 GPIO12 (BCLK) -> BT GPIO22`
+  - `S3 GPIO13 (WS/LRCK) -> BT GPIO23`
+  - `S3 GPIO9 (MCLK) -> Pmod I2S2 MCLK`
+- Bluetooth audio return:
+  - `BT GPIO21 -> S3 GPIO16`
+- existing DAC / line-in path:
+  - `S3 GPIO15 -> Pmod D/A SDIN`
+  - `Pmod A/D SDOUT -> S3 GPIO14`
+
+The sidecar does not need `MCLK` for this design because it is following `BCLK` and `WS` as an I2S slave.
+
+## Detailed bring-up history
+
+### 1. First control-plane success
+Before audio was attempted, the Bluetooth sidecar already had:
+- real Classic BT stack bring-up
+- pairing
+- connection state reporting
+- AVRCP metadata
+- transport commands
+
+That mattered because it gave a stable baseline: when audio later failed, the UART link, pairing flow, and UI integration were already known-good.
+
+### 2. First audio-handoff implementation
+The first audio handoff added:
+- `BtAudioOutput` on the sidecar
+- controller-side sample-rate reporting and retune
+- controller-side I2S input switching between wired line-in and Bluetooth data
+
+At that stage the feature built, but hardware behavior was poor:
+- no sound
+- severe overflow
+- watchdogs
+- occasional bootloop
+
+### 3. Startup stack problems on the BT sidecar
+The earliest failures were not I2S-format issues at all.
+
+Large audio buffers were initially placed in objects that lived on startup task stack paths. On the BT module this caused:
+- bootlooping
+- stack overflow
+- watchdog behavior before audio ever had a chance to stabilize
+
+Fix:
+- move large audio storage off stack and onto heap-backed memory
+- keep only small control state on stack
+
+This was the first prerequisite for any real audio testing.
+
+### 4. Throughput and writer-task stabilization
+Once the sidecar stayed up, the next class of failures was raw throughput:
+- ring buffer overflow
+- writer task watchdogs
+- no audible output or extremely broken output
+
+The sidecar writer task then went through several stabilizers:
+- larger ring buffer
+- adjusted write chunk sizing
+- more conservative overflow logging
+- better write timeout behavior
+- later, retention of partially written chunks instead of dropping them too eagerly
+
+These were necessary, but they were not enough by themselves because the wire format was still wrong.
+
+### 5. Sample-width and slot-format mismatches
+This was the most time-consuming part of the audio bring-up.
+
+Several different combinations were tried between the BT sidecar output and the S3 receive path:
+- `24-bit audio in 32-bit slots`
+- `16-bit in 16-bit slots`
+- `16-bit data packed into 32-bit slots`
+- multiple left/right slot-placement experiments
+
+Observed failure modes included:
+- no audio
+- very choppy audio
+- static/noise overlay
+- left channel only
+- right channel crackle or missing audio
+- total silence after alignment changes
+
+The decisive result was:
+- the original ESP32 sidecar should not be left to implicit 16-bit-in-32-slot packing behavior
+- instead, decoded A2DP `int16` PCM should be explicitly expanded into slot-aligned 32-bit words on the BT side
+- the S3 should stay on the more known-good `24-bit in 32-bit slots` path on its RX/TX side
+
+That explicit packing was the breakthrough that fixed the major left/right channel corruption.
+
+### 6. S3-side transport cleanup
+The S3 audio engine was also extended so Bluetooth could be treated as a first-class routed input instead of a hack layered on top of the line-in path.
+
+Important controller-side changes:
+- separate RX and TX wire-format handling in `AudioI2s`
+- controller-side sample-rate restart based on the sidecar's negotiated A2DP rate
+- retention of the existing DAC output path while only switching the active RX data source
+
+This let the system keep the known-good DAC configuration while iterating only on the Bluetooth receive side.
+
+### 7. BT-side clocking and timeout behavior
+After stereo was working, the remaining failures looked less like format corruption and more like brief transmit stalls.
+
+Several BT-side timing improvements were added:
+- APLL-selected clock configuration where supported by the driver path
+- a larger slave `bclk_div`
+- more forgiving write timeout logic
+- retry of consecutive timeouts before declaring a chunk lost
+- preserving a partially written chunk instead of dropping its unwritten tail immediately
+
+This is where stutter fell sharply.
+
+One regression also taught an important lesson:
+- a `vTaskDelay(1)` inserted after repeated timeouts seemed harmless
+- but with `CONFIG_FREERTOS_HZ=100`, that was a full `10 ms` sleep
+- that introduced an audible constant crackle layer
+
+Fix:
+- replace the forced tick delay with `taskYIELD()`
+
+That kept retry fairness without injecting a 10 ms audio hole.
+
+### 8. PSRAM investigation and enablement
+At first, the BT project was not using the WROVER module's PSRAM at all.
+
+Findings:
+- the exact module is `ESP32-WROVER-IE-N8R8`
+- the module physically contains `8 MB` flash and `8 MB` PSRAM
+- the BT project initially had `CONFIG_SPIRAM` disabled
+- ESP-IDF on classic ESP32 maps up to `4 MB` into virtual address space for normal allocator use
+
+Changes made:
+- add `esp_psram` as a BT-side component dependency
+- enable PSRAM support in BT `sdkconfig`
+- expose PSRAM through `CONFIG_SPIRAM_USE_CAPS_ALLOC`
+- allocate the large Bluetooth ring buffer from `MALLOC_CAP_SPIRAM`
+- keep the small write chunk and task stack in internal memory
+
+First result:
+- PSRAM initialized successfully
+- `4 MB` became available to the heap allocator
+- the sidecar was able to place the full `131072` byte Bluetooth ring buffer in PSRAM
+
+This did not instantly solve all audio issues, but it removed the ring-buffer size ceiling imposed by internal DRAM and gave later timeout/tail-retention fixes room to work.
+
+### 9. Final listening-level polish
+The latest successful stabilization steps were:
+- PSRAM-backed `128 KB` ring buffer on the sidecar
+- retry of brief BT TX timeouts before declaring a stall
+- `taskYIELD()` instead of `vTaskDelay(1)` after repeated timeouts
+- keeping a pending chunk alive across brief stalls
+- not treating partial-progress timeouts as hard drop conditions
+
+The resulting listening behavior improved in this order:
+- constant crackle removed
+- major stutter removed
+- overflow warnings became rare and very small
+- finally, in the latest one-minute test, no `BtAudioOut ... overflow ...` lines appeared at all
+
+## Current behavior by test status
+
+### Hardware-validated
+- UART control transport
+- pairing, reconnect, and metadata/control flow
+- negotiated sample-rate reporting
+- Bluetooth audio routed from phone -> BT sidecar -> S3 -> DAC
+- correct stereo output
+- PSRAM initialization and use for the BT audio ring buffer
+
+### Current residual issue
+- rare crackle can still be heard occasionally during listening tests
+- it is no longer showing up as a frequent overflow pattern in the BT log
+- it should now be treated as final audio polish, not architectural failure
+
+## Why PSRAM helped
+PSRAM was not a magic fix, but it removed an important constraint:
+- internal DRAM on the sidecar was tight enough that larger ring-buffer experiments could fail outright
+- once the ring buffer moved to PSRAM, the sidecar could absorb longer short-term producer/consumer mismatches
+- that made the later TX-retry and pending-tail fixes much more effective
+
+The correct PSRAM usage pattern here is:
+- large non-DMA ring buffer in PSRAM
+- timing-critical small buffers in internal RAM
+- task stacks in internal RAM
+
+That should remain the model unless future evidence shows otherwise.
+
+## Traceability notes
+If future work revisits this path, the most important lessons to retain are:
+- keep the S3 as the only audio clock master
+- keep the sidecar as an I2S slave transmitter
+- use explicit BT-side packing into slot-aligned 32-bit words
+- keep the big sidecar ring buffer in PSRAM
+- do not add tick-based sleeps into the BT writer retry path without first checking `CONFIG_FREERTOS_HZ`
+- when investigating any new residual artifact, separate:
+  - producer overflow
+  - BT TX stall / timeout behavior
+  - controller-side receive / DAC behavior
+
+## Recommended next documentation links
+- [architecture.md](/C:/Dev/HIFI_Controller/docs/architecture.md)
+- [protocol.md](/C:/Dev/HIFI_Controller/docs/bluetooth/protocol.md)
+- [state-machine.md](/C:/Dev/HIFI_Controller/docs/bluetooth/state-machine.md)
+- [wiring.md](/C:/Dev/HIFI_Controller/docs/bluetooth/wiring.md)

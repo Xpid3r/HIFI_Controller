@@ -18,10 +18,12 @@ Current bring-up stage:
   - previous
   - next
 - `BtAudioOutput` now provides the first inter-board audio handoff:
-  - decoded A2DP sink PCM is expanded to `24-bit audio in 32-bit I2S slots`
+  - decoded A2DP sink PCM is explicitly expanded into slot-aligned 32-bit transport words
   - the sidecar drives that stream out over an I2S slave TX path
   - the controller remains the audio clock master and reports the negotiated stream sample rate back over the UART protocol
-- the first audio-handoff implementation builds cleanly, but it still needs hardware validation and later tuning for buffering / latency / recovery behavior
+  - the sidecar now places the large Bluetooth audio ring buffer in PSRAM on the `ESP32-WROVER-IE-N8R8` module
+- the audio-handoff path is now hardware-validated and works for real listening tests, though final listening-level polish is still open
+- the detailed bring-up history and stabilization steps are captured in [docs/bluetooth/audio-handoff.md](/C:/Dev/HIFI_Controller/docs/bluetooth/audio-handoff.md)
 
 Flash layout note:
 - `firmware/bt_module/partitions.csv` currently gives the BT module a single large factory app slot that uses the remaining 8 MB device flash after NVS and PHY data
