@@ -9,11 +9,14 @@ It exists for traceability. The final code now works well enough for real listen
 - the sidecar remains an I2S slave transmitter and the ESP32-S3 remains the only audio clock master
 - negotiated Bluetooth sample rate is reported over the UART control link and the controller retunes to match
 - the sidecar now uses the WROVER module's PSRAM for the large Bluetooth audio ring buffer
+- the inter-board transport remains on the explicit working `24-bit in 32-bit slots` path
 - current listening result is:
   - stereo is correct
   - stutter is nearly gone
-  - the old frequent overflow pattern is gone in the latest one-minute test
-  - rare crackle can still be heard occasionally, but the stream is now practical and stable enough to treat as a successful bring-up milestone
+  - the old frequent overflow and stream-stop patterns are gone in the current baseline
+  - brief sidecar-heartbeat delays no longer immediately tear down the audio route on the controller
+  - controller-side clip and RX-slot diagnostics showed the remaining artifact is a pre-gain digital spike, not just a final analog-only fault
+  - with the current controller-side BT spike suppressor enabled, the latest listening result at `0 dB` on the TFT and phone volume at max is clean stereo with no obvious clipping and only very sporadic, barely noticeable pops
 
 ## Traceable branch history
 - `bt-module-uart-bringup`
@@ -210,6 +213,36 @@ The resulting listening behavior improved in this order:
 - overflow warnings became rare and very small
 - finally, in the latest one-minute test, no `BtAudioOut ... overflow ...` lines appeared at all
 
+### 10. Residual-pop localization and mitigation
+Once the stream was stable enough for longer listening, the remaining issue changed character:
+- instead of broad stutter or obvious buffer starvation, the artifact became a rare sharp pop
+- the pop could survive phone-volume changes more than the music itself, but it still scaled with the TFT gain
+
+That clue turned out to matter. It suggested the residual fault was being created after normal program-level attenuation but before the final output gain on the controller.
+
+The later diagnostic pass added:
+- BT-side frame-tail retention so partial callback tails were no longer silently truncated
+- stricter full-frame alignment handling on both BT and controller write paths
+- controller-side BT clip forensics with per-channel peak logging
+- raw BT RX slot diagnostics on the S3 to inspect whether the received words looked like a persistent format slip or only brief transient corruption
+- temporary stereo mirror/swap experiments to separate digital handoff issues from fixed right-channel analog faults
+
+The important conclusions were:
+- the remaining artifact still showed up in controller-side digital data before final gain
+- it was not explained by recurring producer overflow, steady-state I2S stalls, or a persistent byte-slip
+- a temporary `16-bit in 32-bit slots` inter-board simplification was tried and explicitly reverted because it collapsed normal stereo and did not solve the artifact
+- the known-good inter-board format remains the explicit `24-bit in 32-bit slots` path
+
+The current mitigation is conservative and controller-local:
+- the main controller now watches the Bluetooth input for abrupt out-of-envelope transient spikes
+- when a spike is caught, it substitutes the previous sample for that channel instead of letting the transient hit the final gain stage
+- the controller logs aggregate suppressor counts every `5 s`
+
+Latest observed behavior with that suppressor in place:
+- BT clip events that used to line up with audible pops are largely gone in the current `0 dB` TFT listening baseline
+- the suppressor still occasionally reports caught transients, which confirms the underlying spike class still exists
+- audible pops are now reduced to very sporadic, barely noticeable events, often only around `1-2` per minute at worst and sometimes absent for longer stretches
+
 ## Current behavior by test status
 
 ### Hardware-validated
@@ -221,9 +254,9 @@ The resulting listening behavior improved in this order:
 - PSRAM initialization and use for the BT audio ring buffer
 
 ### Current residual issue
-- rare crackle can still be heard occasionally during listening tests
-- it is no longer showing up as a frequent overflow pattern in the BT log
-- it should now be treated as final audio polish, not architectural failure
+- very sporadic residual pops can still be heard occasionally during listening tests
+- they are no longer correlated with the old frequent overflow pattern and no longer define the overall stream stability
+- the present controller-side spike suppressor greatly reduces their audibility, but it should still be treated as mitigation rather than a final root-cause removal
 
 ## Why PSRAM helped
 PSRAM was not a magic fix, but it removed an important constraint:
@@ -243,12 +276,14 @@ If future work revisits this path, the most important lessons to retain are:
 - keep the S3 as the only audio clock master
 - keep the sidecar as an I2S slave transmitter
 - use explicit BT-side packing into slot-aligned 32-bit words
+- keep the inter-board transport on the validated explicit `24-bit in 32-bit slots` path unless a replacement is validated end-to-end
 - keep the big sidecar ring buffer in PSRAM
 - do not add tick-based sleeps into the BT writer retry path without first checking `CONFIG_FREERTOS_HZ`
 - when investigating any new residual artifact, separate:
   - producer overflow
   - BT TX stall / timeout behavior
   - controller-side receive / DAC behavior
+  - pre-gain transient spikes versus final analog clipping
 
 ## Recommended next documentation links
 - [architecture.md](/C:/Dev/HIFI_Controller/docs/architecture.md)

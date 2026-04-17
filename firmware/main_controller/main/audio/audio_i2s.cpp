@@ -25,6 +25,11 @@ constexpr std::size_t kAlignmentProbeMinNonZeroSamples = 64;
 constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 constexpr std::size_t kSlotMisalignMinNonZeroLsbWords = 8;
 constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
+constexpr uint32_t kBtSpikeSuppressPrimeFrames = config::kAudioDmaFrameCount * 2U;
+constexpr uint32_t kBtSpikeSuppressMagnitudePermille = 350;
+constexpr uint32_t kBtSpikeSuppressEnvelopeFloorPermille = 30;
+constexpr uint32_t kBtSpikeSuppressDeltaPermille = 220;
+constexpr uint32_t kBtSpikeSuppressEnvelopeRatio = 4;
 
 enum class StereoDiagnosticMode : std::uint8_t {
     Off = 0,
@@ -33,6 +38,15 @@ enum class StereoDiagnosticMode : std::uint8_t {
 };
 
 constexpr StereoDiagnosticMode kStereoDiagnosticMode = StereoDiagnosticMode::Off;
+
+constexpr std::uint32_t permilleToMagnitude24(const std::uint32_t permille) {
+    return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(kAudioFullScale24) * permille) + 500ULL) / 1000ULL);
+}
+
+constexpr std::uint32_t kBtSpikeSuppressMagnitude24 = permilleToMagnitude24(kBtSpikeSuppressMagnitudePermille);
+constexpr std::uint32_t kBtSpikeSuppressEnvelopeFloor24 =
+    permilleToMagnitude24(kBtSpikeSuppressEnvelopeFloorPermille);
+constexpr std::uint32_t kBtSpikeSuppressDelta24 = permilleToMagnitude24(kBtSpikeSuppressDeltaPermille);
 
 static_assert(config::kAudioSampleBits == 24U, "AudioI2s expects 24-bit valid audio samples");
 static_assert(config::kAudioTransportBits == 32U, "AudioI2s transport expects 32-bit slot-aligned words");
@@ -49,6 +63,11 @@ std::uint32_t absoluteSampleMagnitude(const std::int32_t sample) {
                        : static_cast<std::uint32_t>(-(sample == std::numeric_limits<std::int32_t>::min()
                                                           ? std::numeric_limits<std::int32_t>::max()
                                                           : sample));
+}
+
+std::uint32_t sampleDeltaMagnitude(const std::int32_t lhs, const std::int32_t rhs) {
+    const std::int64_t delta = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
+    return static_cast<std::uint32_t>(delta >= 0 ? delta : -delta);
 }
 
 std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std::size_t sampleBytes) {
@@ -193,11 +212,16 @@ void logSlotDiagnostic(const char* const label,
     const std::uint16_t peakRightPermille = measureRightJustifiedPeakPermille(bytes, bytesRead, sampleBytes);
 
     if (sampleBytes != 4) {
+        const std::size_t frameCount = sampleCount / config::kAudioChannelCount;
+        const auto stereoPeaks =
+            frameCount > 0 ? measureChannelPeaksPermille(bytes, frameCount, sampleBytes)
+                           : std::array<std::uint16_t, config::kAudioChannelCount> {};
         ESP_LOGI(TAG,
-                 "%s: words=%u pk=%u%% raw=%02X%02X %02X%02X %02X%02X %02X%02X",
+                 "%s: words=%u pk_l=%u%% pk_r=%u%% raw=%02X%02X %02X%02X %02X%02X %02X%02X",
                  label == nullptr ? "RX slot diag" : label,
                  static_cast<unsigned>(sampleCount),
-                 static_cast<unsigned>((peakLeftPermille + 5U) / 10U),
+                 static_cast<unsigned>((stereoPeaks[0] + 5U) / 10U),
+                 static_cast<unsigned>((stereoPeaks[1] + 5U) / 10U),
                  sampleCount > 0 ? bytes[1] : 0U,
                  sampleCount > 0 ? bytes[0] : 0U,
                  sampleCount > 1 ? bytes[3] : 0U,
@@ -551,6 +575,13 @@ bool AudioI2s::start() {
     transferBlockMaxUsSinceLastLog_ = 0;
     lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
+    btSpikeLastSample24_.fill(0);
+    btSpikeEnvelope24_.fill(0);
+    btSpikeSuppressedLeftSinceLastLog_ = 0;
+    btSpikeSuppressedRightSinceLastLog_ = 0;
+    btSpikeSuppressedBothSinceLastLog_ = 0;
+    btSpikeMaxSuppressedPermilleSinceLastLog_ = 0;
+    btSpikePrimeFramesRemaining_ = kBtSpikeSuppressPrimeFrames;
     lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
     ESP_LOGI(TAG,
              "Started I2S audio path: %u Hz stereo, RX %u-bit in %u-bit slots, TX %u-bit in %u-bit slots, RX DIN=%d, DMA %ux%u frames (RX=%u bytes TX=%u bytes)",
@@ -609,6 +640,13 @@ void AudioI2s::stop() {
     transferBlockMaxUsSinceLastLog_ = 0;
     lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
+    btSpikeLastSample24_.fill(0);
+    btSpikeEnvelope24_.fill(0);
+    btSpikeSuppressedLeftSinceLastLog_ = 0;
+    btSpikeSuppressedRightSinceLastLog_ = 0;
+    btSpikeSuppressedBothSinceLastLog_ = 0;
+    btSpikeMaxSuppressedPermilleSinceLastLog_ = 0;
+    btSpikePrimeFramesRemaining_ = 0;
     lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
 }
 
@@ -727,10 +765,16 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     lastStereoPeakSnapshot_.rxPeakPermille =
         measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
+    const bool btSpikeSuppressorActive = txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
     if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 ||
-        rxWireFormat_ != txWireFormat_ || kStereoDiagnosticMode != StereoDiagnosticMode::Off) {
+        rxWireFormat_ != txWireFormat_ || kStereoDiagnosticMode != StereoDiagnosticMode::Off ||
+        btSpikeSuppressorActive) {
         std::uint32_t correctedPeakSample = 0;
         bool clipped = false;
+        uint32_t btSuppressedLeftThisBlock = 0;
+        uint32_t btSuppressedRightThisBlock = 0;
+        uint32_t btSuppressedBothThisBlock = 0;
+        uint16_t btMaxSuppressedPermilleThisBlock = 0;
         const std::size_t sourceSampleBytes = txOverrideBytes != nullptr ? txSampleBytes : rxSampleBytes;
         for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
             std::int32_t frameSamples[config::kAudioChannelCount] {};
@@ -740,6 +784,53 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                 frameSamples[channelIndex] = unpackTransportSample24(txBytes + sourceOffset, sourceSampleBytes);
                 if (rxShiftRightBits_ != 0) {
                     frameSamples[channelIndex] >>= rxShiftRightBits_;
+                }
+            }
+
+            if (btSpikeSuppressorActive) {
+                bool suppressed[config::kAudioChannelCount] {};
+                if (btSpikePrimeFramesRemaining_ > 0) {
+                    btSpikePrimeFramesRemaining_ -= 1;
+                } else {
+                    for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+                        const std::uint32_t magnitude = absoluteSampleMagnitude(frameSamples[channelIndex]);
+                        const std::uint32_t delta =
+                            sampleDeltaMagnitude(frameSamples[channelIndex], btSpikeLastSample24_[channelIndex]);
+                        const std::uint64_t scaledEnvelope =
+                            static_cast<std::uint64_t>(btSpikeEnvelope24_[channelIndex]) *
+                            static_cast<std::uint64_t>(kBtSpikeSuppressEnvelopeRatio);
+                        const std::uint32_t envelopeThreshold =
+                            std::max<std::uint32_t>(kBtSpikeSuppressEnvelopeFloor24,
+                                                    static_cast<std::uint32_t>(
+                                                        std::min<std::uint64_t>(scaledEnvelope, kAudioFullScale24)));
+                        if (magnitude >= kBtSpikeSuppressMagnitude24 && delta >= kBtSpikeSuppressDelta24 &&
+                            magnitude > envelopeThreshold) {
+                            frameSamples[channelIndex] = btSpikeLastSample24_[channelIndex];
+                            suppressed[channelIndex] = true;
+                            btMaxSuppressedPermilleThisBlock =
+                                std::max<std::uint16_t>(btMaxSuppressedPermilleThisBlock,
+                                                        magnitudeToPermille(magnitude));
+                        }
+                    }
+                }
+
+                if (suppressed[0] && suppressed[1]) {
+                    btSuppressedBothThisBlock += 1;
+                } else if (suppressed[0]) {
+                    btSuppressedLeftThisBlock += 1;
+                } else if (suppressed[1]) {
+                    btSuppressedRightThisBlock += 1;
+                }
+
+                for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+                    btSpikeLastSample24_[channelIndex] = frameSamples[channelIndex];
+                    const std::uint32_t magnitude = absoluteSampleMagnitude(frameSamples[channelIndex]);
+                    if (magnitude >= btSpikeEnvelope24_[channelIndex]) {
+                        btSpikeEnvelope24_[channelIndex] = magnitude;
+                    } else {
+                        btSpikeEnvelope24_[channelIndex] -=
+                            (btSpikeEnvelope24_[channelIndex] - magnitude + 7U) / 8U;
+                    }
                 }
             }
 
@@ -770,6 +861,11 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         if (txClipped != nullptr) {
             *txClipped = clipped;
         }
+        btSpikeSuppressedLeftSinceLastLog_ += btSuppressedLeftThisBlock;
+        btSpikeSuppressedRightSinceLastLog_ += btSuppressedRightThisBlock;
+        btSpikeSuppressedBothSinceLastLog_ += btSuppressedBothThisBlock;
+        btSpikeMaxSuppressedPermilleSinceLastLog_ =
+            std::max<std::uint16_t>(btSpikeMaxSuppressedPermilleSinceLastLog_, btMaxSuppressedPermilleThisBlock);
     } else if (rxPeakPermille != nullptr) {
         *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead, rxSampleBytes);
     }
@@ -931,6 +1027,10 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     const uint32_t transferWriteMaxUs = transferWriteMaxUsSinceLastLog_;
     const uint64_t transferBlockUs = transferBlockUsSinceLastLog_;
     const uint32_t transferBlockMaxUs = transferBlockMaxUsSinceLastLog_;
+    const uint32_t btSpikeSuppressedLeft = btSpikeSuppressedLeftSinceLastLog_;
+    const uint32_t btSpikeSuppressedRight = btSpikeSuppressedRightSinceLastLog_;
+    const uint32_t btSpikeSuppressedBoth = btSpikeSuppressedBothSinceLastLog_;
+    const uint16_t btSpikeMaxSuppressedPermille = btSpikeMaxSuppressedPermilleSinceLastLog_;
     const uint32_t expectedBlockUs = expectedTransferBlockUs();
 
     rxReadTimeoutsSinceLastLog_ = 0;
@@ -951,6 +1051,10 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     transferWriteMaxUsSinceLastLog_ = 0;
     transferBlockUsSinceLastLog_ = 0;
     transferBlockMaxUsSinceLastLog_ = 0;
+    btSpikeSuppressedLeftSinceLastLog_ = 0;
+    btSpikeSuppressedRightSinceLastLog_ = 0;
+    btSpikeSuppressedBothSinceLastLog_ = 0;
+    btSpikeMaxSuppressedPermilleSinceLastLog_ = 0;
     lastTransferDiagLogMs_ = nowMs;
 
     if (transferBlocks > 0) {
@@ -991,6 +1095,16 @@ void AudioI2s::maybeLogTransferDiagnostics() {
                  (avgBlockUs % 1000U) / 100U,
                  transferBlockMaxUs / 1000U,
                  (transferBlockMaxUs % 1000U) / 100U);
+    }
+
+    if (btSpikeSuppressedLeft > 0 || btSpikeSuppressedRight > 0 || btSpikeSuppressedBoth > 0) {
+        ESP_LOGI(TAG,
+                 "BT spike suppressor over last 5 s: left=%" PRIu32 " right=%" PRIu32
+                 " both=%" PRIu32 " max=%u%%",
+                 btSpikeSuppressedLeft,
+                 btSpikeSuppressedRight,
+                 btSpikeSuppressedBoth,
+                 static_cast<unsigned>((btSpikeMaxSuppressedPermille + 5U) / 10U));
     }
 
     if (rxReadTimeouts == 0 && rxZeroByteReads == 0 && txPartialTimeouts == 0 && txZeroProgressTimeouts == 0 &&

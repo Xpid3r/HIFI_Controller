@@ -172,6 +172,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
   - stereo is correct
   - stutter is now rare
   - PSRAM-backed buffering on the WROVER sidecar removed the old internal-RAM ceiling on the large BT ring buffer
+  - the inter-board path stays on the explicit working `24-bit in 32-bit slots` format after a later `16-in-32` diagnostic shortcut proved unstable and was reverted
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
 - Internally, the ESP-IDF transport now uses slot-aligned 32-bit words while preserving the external `24-bit in 32-bit slots` bus format.
 - The sidecar now explicitly expands decoded A2DP `int16` PCM into slot-aligned 32-bit words before I2S TX. That corrected the earlier channel-placement and implicit-packing issues seen during audio bring-up.
@@ -179,9 +180,12 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
+- Bluetooth clip auto-backoff is not enabled yet. Residual BT artifacts are still under active listening-level diagnosis, so the current work favors localization and suppression over automatic gain changes.
 - Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
+- On the BT path, the controller now tolerates brief sidecar-heartbeat delays without immediately tearing the audio route down, which removed one stream-stop regression found during the residual-pop investigation.
+- The controller now includes BT-specific clip/RX forensics plus a conservative BT spike suppressor on the receive path. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping.
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -216,6 +220,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
+- During BT investigation, the controller serial log can also report `BT clip event`, `BT clip RX slot diag`, and `BT spike suppressor over last 5 s` summaries so rare residual artifacts can be correlated with the received digital stream rather than only with what is heard.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
@@ -314,6 +319,7 @@ The front-panel LED policy is controller-owned:
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
 - the Bluetooth source now has a hardware-validated I2S audio handoff, with negotiated sample-rate reporting between boards, shared-clock-domain routing on the main controller, and PSRAM-backed buffering on the sidecar
+- the current working Bluetooth baseline keeps normal stereo, no longer shows the earlier recurring overflow / teardown regressions, and is now in late listening-level polish rather than basic bring-up
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
@@ -339,8 +345,8 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
-  - occasional rare crackle can still be heard
-  - the path should be rechecked after longer listening runs and after any final hardware/layout changes
+  - the original large BT pops have been reduced to very sporadic, barely noticeable residual events in the current controller-suppressor baseline
+  - the path should still be rechecked after longer listening runs, after any final hardware/layout changes, and before deciding whether BT should also use automatic clip backoff like the wired path
 - Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 
 ## Coding expectations

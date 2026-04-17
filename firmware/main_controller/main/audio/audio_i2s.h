@@ -94,6 +94,13 @@ private:
     uint32_t transferBlockMaxUsSinceLastLog_ {0};
     uint64_t lastSuccessfulTransferStartUs_ {0};
     uint32_t lastTransferDiagLogMs_ {0};
+    std::array<std::int32_t, config::kAudioChannelCount> btSpikeLastSample24_ {};
+    std::array<std::uint32_t, config::kAudioChannelCount> btSpikeEnvelope24_ {};
+    uint32_t btSpikeSuppressedLeftSinceLastLog_ {0};
+    uint32_t btSpikeSuppressedRightSinceLastLog_ {0};
+    uint32_t btSpikeSuppressedBothSinceLastLog_ {0};
+    uint16_t btSpikeMaxSuppressedPermilleSinceLastLog_ {0};
+    uint32_t btSpikePrimeFramesRemaining_ {0};
     StereoPeakSnapshot lastStereoPeakSnapshot_ {};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};
     std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};

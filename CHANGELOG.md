@@ -9,6 +9,9 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 - Added a VSCode multi-root workspace so both firmware projects can be built from the GUI without opening separate windows or relying on terminal commands.
 - Kept the speaker relay muted continuously through `Line In` source activation until the audio path reports `AudioReady`, removing the earlier unmute/remute relay churn during startup.
 - Shortened the final post-ready speaker-relay settle window because the Pmod path is already muted through TX warmup and startup prime before first live audio.
+- Hardened the Bluetooth audio handoff further by preserving BT callback tails across frame boundaries, tightening full-frame transport alignment checks, and keeping the working explicit `24-bit in 32-bit slots` inter-board format after a failed `16-in-32` diagnostic experiment was reverted.
+- Added controller-side BT stream forensics, including per-channel `BT clip event` logs, raw RX slot diagnostics, and heartbeat-grace handling so brief sidecar control-link delays no longer immediately tear audio down.
+- Added a conservative BT-only spike suppressor on the main controller receive path. In the current listening baseline it greatly reduces the residual pop artifact and prevents the earlier obvious BT clip bursts from dominating playback.
 
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.
