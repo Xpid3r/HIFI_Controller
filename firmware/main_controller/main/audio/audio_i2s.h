@@ -96,6 +96,8 @@ private:
     uint32_t lastTransferDiagLogMs_ {0};
     std::array<std::int32_t, config::kAudioChannelCount> btSpikeLastSample24_ {};
     std::array<std::uint32_t, config::kAudioChannelCount> btSpikeEnvelope24_ {};
+    std::array<std::int32_t, config::kAudioChannelCount> btSpikeRecoveryAnchor24_ {};
+    std::array<std::uint8_t, config::kAudioChannelCount> btSpikeRecoveryFramesRemaining_ {};
     uint32_t btSpikeSuppressedLeftSinceLastLog_ {0};
     uint32_t btSpikeSuppressedRightSinceLastLog_ {0};
     uint32_t btSpikeSuppressedBothSinceLastLog_ {0};

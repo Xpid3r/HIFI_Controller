@@ -26,6 +26,7 @@ constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 constexpr std::size_t kSlotMisalignMinNonZeroLsbWords = 8;
 constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
 constexpr uint32_t kBtSpikeSuppressPrimeFrames = config::kAudioDmaFrameCount * 2U;
+constexpr uint32_t kBtSpikeRecoveryFrames = 8U;
 constexpr uint32_t kBtSpikeSuppressMagnitudePermille = 350;
 constexpr uint32_t kBtSpikeSuppressEnvelopeFloorPermille = 30;
 constexpr uint32_t kBtSpikeSuppressDeltaPermille = 220;
@@ -68,6 +69,18 @@ std::uint32_t absoluteSampleMagnitude(const std::int32_t sample) {
 std::uint32_t sampleDeltaMagnitude(const std::int32_t lhs, const std::int32_t rhs) {
     const std::int64_t delta = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
     return static_cast<std::uint32_t>(delta >= 0 ? delta : -delta);
+}
+
+std::int32_t blendSampleToward(const std::int32_t anchor,
+                               const std::int32_t target,
+                               const std::uint32_t anchorWeight,
+                               const std::uint32_t targetWeight) {
+    const std::int64_t numerator = (static_cast<std::int64_t>(anchor) * static_cast<std::int64_t>(anchorWeight)) +
+                                   (static_cast<std::int64_t>(target) * static_cast<std::int64_t>(targetWeight));
+    const std::int64_t denominator = static_cast<std::int64_t>(anchorWeight + targetWeight);
+    const std::int64_t rounded =
+        numerator >= 0 ? (numerator + (denominator / 2)) : (numerator - (denominator / 2));
+    return static_cast<std::int32_t>(rounded / denominator);
 }
 
 std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std::size_t sampleBytes) {
@@ -577,6 +590,8 @@ bool AudioI2s::start() {
     lastTransferDiagLogMs_ = 0;
     btSpikeLastSample24_.fill(0);
     btSpikeEnvelope24_.fill(0);
+    btSpikeRecoveryAnchor24_.fill(0);
+    btSpikeRecoveryFramesRemaining_.fill(0);
     btSpikeSuppressedLeftSinceLastLog_ = 0;
     btSpikeSuppressedRightSinceLastLog_ = 0;
     btSpikeSuppressedBothSinceLastLog_ = 0;
@@ -642,6 +657,8 @@ void AudioI2s::stop() {
     lastTransferDiagLogMs_ = 0;
     btSpikeLastSample24_.fill(0);
     btSpikeEnvelope24_.fill(0);
+    btSpikeRecoveryAnchor24_.fill(0);
+    btSpikeRecoveryFramesRemaining_.fill(0);
     btSpikeSuppressedLeftSinceLastLog_ = 0;
     btSpikeSuppressedRightSinceLastLog_ = 0;
     btSpikeSuppressedBothSinceLastLog_ = 0;
@@ -793,23 +810,40 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                     btSpikePrimeFramesRemaining_ -= 1;
                 } else {
                     for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
-                        const std::uint32_t magnitude = absoluteSampleMagnitude(frameSamples[channelIndex]);
-                        const std::uint32_t delta =
-                            sampleDeltaMagnitude(frameSamples[channelIndex], btSpikeLastSample24_[channelIndex]);
-                        const std::uint64_t scaledEnvelope =
-                            static_cast<std::uint64_t>(btSpikeEnvelope24_[channelIndex]) *
-                            static_cast<std::uint64_t>(kBtSpikeSuppressEnvelopeRatio);
-                        const std::uint32_t envelopeThreshold =
-                            std::max<std::uint32_t>(kBtSpikeSuppressEnvelopeFloor24,
-                                                    static_cast<std::uint32_t>(
-                                                        std::min<std::uint64_t>(scaledEnvelope, kAudioFullScale24)));
-                        if (magnitude >= kBtSpikeSuppressMagnitude24 && delta >= kBtSpikeSuppressDelta24 &&
-                            magnitude > envelopeThreshold) {
-                            frameSamples[channelIndex] = btSpikeLastSample24_[channelIndex];
-                            suppressed[channelIndex] = true;
-                            btMaxSuppressedPermilleThisBlock =
-                                std::max<std::uint16_t>(btMaxSuppressedPermilleThisBlock,
-                                                        magnitudeToPermille(magnitude));
+                        const std::int32_t rawSample = frameSamples[channelIndex];
+                        if (btSpikeRecoveryFramesRemaining_[channelIndex] > 0) {
+                            const std::uint32_t totalSteps = kBtSpikeRecoveryFrames + 1U;
+                            const std::uint32_t step =
+                                totalSteps - btSpikeRecoveryFramesRemaining_[channelIndex];
+                            frameSamples[channelIndex] =
+                                blendSampleToward(btSpikeRecoveryAnchor24_[channelIndex],
+                                                  rawSample,
+                                                  totalSteps - step,
+                                                  step);
+                            btSpikeRecoveryFramesRemaining_[channelIndex] -= 1;
+                        } else {
+                            const std::uint32_t magnitude = absoluteSampleMagnitude(rawSample);
+                            const std::uint32_t delta =
+                                sampleDeltaMagnitude(rawSample, btSpikeLastSample24_[channelIndex]);
+                            const std::uint64_t scaledEnvelope =
+                                static_cast<std::uint64_t>(btSpikeEnvelope24_[channelIndex]) *
+                                static_cast<std::uint64_t>(kBtSpikeSuppressEnvelopeRatio);
+                            const std::uint32_t envelopeThreshold =
+                                std::max<std::uint32_t>(
+                                    kBtSpikeSuppressEnvelopeFloor24,
+                                    static_cast<std::uint32_t>(
+                                        std::min<std::uint64_t>(scaledEnvelope, kAudioFullScale24)));
+                            if (magnitude >= kBtSpikeSuppressMagnitude24 && delta >= kBtSpikeSuppressDelta24 &&
+                                magnitude > envelopeThreshold) {
+                                frameSamples[channelIndex] = btSpikeLastSample24_[channelIndex];
+                                suppressed[channelIndex] = true;
+                                btSpikeRecoveryAnchor24_[channelIndex] = btSpikeLastSample24_[channelIndex];
+                                btSpikeRecoveryFramesRemaining_[channelIndex] =
+                                    static_cast<std::uint8_t>(kBtSpikeRecoveryFrames);
+                                btMaxSuppressedPermilleThisBlock =
+                                    std::max<std::uint16_t>(btMaxSuppressedPermilleThisBlock,
+                                                            magnitudeToPermille(magnitude));
+                            }
                         }
                     }
                 }

@@ -16,7 +16,8 @@ It exists for traceability. The final code now works well enough for real listen
   - the old frequent overflow and stream-stop patterns are gone in the current baseline
   - brief sidecar-heartbeat delays no longer immediately tear down the audio route on the controller
   - controller-side clip and RX-slot diagnostics showed the remaining artifact is a pre-gain digital spike, not just a final analog-only fault
-  - with the current controller-side BT spike suppressor enabled, the latest listening result at `0 dB` on the TFT and phone volume at max is clean stereo with no obvious clipping and only very sporadic, barely noticeable pops
+  - with the current controller-side BT spike suppressor and smoothed recovery enabled, real music listening is now effectively clean in multi-minute runs with no obvious artifacts heard in the latest `>2.5 min` test
+  - the remaining residual issue is now mainly visible on stress-style low-frequency fixed-tone tests such as `20 Hz`, where a few rare pops can still be provoked
 
 ## Traceable branch history
 - `bt-module-uart-bringup`
@@ -241,7 +242,11 @@ The current mitigation is conservative and controller-local:
 Latest observed behavior with that suppressor in place:
 - BT clip events that used to line up with audible pops are largely gone in the current `0 dB` TFT listening baseline
 - the suppressor still occasionally reports caught transients, which confirms the underlying spike class still exists
-- audible pops are now reduced to very sporadic, barely noticeable events, often only around `1-2` per minute at worst and sometimes absent for longer stretches
+- the first conservative version made normal music much cleaner but still left fixed low-frequency tones more obviously pop-prone than normal listening
+- the later smoothed-recovery version improved that further:
+  - normal music has been clean for multi-minute runs with no audible artifacts in the latest listening pass
+  - `528 Hz` and higher fixed tones are effectively clean in the latest testing
+  - `20 Hz` still exposes the remaining edge case, but it is now reduced from frequent pop groups to only occasional isolated pops in the latest pass
 
 ## Current behavior by test status
 
@@ -254,9 +259,9 @@ Latest observed behavior with that suppressor in place:
 - PSRAM initialization and use for the BT audio ring buffer
 
 ### Current residual issue
-- very sporadic residual pops can still be heard occasionally during listening tests
-- they are no longer correlated with the old frequent overflow pattern and no longer define the overall stream stability
-- the present controller-side spike suppressor greatly reduces their audibility, but it should still be treated as mitigation rather than a final root-cause removal
+- normal music listening is now effectively clean in the current baseline
+- the remaining audible edge case is low-frequency fixed-tone stress testing, especially around `20 Hz`, where rare isolated pops can still be provoked
+- the present controller-side spike suppressor with smoothed recovery greatly reduces the artifact, but it should still be treated as mitigation rather than a final root-cause removal
 
 ## Why PSRAM helped
 PSRAM was not a magic fix, but it removed an important constraint:

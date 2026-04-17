@@ -185,7 +185,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
 - On the BT path, the controller now tolerates brief sidecar-heartbeat delays without immediately tearing the audio route down, which removed one stream-stop regression found during the residual-pop investigation.
-- The controller now includes BT-specific clip/RX forensics plus a conservative BT spike suppressor on the receive path. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping.
+- The controller now includes BT-specific clip/RX forensics plus a BT spike suppressor on the receive path with a smoothed recovery stage. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping.
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -320,6 +320,7 @@ The front-panel LED policy is controller-owned:
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
 - the Bluetooth source now has a hardware-validated I2S audio handoff, with negotiated sample-rate reporting between boards, shared-clock-domain routing on the main controller, and PSRAM-backed buffering on the sidecar
 - the current working Bluetooth baseline keeps normal stereo, no longer shows the earlier recurring overflow / teardown regressions, and is now in late listening-level polish rather than basic bring-up
+- in the latest listening passes, normal music playback has been effectively clean for multi-minute runs, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
@@ -345,7 +346,8 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
-  - the original large BT pops have been reduced to very sporadic, barely noticeable residual events in the current controller-suppressor baseline
+  - the original large BT pops have been reduced far enough that normal music listening is now effectively clean in the current controller-suppressor baseline
+  - the remaining audible issue is mainly sub-bass or fixed-tone stress testing, especially around `20 Hz`, rather than everyday music playback
   - the path should still be rechecked after longer listening runs, after any final hardware/layout changes, and before deciding whether BT should also use automatic clip backoff like the wired path
 - Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 
