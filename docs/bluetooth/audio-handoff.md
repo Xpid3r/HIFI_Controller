@@ -235,6 +235,7 @@ The important conclusions were:
 - the known-good inter-board format remains the explicit `24-bit in 32-bit slots` path
 
 The current mitigation is conservative and controller-local:
+- this is intentionally a band-aid mitigation, not a verified root-cause fix
 - the main controller now watches the Bluetooth input for abrupt out-of-envelope transient spikes
 - when a spike is caught, it substitutes the previous sample for that channel instead of letting the transient hit the final gain stage
 - the controller logs aggregate suppressor counts every `5 s`
@@ -261,7 +262,7 @@ Latest observed behavior with that suppressor in place:
 ### Current residual issue
 - normal music listening is now effectively clean in the current baseline
 - the remaining audible edge case is low-frequency fixed-tone stress testing, especially around `20 Hz`, where rare isolated pops can still be provoked
-- the present controller-side spike suppressor with smoothed recovery greatly reduces the artifact, but it should still be treated as mitigation rather than a final root-cause removal
+- the present controller-side spike suppressor with smoothed recovery greatly reduces the artifact, but it should still be treated as a band-aid mitigation rather than a final root-cause removal
 
 ## Why PSRAM helped
 PSRAM was not a magic fix, but it removed an important constraint:

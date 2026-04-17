@@ -513,6 +513,8 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     if (actualClipDetected && !actualClipActive_) {
         clipEventCount_ += 1;
         if (activeSource_ == AudioSource::Bluetooth) {
+            // Retain a low-rate forensic log for BT clipping while the receive-path suppressor
+            // remains a mitigation layer rather than a verified root-cause fix.
             const uint32_t nowMs = esp_log_timestamp();
             if ((nowMs - lastBtClipDiagLogMs_) >= kBtClipDiagnosticLogPeriodMs || lastBtClipDiagLogMs_ == 0) {
                 const auto stereoPeaks = lineI2s_.lastStereoPeakSnapshot();

@@ -25,20 +25,15 @@ constexpr std::size_t kAlignmentProbeMinNonZeroSamples = 64;
 constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 constexpr std::size_t kSlotMisalignMinNonZeroLsbWords = 8;
 constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
+// Mitigation only: this suppressor masks rare BT-side transient spikes well enough for
+// listening, but it is not the root-cause fix. Keep it conservative and revisit if the
+// underlying transport/source corruption mechanism is ever identified.
 constexpr uint32_t kBtSpikeSuppressPrimeFrames = config::kAudioDmaFrameCount * 2U;
 constexpr uint32_t kBtSpikeRecoveryFrames = 8U;
 constexpr uint32_t kBtSpikeSuppressMagnitudePermille = 350;
 constexpr uint32_t kBtSpikeSuppressEnvelopeFloorPermille = 30;
 constexpr uint32_t kBtSpikeSuppressDeltaPermille = 220;
 constexpr uint32_t kBtSpikeSuppressEnvelopeRatio = 4;
-
-enum class StereoDiagnosticMode : std::uint8_t {
-    Off = 0,
-    MirrorLeftToBoth,
-    MirrorRightToBoth,
-};
-
-constexpr StereoDiagnosticMode kStereoDiagnosticMode = StereoDiagnosticMode::Off;
 
 constexpr std::uint32_t permilleToMagnitude24(const std::uint32_t permille) {
     return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(kAudioFullScale24) * permille) + 500ULL) / 1000ULL);
@@ -95,18 +90,6 @@ std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std:
                                   (static_cast<std::uint32_t>(bytes[2]) << 16U) |
                                   (static_cast<std::uint32_t>(bytes[3]) << 24U);
     return static_cast<std::int32_t>(rawWord) >> 8;
-}
-
-const char* stereoDiagnosticModeText(const StereoDiagnosticMode mode) {
-    switch (mode) {
-        case StereoDiagnosticMode::MirrorLeftToBoth:
-            return "mirror-left-to-both";
-        case StereoDiagnosticMode::MirrorRightToBoth:
-            return "mirror-right-to-both";
-        case StereoDiagnosticMode::Off:
-        default:
-            return "off";
-    }
 }
 
 void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24, const std::size_t sampleBytes) {
@@ -610,11 +593,6 @@ bool AudioI2s::start() {
              config::kAudioDmaFrameCount,
              static_cast<unsigned>(rxTransferBlockBytes() * config::kAudioDmaDescriptorCount),
              static_cast<unsigned>(txTransferBlockBytes() * config::kAudioDmaDescriptorCount));
-    if (kStereoDiagnosticMode != StereoDiagnosticMode::Off) {
-        ESP_LOGW(TAG,
-                 "Stereo diagnostic mode is ENABLED on controller TX: %s",
-                 stereoDiagnosticModeText(kStereoDiagnosticMode));
-    }
     return true;
 }
 
@@ -783,9 +761,10 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
     const bool btSpikeSuppressorActive = txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
+    // The BT suppressor is a band-aid on top of the working transport, not the root-cause
+    // solution. It only runs on the BT input path and tries to stay as narrow as possible.
     if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 ||
-        rxWireFormat_ != txWireFormat_ || kStereoDiagnosticMode != StereoDiagnosticMode::Off ||
-        btSpikeSuppressorActive) {
+        rxWireFormat_ != txWireFormat_ || btSpikeSuppressorActive) {
         std::uint32_t correctedPeakSample = 0;
         bool clipped = false;
         uint32_t btSuppressedLeftThisBlock = 0;
@@ -866,12 +845,6 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                             (btSpikeEnvelope24_[channelIndex] - magnitude + 7U) / 8U;
                     }
                 }
-            }
-
-            if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorLeftToBoth) {
-                frameSamples[1] = frameSamples[0];
-            } else if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorRightToBoth) {
-                frameSamples[0] = frameSamples[1];
             }
 
             for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {

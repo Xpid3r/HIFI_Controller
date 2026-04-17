@@ -11,7 +11,7 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 - Shortened the final post-ready speaker-relay settle window because the Pmod path is already muted through TX warmup and startup prime before first live audio.
 - Hardened the Bluetooth audio handoff further by preserving BT callback tails across frame boundaries, tightening full-frame transport alignment checks, and keeping the working explicit `24-bit in 32-bit slots` inter-board format after a failed `16-in-32` diagnostic experiment was reverted.
 - Added controller-side BT stream forensics, including per-channel `BT clip event` logs, raw RX slot diagnostics, and heartbeat-grace handling so brief sidecar control-link delays no longer immediately tear audio down.
-- Added a BT-only spike suppressor on the main controller receive path, then refined it with smoothed recovery so caught spikes no longer snap straight back into the waveform.
+- Added a BT-only spike suppressor on the main controller receive path, then refined it with smoothed recovery so caught spikes no longer snap straight back into the waveform. This is currently a band-aid mitigation, not a verified root-cause fix.
 - In the latest baseline this makes normal music playback effectively clean in multi-minute listening, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests such as `20 Hz`.
 
 ## 0.2c - 2026-04-13

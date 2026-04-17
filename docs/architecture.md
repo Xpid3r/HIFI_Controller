@@ -185,7 +185,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
 - On the BT path, the controller now tolerates brief sidecar-heartbeat delays without immediately tearing the audio route down, which removed one stream-stop regression found during the residual-pop investigation.
-- The controller now includes BT-specific clip/RX forensics plus a BT spike suppressor on the receive path with a smoothed recovery stage. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping.
+- The controller now includes BT-specific clip/RX forensics plus a BT spike suppressor on the receive path with a smoothed recovery stage. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping, but it should still be treated as a band-aid mitigation rather than a proven root-cause fix.
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
