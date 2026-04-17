@@ -53,6 +53,7 @@ private:
     void destroyChannels();
     void clearTransferBuffer();
     void maybeLogTransferDiagnostics();
+    [[nodiscard]] std::uint32_t expectedTransferBlockUs() const;
     [[nodiscard]] std::size_t transportSampleBytes(AudioWireFormat format) const;
     [[nodiscard]] std::size_t rxTransferBlockBytes() const;
     [[nodiscard]] std::size_t txTransferBlockBytes() const;
@@ -74,6 +75,18 @@ private:
     uint32_t txZeroProgressTimeoutsSinceLastLog_ {0};
     uint32_t txZeroByteWritesSinceLastLog_ {0};
     uint32_t txWriteErrorsSinceLastLog_ {0};
+    uint32_t transferBlocksSinceLastLog_ {0};
+    uint64_t transferGapUsSinceLastLog_ {0};
+    uint32_t transferGapMaxUsSinceLastLog_ {0};
+    uint32_t transferGapsOver1p5xSinceLastLog_ {0};
+    uint32_t transferGapsOver2xSinceLastLog_ {0};
+    uint64_t transferReadUsSinceLastLog_ {0};
+    uint32_t transferReadMaxUsSinceLastLog_ {0};
+    uint64_t transferWriteUsSinceLastLog_ {0};
+    uint32_t transferWriteMaxUsSinceLastLog_ {0};
+    uint64_t transferBlockUsSinceLastLog_ {0};
+    uint32_t transferBlockMaxUsSinceLastLog_ {0};
+    uint64_t lastSuccessfulTransferStartUs_ {0};
     uint32_t lastTransferDiagLogMs_ {0};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};
     std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};

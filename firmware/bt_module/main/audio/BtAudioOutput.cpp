@@ -13,13 +13,19 @@ namespace {
 constexpr const char* TAG = "BtAudioOut";
 constexpr std::size_t kPreferredRingBufferBytes = 128U * 1024U;
 constexpr std::size_t kFallbackRingBufferBytes = 64U * 1024U;
+constexpr std::size_t kStereoChannelCount = 2U;
+constexpr std::size_t kSourceSampleBytes = sizeof(std::int16_t);
+constexpr std::size_t kSourceFrameBytes = kSourceSampleBytes * kStereoChannelCount;
 constexpr std::size_t kTransportSampleBytes = 4;
-constexpr std::size_t kWriteChunkBytes = 2048;
-constexpr std::size_t kPrefetchBytes = 10240;
+constexpr std::size_t kTransportFrameBytes = kTransportSampleBytes * kStereoChannelCount;
+constexpr std::size_t kWriteChunkBytes = 1024;
+constexpr std::size_t kBufferedReserveBytes = 16U * 1024U;
+constexpr std::size_t kPrefetchBytes = 40U * 1024U;
+constexpr std::size_t kStartupPrefetchBytes = 56U * 1024U;
 constexpr std::size_t kI2sDmaDescriptorCount = 8;
 constexpr std::size_t kI2sDmaFrameCount = 511;
 constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
-constexpr TickType_t kI2sWriteTimeout = pdMS_TO_TICKS(250);
+constexpr std::uint32_t kI2sWriteTimeoutMs = 250U;
 constexpr std::uint32_t kI2sWriteTimeoutRetries = 1;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
 constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
@@ -86,7 +92,27 @@ bool BtAudioOutput::init() {
     }
     writeChunkCapacity_ = kWriteChunkBytes;
 
+    packChunk_ = static_cast<std::uint8_t*>(heap_caps_malloc(kWriteChunkBytes, MALLOC_CAP_8BIT));
+    if (packChunk_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to allocate %u-byte BT audio pack chunk", static_cast<unsigned>(kWriteChunkBytes));
+        heap_caps_free(writeChunk_);
+        writeChunk_ = nullptr;
+        writeChunkCapacity_ = 0;
+        heap_caps_free(ringBuffer_);
+        ringBuffer_ = nullptr;
+        ringBufferCapacity_ = 0;
+        vSemaphoreDelete(queueMutex_);
+        queueMutex_ = nullptr;
+        vSemaphoreDelete(writerWakeSemaphore_);
+        writerWakeSemaphore_ = nullptr;
+        return false;
+    }
+    packChunkCapacity_ = kWriteChunkBytes;
+
     if (!ensureChannelReady()) {
+        heap_caps_free(packChunk_);
+        packChunk_ = nullptr;
+        packChunkCapacity_ = 0;
         heap_caps_free(writeChunk_);
         writeChunk_ = nullptr;
         writeChunkCapacity_ = 0;
@@ -105,6 +131,9 @@ bool BtAudioOutput::init() {
     if (taskCreated != pdPASS) {
         ESP_LOGE(TAG, "Failed to create audio writer task");
         destroyChannel();
+        heap_caps_free(packChunk_);
+        packChunk_ = nullptr;
+        packChunkCapacity_ = 0;
         heap_caps_free(writeChunk_);
         writeChunk_ = nullptr;
         writeChunkCapacity_ = 0;
@@ -192,15 +221,15 @@ void BtAudioOutput::clearBufferedAudio() {
 }
 
 void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::size_t sizeBytes) {
-    if (!enabled_ || data == nullptr || sizeBytes < sizeof(std::int16_t)) {
+    if (!enabled_ || data == nullptr || sizeBytes < kSourceFrameBytes) {
         return;
     }
     if (queueMutex_ == nullptr || xSemaphoreTake(queueMutex_, portMAX_DELAY) != pdTRUE) {
         return;
     }
 
-    const std::size_t sampleCount = sizeBytes / sizeof(std::int16_t);
-    const std::size_t requiredBytes = sampleCount * kTransportSampleBytes;
+    const std::size_t frameCount = sizeBytes / kSourceFrameBytes;
+    const std::size_t requiredBytes = frameCount * kTransportFrameBytes;
     std::size_t queuedBytes = 0;
     bool shouldWakeWriter = false;
 
@@ -215,22 +244,30 @@ void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::si
     }
     portEXIT_CRITICAL(&lock_);
 
-    std::uint8_t packedChunk[kWriteChunkBytes];
-    std::size_t samplesQueued = 0;
-    while (samplesQueued < sampleCount) {
-        const std::size_t chunkSamples = std::min((sizeof(packedChunk) / kTransportSampleBytes), sampleCount - samplesQueued);
-        const std::size_t chunkBytes = chunkSamples * kTransportSampleBytes;
-        for (std::size_t chunkSampleIndex = 0; chunkSampleIndex < chunkSamples; ++chunkSampleIndex) {
-            const std::size_t sourceOffset = (samplesQueued + chunkSampleIndex) * sizeof(std::int16_t);
-            const std::uint16_t raw16 = static_cast<std::uint16_t>(data[sourceOffset]) |
-                                        (static_cast<std::uint16_t>(data[sourceOffset + 1U]) << 8U);
-            const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
-            const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
-            const std::size_t packedOffset = chunkSampleIndex * kTransportSampleBytes;
-            packedChunk[packedOffset] = static_cast<std::uint8_t>(packed32 & 0xFFU);
-            packedChunk[packedOffset + 1U] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
-            packedChunk[packedOffset + 2U] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
-            packedChunk[packedOffset + 3U] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
+    std::size_t framesQueued = 0;
+    while (framesQueued < frameCount) {
+        if (packChunk_ == nullptr || packChunkCapacity_ == 0) {
+            break;
+        }
+
+        const std::size_t chunkFrames =
+            std::min((packChunkCapacity_ / kTransportFrameBytes), frameCount - framesQueued);
+        const std::size_t chunkBytes = chunkFrames * kTransportFrameBytes;
+        for (std::size_t chunkFrameIndex = 0; chunkFrameIndex < chunkFrames; ++chunkFrameIndex) {
+            const std::size_t sourceFrameOffset = (framesQueued + chunkFrameIndex) * kSourceFrameBytes;
+            const std::size_t packedFrameOffset = chunkFrameIndex * kTransportFrameBytes;
+            for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
+                const std::size_t sourceOffset = sourceFrameOffset + (channelIndex * kSourceSampleBytes);
+                const std::uint16_t raw16 = static_cast<std::uint16_t>(data[sourceOffset]) |
+                                            (static_cast<std::uint16_t>(data[sourceOffset + 1U]) << 8U);
+                const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
+                const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
+                const std::size_t packedOffset = packedFrameOffset + (channelIndex * kTransportSampleBytes);
+                packChunk_[packedOffset] = static_cast<std::uint8_t>(packed32 & 0xFFU);
+                packChunk_[packedOffset + 1U] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
+                packChunk_[packedOffset + 2U] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
+                packChunk_[packedOffset + 3U] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
+            }
         }
 
         portENTER_CRITICAL(&lock_);
@@ -243,24 +280,27 @@ void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::si
         }
 
         const std::size_t firstChunkBytes = std::min(chunkBytes, ringBufferCapacity_ - head_);
-        std::memcpy(ringBuffer_ + head_, packedChunk, firstChunkBytes);
+        std::memcpy(ringBuffer_ + head_, packChunk_, firstChunkBytes);
         if (chunkBytes > firstChunkBytes) {
-            std::memcpy(ringBuffer_, packedChunk + firstChunkBytes, chunkBytes - firstChunkBytes);
+            std::memcpy(ringBuffer_, packChunk_ + firstChunkBytes, chunkBytes - firstChunkBytes);
         }
         head_ = (head_ + chunkBytes) % ringBufferCapacity_;
         bufferedBytes_ += chunkBytes;
         queuedBytes += chunkBytes;
 
+        const std::size_t prefetchTargetBytes =
+            startupPrefetchComplete_ ? kPrefetchBytes : kStartupPrefetchBytes;
         if ((bufferMode_ == BufferMode::Prefetching || bufferMode_ == BufferMode::Dropping ||
              txStallRecoveryPending_) &&
-            bufferedBytes_ >= kPrefetchBytes) {
+            bufferedBytes_ >= prefetchTargetBytes) {
             bufferMode_ = BufferMode::Processing;
             txStallRecoveryPending_ = false;
+            startupPrefetchComplete_ = true;
         }
         shouldWakeWriter = shouldWakeWriter || (bufferMode_ == BufferMode::Processing && !txStallRecoveryPending_);
         portEXIT_CRITICAL(&lock_);
 
-        samplesQueued += chunkSamples;
+        framesQueued += chunkFrames;
     }
     xSemaphoreGive(queueMutex_);
 
@@ -309,7 +349,7 @@ void BtAudioOutput::writerTask() {
                                                              writeChunk_ + pendingOffset,
                                                              pendingBytes,
                                                              &bytesWritten,
-                                                             kI2sWriteTimeout);
+                                                             kI2sWriteTimeoutMs);
                 if (bytesWritten > 0) {
                     pendingOffset += bytesWritten;
                     pendingBytes -= bytesWritten;
@@ -499,6 +539,7 @@ void BtAudioOutput::resetBufferLocked() {
     recoveredPartialTimeoutsSinceLastLog_ = 0;
     recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
     lastRecoveredLogTick_ = 0;
+    startupPrefetchComplete_ = false;
     txStallRecoveryPending_ = false;
 }
 
@@ -628,6 +669,11 @@ std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t m
     }
 
     portENTER_CRITICAL(&lock_);
+    if (bufferMode_ != BufferMode::Processing || bufferedBytes_ <= kBufferedReserveBytes) {
+        portEXIT_CRITICAL(&lock_);
+        return 0;
+    }
+
     const std::size_t bytesToCopy = std::min(bufferedBytes_, maxBytes);
     if (bytesToCopy > 0) {
         const std::size_t firstChunkBytes = std::min(bytesToCopy, ringBufferCapacity_ - tail_);
@@ -638,7 +684,7 @@ std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t m
         tail_ = (tail_ + bytesToCopy) % ringBufferCapacity_;
     }
     bufferedBytes_ -= bytesToCopy;
-    if (bufferedBytes_ < kPrefetchBytes) {
+    if (bufferedBytes_ <= kBufferedReserveBytes) {
         bufferMode_ = BufferMode::Prefetching;
     }
     portEXIT_CRITICAL(&lock_);

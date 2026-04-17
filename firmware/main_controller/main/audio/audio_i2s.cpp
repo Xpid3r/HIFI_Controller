@@ -6,6 +6,7 @@
 #include "board_pins.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "soc/soc_caps.h"
@@ -496,6 +497,18 @@ bool AudioI2s::start() {
     txZeroProgressTimeoutsSinceLastLog_ = 0;
     txZeroByteWritesSinceLastLog_ = 0;
     txWriteErrorsSinceLastLog_ = 0;
+    transferBlocksSinceLastLog_ = 0;
+    transferGapUsSinceLastLog_ = 0;
+    transferGapMaxUsSinceLastLog_ = 0;
+    transferGapsOver1p5xSinceLastLog_ = 0;
+    transferGapsOver2xSinceLastLog_ = 0;
+    transferReadUsSinceLastLog_ = 0;
+    transferReadMaxUsSinceLastLog_ = 0;
+    transferWriteUsSinceLastLog_ = 0;
+    transferWriteMaxUsSinceLastLog_ = 0;
+    transferBlockUsSinceLastLog_ = 0;
+    transferBlockMaxUsSinceLastLog_ = 0;
+    lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
     ESP_LOGI(TAG,
              "Started I2S audio path: %u Hz stereo, RX %u-bit in %u-bit slots, TX %u-bit in %u-bit slots, RX DIN=%d, DMA %ux%u frames (RX=%u bytes TX=%u bytes)",
@@ -536,6 +549,18 @@ void AudioI2s::stop() {
     txZeroProgressTimeoutsSinceLastLog_ = 0;
     txZeroByteWritesSinceLastLog_ = 0;
     txWriteErrorsSinceLastLog_ = 0;
+    transferBlocksSinceLastLog_ = 0;
+    transferGapUsSinceLastLog_ = 0;
+    transferGapMaxUsSinceLastLog_ = 0;
+    transferGapsOver1p5xSinceLastLog_ = 0;
+    transferGapsOver2xSinceLastLog_ = 0;
+    transferReadUsSinceLastLog_ = 0;
+    transferReadMaxUsSinceLastLog_ = 0;
+    transferWriteUsSinceLastLog_ = 0;
+    transferWriteMaxUsSinceLastLog_ = 0;
+    transferBlockUsSinceLastLog_ = 0;
+    transferBlockMaxUsSinceLastLog_ = 0;
+    lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
 }
 
@@ -600,15 +625,19 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         return ESP_ERR_INVALID_STATE;
     }
 
+    const std::int64_t blockStartUs = esp_timer_get_time();
     std::size_t bytesRead = 0;
     const std::size_t rxSampleBytes = transportSampleBytes(rxWireFormat_);
     const std::size_t txSampleBytes = transportSampleBytes(txWireFormat_);
     const std::size_t rxBlockBytes = rxTransferBlockBytes();
+    const std::int64_t readStartUs = blockStartUs;
     const esp_err_t readErr = i2s_channel_read(rxHandle_,
                                                transferBuffer_.data(),
                                                rxBlockBytes,
                                                &bytesRead,
                                                config::kAudioTransferTimeoutMs);
+    const std::uint32_t readElapsedUs =
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0, esp_timer_get_time() - readStartUs));
     if (readErr != ESP_OK) {
         if (readErr == ESP_ERR_TIMEOUT) {
             rxReadTimeoutsSinceLastLog_ += 1;
@@ -675,9 +704,37 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead, rxSampleBytes);
     }
 
+    const std::int64_t writeStartUs = esp_timer_get_time();
     const esp_err_t writeErr = writeTxBlock(txBytes, txBytesToWrite, nullptr, kUnityGainQ16, nullptr);
+    const std::uint32_t writeElapsedUs =
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0, esp_timer_get_time() - writeStartUs));
     if (writeErr == ESP_OK && bytesTransferred != nullptr) {
         *bytesTransferred = bytesRead;
+    }
+    if (writeErr == ESP_OK) {
+        const std::uint32_t blockElapsedUs =
+            static_cast<std::uint32_t>(std::max<std::int64_t>(0, esp_timer_get_time() - blockStartUs));
+        const std::uint32_t expectedBlockUs = expectedTransferBlockUs();
+        transferBlocksSinceLastLog_ += 1;
+        transferReadUsSinceLastLog_ += readElapsedUs;
+        transferReadMaxUsSinceLastLog_ = std::max(transferReadMaxUsSinceLastLog_, readElapsedUs);
+        transferWriteUsSinceLastLog_ += writeElapsedUs;
+        transferWriteMaxUsSinceLastLog_ = std::max(transferWriteMaxUsSinceLastLog_, writeElapsedUs);
+        transferBlockUsSinceLastLog_ += blockElapsedUs;
+        transferBlockMaxUsSinceLastLog_ = std::max(transferBlockMaxUsSinceLastLog_, blockElapsedUs);
+        if (lastSuccessfulTransferStartUs_ != 0) {
+            const std::uint32_t gapUs = static_cast<std::uint32_t>(
+                std::max<std::int64_t>(0, blockStartUs - static_cast<std::int64_t>(lastSuccessfulTransferStartUs_)));
+            transferGapUsSinceLastLog_ += gapUs;
+            transferGapMaxUsSinceLastLog_ = std::max(transferGapMaxUsSinceLastLog_, gapUs);
+            if (expectedBlockUs > 0 && gapUs >= ((expectedBlockUs * 3U) / 2U)) {
+                transferGapsOver1p5xSinceLastLog_ += 1;
+            }
+            if (expectedBlockUs > 0 && gapUs >= (expectedBlockUs * 2U)) {
+                transferGapsOver2xSinceLastLog_ += 1;
+            }
+        }
+        lastSuccessfulTransferStartUs_ = static_cast<std::uint64_t>(blockStartUs);
     }
     maybeLogTransferDiagnostics();
     return writeErr;
@@ -782,6 +839,18 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     const uint32_t txZeroProgressTimeouts = txZeroProgressTimeoutsSinceLastLog_;
     const uint32_t txZeroByteWrites = txZeroByteWritesSinceLastLog_;
     const uint32_t txWriteErrors = txWriteErrorsSinceLastLog_;
+    const uint32_t transferBlocks = transferBlocksSinceLastLog_;
+    const uint64_t transferGapUs = transferGapUsSinceLastLog_;
+    const uint32_t transferGapMaxUs = transferGapMaxUsSinceLastLog_;
+    const uint32_t transferGapsOver1p5x = transferGapsOver1p5xSinceLastLog_;
+    const uint32_t transferGapsOver2x = transferGapsOver2xSinceLastLog_;
+    const uint64_t transferReadUs = transferReadUsSinceLastLog_;
+    const uint32_t transferReadMaxUs = transferReadMaxUsSinceLastLog_;
+    const uint64_t transferWriteUs = transferWriteUsSinceLastLog_;
+    const uint32_t transferWriteMaxUs = transferWriteMaxUsSinceLastLog_;
+    const uint64_t transferBlockUs = transferBlockUsSinceLastLog_;
+    const uint32_t transferBlockMaxUs = transferBlockMaxUsSinceLastLog_;
+    const uint32_t expectedBlockUs = expectedTransferBlockUs();
 
     rxReadTimeoutsSinceLastLog_ = 0;
     rxZeroByteReadsSinceLastLog_ = 0;
@@ -789,7 +858,58 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     txZeroProgressTimeoutsSinceLastLog_ = 0;
     txZeroByteWritesSinceLastLog_ = 0;
     txWriteErrorsSinceLastLog_ = 0;
+    transferBlocksSinceLastLog_ = 0;
+    transferGapUsSinceLastLog_ = 0;
+    transferGapMaxUsSinceLastLog_ = 0;
+    transferGapsOver1p5xSinceLastLog_ = 0;
+    transferGapsOver2xSinceLastLog_ = 0;
+    transferReadUsSinceLastLog_ = 0;
+    transferReadMaxUsSinceLastLog_ = 0;
+    transferWriteUsSinceLastLog_ = 0;
+    transferWriteMaxUsSinceLastLog_ = 0;
+    transferBlockUsSinceLastLog_ = 0;
+    transferBlockMaxUsSinceLastLog_ = 0;
     lastTransferDiagLogMs_ = nowMs;
+
+    if (transferBlocks > 0) {
+        const uint32_t transferGaps = transferBlocks > 1U ? (transferBlocks - 1U) : 0U;
+        const uint32_t avgGapUs =
+            transferGaps == 0U ? 0U : static_cast<uint32_t>(transferGapUs / static_cast<uint64_t>(transferGaps));
+        const uint32_t avgReadUs =
+            static_cast<uint32_t>(transferReadUs / static_cast<uint64_t>(transferBlocks));
+        const uint32_t avgWriteUs =
+            static_cast<uint32_t>(transferWriteUs / static_cast<uint64_t>(transferBlocks));
+        const uint32_t avgBlockUs =
+            static_cast<uint32_t>(transferBlockUs / static_cast<uint64_t>(transferBlocks));
+        ESP_LOGI(TAG,
+                 "I2S transfer timing over last 5 s: blocks=%" PRIu32
+                 " exp=%" PRIu32 ".%01" PRIu32 " ms gap_avg=%" PRIu32 ".%01" PRIu32
+                 " gap_max=%" PRIu32 ".%01" PRIu32 " >1.5x=%" PRIu32 " >2x=%" PRIu32
+                 " read_avg=%" PRIu32 ".%01" PRIu32 " read_max=%" PRIu32 ".%01" PRIu32
+                 " write_avg=%" PRIu32 ".%01" PRIu32 " write_max=%" PRIu32 ".%01" PRIu32
+                 " block_avg=%" PRIu32 ".%01" PRIu32 " block_max=%" PRIu32 ".%01" PRIu32,
+                 transferBlocks,
+                 expectedBlockUs / 1000U,
+                 (expectedBlockUs % 1000U) / 100U,
+                 avgGapUs / 1000U,
+                 (avgGapUs % 1000U) / 100U,
+                 transferGapMaxUs / 1000U,
+                 (transferGapMaxUs % 1000U) / 100U,
+                 transferGapsOver1p5x,
+                 transferGapsOver2x,
+                 avgReadUs / 1000U,
+                 (avgReadUs % 1000U) / 100U,
+                 transferReadMaxUs / 1000U,
+                 (transferReadMaxUs % 1000U) / 100U,
+                 avgWriteUs / 1000U,
+                 (avgWriteUs % 1000U) / 100U,
+                 transferWriteMaxUs / 1000U,
+                 (transferWriteMaxUs % 1000U) / 100U,
+                 avgBlockUs / 1000U,
+                 (avgBlockUs % 1000U) / 100U,
+                 transferBlockMaxUs / 1000U,
+                 (transferBlockMaxUs % 1000U) / 100U);
+    }
 
     if (rxReadTimeouts == 0 && rxZeroByteReads == 0 && txPartialTimeouts == 0 && txZeroProgressTimeouts == 0 &&
         txZeroByteWrites == 0 && txWriteErrors == 0) {
@@ -806,6 +926,23 @@ void AudioI2s::maybeLogTransferDiagnostics() {
              txZeroProgressTimeouts,
              txZeroByteWrites,
              txWriteErrors);
+}
+
+std::uint32_t AudioI2s::expectedTransferBlockUs() const {
+    const std::size_t sampleBytes = transportSampleBytes(rxWireFormat_);
+    const std::size_t frameBytes = config::kAudioChannelCount * sampleBytes;
+    if (sampleRateHz_ == 0 || frameBytes == 0) {
+        return 0;
+    }
+
+    const std::size_t frameCount = rxTransferBlockBytes() / frameBytes;
+    if (frameCount == 0) {
+        return 0;
+    }
+
+    return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(frameCount) * 1000000ULL) +
+                                       (static_cast<std::uint64_t>(sampleRateHz_) / 2ULL)) /
+                                      static_cast<std::uint64_t>(sampleRateHz_));
 }
 
 esp_err_t AudioI2s::ensureChannelsReady() {

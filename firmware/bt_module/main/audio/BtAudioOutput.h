@@ -61,9 +61,12 @@ private:
     std::size_t recoveredPartialTimeoutsSinceLastLog_ {0};
     std::size_t recoveredZeroProgressTimeoutsSinceLastLog_ {0};
     TickType_t lastRecoveredLogTick_ {0};
+    bool startupPrefetchComplete_ {false};
     bool txStallRecoveryPending_ {false};
     std::uint8_t* ringBuffer_ {nullptr};
     std::size_t ringBufferCapacity_ {0};
+    std::uint8_t* packChunk_ {nullptr};
+    std::size_t packChunkCapacity_ {0};
     std::uint8_t* writeChunk_ {nullptr};
     std::size_t writeChunkCapacity_ {0};
 };
