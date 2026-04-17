@@ -26,6 +26,14 @@ constexpr uint16_t kAlignmentProbeMostlyEvenPermille = 950;
 constexpr std::size_t kSlotMisalignMinNonZeroLsbWords = 8;
 constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
 
+enum class StereoDiagnosticMode : std::uint8_t {
+    Off = 0,
+    MirrorLeftToBoth,
+    MirrorRightToBoth,
+};
+
+constexpr StereoDiagnosticMode kStereoDiagnosticMode = StereoDiagnosticMode::Off;
+
 static_assert(config::kAudioSampleBits == 24U, "AudioI2s expects 24-bit valid audio samples");
 static_assert(config::kAudioTransportBits == 32U, "AudioI2s transport expects 32-bit slot-aligned words");
 
@@ -57,6 +65,18 @@ std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std:
     return static_cast<std::int32_t>(rawWord) >> 8;
 }
 
+const char* stereoDiagnosticModeText(const StereoDiagnosticMode mode) {
+    switch (mode) {
+        case StereoDiagnosticMode::MirrorLeftToBoth:
+            return "mirror-left-to-both";
+        case StereoDiagnosticMode::MirrorRightToBoth:
+            return "mirror-right-to-both";
+        case StereoDiagnosticMode::Off:
+        default:
+            return "off";
+    }
+}
+
 void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24, const std::size_t sampleBytes) {
     if (sampleBytes == 2) {
         const std::int16_t sample16 = static_cast<std::int16_t>(sample24 >> 8);
@@ -78,6 +98,27 @@ std::uint16_t magnitudeToPermille(std::uint32_t magnitude) {
         magnitude = kAudioFullScale24;
     }
     return static_cast<std::uint16_t>((magnitude * 1000U + (kAudioFullScale24 / 2U)) / kAudioFullScale24);
+}
+
+std::array<std::uint16_t, config::kAudioChannelCount> measureChannelPeaksPermille(const std::uint8_t* const bytes,
+                                                                                   const std::size_t frameCount,
+                                                                                   const std::size_t sampleBytes) {
+    std::array<std::uint32_t, config::kAudioChannelCount> peakMagnitudes {};
+    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+            const std::size_t offset =
+                ((frameIndex * config::kAudioChannelCount) + channelIndex) * sampleBytes;
+            const std::uint32_t magnitude =
+                absoluteSampleMagnitude(unpackTransportSample24(bytes + offset, sampleBytes));
+            peakMagnitudes[channelIndex] = std::max(peakMagnitudes[channelIndex], magnitude);
+        }
+    }
+
+    std::array<std::uint16_t, config::kAudioChannelCount> peaks {};
+    for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+        peaks[channelIndex] = magnitudeToPermille(peakMagnitudes[channelIndex]);
+    }
+    return peaks;
 }
 
 std::int32_t applyGainQ16ToSample24(const std::int32_t sample24, const std::uint32_t gainQ16, bool* const clipped) {
@@ -510,6 +551,7 @@ bool AudioI2s::start() {
     transferBlockMaxUsSinceLastLog_ = 0;
     lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
+    lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
     ESP_LOGI(TAG,
              "Started I2S audio path: %u Hz stereo, RX %u-bit in %u-bit slots, TX %u-bit in %u-bit slots, RX DIN=%d, DMA %ux%u frames (RX=%u bytes TX=%u bytes)",
              sampleRateHz_,
@@ -522,6 +564,11 @@ bool AudioI2s::start() {
              config::kAudioDmaFrameCount,
              static_cast<unsigned>(rxTransferBlockBytes() * config::kAudioDmaDescriptorCount),
              static_cast<unsigned>(txTransferBlockBytes() * config::kAudioDmaDescriptorCount));
+    if (kStereoDiagnosticMode != StereoDiagnosticMode::Off) {
+        ESP_LOGW(TAG,
+                 "Stereo diagnostic mode is ENABLED on controller TX: %s",
+                 stereoDiagnosticModeText(kStereoDiagnosticMode));
+    }
     return true;
 }
 
@@ -562,6 +609,7 @@ void AudioI2s::stop() {
     transferBlockMaxUsSinceLastLog_ = 0;
     lastSuccessfulTransferStartUs_ = 0;
     lastTransferDiagLogMs_ = 0;
+    lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
 }
 
 bool AudioI2s::isRunning() const {
@@ -604,6 +652,10 @@ void AudioI2s::logCurrentRxDiagnostic(const char* const label) const {
                       transferBuffer_.data(),
                       rxTransferBlockBytes(),
                       transportSampleBytes(rxWireFormat_));
+}
+
+StereoPeakSnapshot AudioI2s::lastStereoPeakSnapshot() const {
+    return lastStereoPeakSnapshot_;
 }
 
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
@@ -672,26 +724,44 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
 
     const std::size_t frameCount = bytesRead / (config::kAudioChannelCount * rxSampleBytes);
     const std::size_t txBytesToWrite = frameCount * config::kAudioChannelCount * txSampleBytes;
+    lastStereoPeakSnapshot_.rxPeakPermille =
+        measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
-    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 || rxWireFormat_ != txWireFormat_) {
+    if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 ||
+        rxWireFormat_ != txWireFormat_ || kStereoDiagnosticMode != StereoDiagnosticMode::Off) {
         std::uint32_t correctedPeakSample = 0;
         bool clipped = false;
         const std::size_t sourceSampleBytes = txOverrideBytes != nullptr ? txSampleBytes : rxSampleBytes;
-        const std::size_t sampleCount = frameCount * config::kAudioChannelCount;
-        for (std::size_t index = 0; index < sampleCount; ++index) {
-            const std::size_t sourceOffset = index * sourceSampleBytes;
-            std::int32_t sample24 = unpackTransportSample24(txBytes + sourceOffset, sourceSampleBytes);
-            if (rxShiftRightBits_ != 0) {
-                sample24 >>= rxShiftRightBits_;
+        for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+            std::int32_t frameSamples[config::kAudioChannelCount] {};
+            for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+                const std::size_t sourceOffset =
+                    ((frameIndex * config::kAudioChannelCount) + channelIndex) * sourceSampleBytes;
+                frameSamples[channelIndex] = unpackTransportSample24(txBytes + sourceOffset, sourceSampleBytes);
+                if (rxShiftRightBits_ != 0) {
+                    frameSamples[channelIndex] >>= rxShiftRightBits_;
+                }
             }
-            const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
-            if (magnitude > correctedPeakSample) {
-                correctedPeakSample = magnitude;
+
+            if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorLeftToBoth) {
+                frameSamples[1] = frameSamples[0];
+            } else if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorRightToBoth) {
+                frameSamples[0] = frameSamples[1];
             }
-            if (txGainQ16 != kUnityGainQ16) {
-                sample24 = applyGainQ16ToSample24(sample24, txGainQ16, &clipped);
+
+            for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
+                std::int32_t sample24 = frameSamples[channelIndex];
+                const std::uint32_t magnitude = absoluteSampleMagnitude(sample24);
+                if (magnitude > correctedPeakSample) {
+                    correctedPeakSample = magnitude;
+                }
+                if (txGainQ16 != kUnityGainQ16) {
+                    sample24 = applyGainQ16ToSample24(sample24, txGainQ16, &clipped);
+                }
+                const std::size_t packedOffset =
+                    ((frameIndex * config::kAudioChannelCount) + channelIndex) * txSampleBytes;
+                packTransportSample24(txBuffer_.data() + packedOffset, sample24, txSampleBytes);
             }
-            packTransportSample24(txBuffer_.data() + (index * txSampleBytes), sample24, txSampleBytes);
         }
         txBytes = txBuffer_.data();
         if (rxPeakPermille != nullptr) {
@@ -784,6 +854,7 @@ esp_err_t AudioI2s::writeTxBlock(const std::uint8_t* const txBytes,
     }
 
     std::size_t totalBytesWritten = 0;
+    const std::size_t txFrameBytes = config::kAudioChannelCount * transportSampleBytes(txWireFormat_);
     while (totalBytesWritten < bytesToWrite) {
         std::size_t bytesWritten = 0;
         const esp_err_t writeErr = i2s_channel_write(txHandle_,
@@ -792,7 +863,16 @@ esp_err_t AudioI2s::writeTxBlock(const std::uint8_t* const txBytes,
                                                      &bytesWritten,
                                                      config::kAudioTransferTimeoutMs);
         if (bytesWritten > 0) {
-            totalBytesWritten += bytesWritten;
+            std::size_t alignedBytesWritten = bytesWritten;
+            if (txFrameBytes > 0) {
+                const std::size_t misalignedBytes = bytesWritten % txFrameBytes;
+                if (misalignedBytes != 0) {
+                    alignedBytesWritten =
+                        std::min(bytesToWrite - totalBytesWritten, bytesWritten + (txFrameBytes - misalignedBytes));
+                    txMisalignedWritesSinceLastLog_ += 1;
+                }
+            }
+            totalBytesWritten += alignedBytesWritten;
         }
         if (totalBytesWritten >= bytesToWrite) {
             break;
@@ -839,6 +919,7 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     const uint32_t txZeroProgressTimeouts = txZeroProgressTimeoutsSinceLastLog_;
     const uint32_t txZeroByteWrites = txZeroByteWritesSinceLastLog_;
     const uint32_t txWriteErrors = txWriteErrorsSinceLastLog_;
+    const uint32_t txMisalignedWrites = txMisalignedWritesSinceLastLog_;
     const uint32_t transferBlocks = transferBlocksSinceLastLog_;
     const uint64_t transferGapUs = transferGapUsSinceLastLog_;
     const uint32_t transferGapMaxUs = transferGapMaxUsSinceLastLog_;
@@ -858,6 +939,7 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     txZeroProgressTimeoutsSinceLastLog_ = 0;
     txZeroByteWritesSinceLastLog_ = 0;
     txWriteErrorsSinceLastLog_ = 0;
+    txMisalignedWritesSinceLastLog_ = 0;
     transferBlocksSinceLastLog_ = 0;
     transferGapUsSinceLastLog_ = 0;
     transferGapMaxUsSinceLastLog_ = 0;
@@ -912,20 +994,21 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     }
 
     if (rxReadTimeouts == 0 && rxZeroByteReads == 0 && txPartialTimeouts == 0 && txZeroProgressTimeouts == 0 &&
-        txZeroByteWrites == 0 && txWriteErrors == 0) {
+        txZeroByteWrites == 0 && txWriteErrors == 0 && txMisalignedWrites == 0) {
         return;
     }
 
     ESP_LOGI(TAG,
-             "I2S transfer stalls over last 5 s: rx_timeout=%" PRIu32 " rx_zero=%" PRIu32
+              "I2S transfer stalls over last 5 s: rx_timeout=%" PRIu32 " rx_zero=%" PRIu32
              " tx_partial=%" PRIu32 " tx_zero=%" PRIu32 " tx_zero_write=%" PRIu32
-             " tx_err=%" PRIu32,
+             " tx_err=%" PRIu32 " tx_misalign=%" PRIu32,
              rxReadTimeouts,
              rxZeroByteReads,
              txPartialTimeouts,
              txZeroProgressTimeouts,
              txZeroByteWrites,
-             txWriteErrors);
+             txWriteErrors,
+             txMisalignedWrites);
 }
 
 std::uint32_t AudioI2s::expectedTransferBlockUs() const {

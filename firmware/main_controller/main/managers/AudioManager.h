@@ -63,6 +63,7 @@ private:
     uint32_t clipWarningBlocksRemaining_ {0};
     uint32_t clipEventCount_ {0};
     bool actualClipActive_ {false};
+    uint32_t lastBtClipDiagLogMs_ {0};
     uint32_t rxTimeoutCount_ {0};
     uint32_t lastDebugLogMs_ {0};
     uint32_t startupPrimeBlocksRemaining_ {0};

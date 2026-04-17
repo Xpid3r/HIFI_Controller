@@ -13,6 +13,7 @@ constexpr uart_port_t kBtLinkUartPort = UART_NUM_1;
 constexpr int kBtLinkBaudRate = 115200;
 constexpr TickType_t kHeartbeatIntervalTicks = pdMS_TO_TICKS(1000);
 constexpr TickType_t kHeartbeatTimeoutTicks = pdMS_TO_TICKS(4000);
+constexpr TickType_t kHeartbeatDropTicks = pdMS_TO_TICKS(12000);
 constexpr std::size_t kRxChunkBytes = 64;
 }  // namespace
 
@@ -87,6 +88,7 @@ void BtLinkManager::setPowered(const bool powered) {
         clearMetadata();
         lastRxTick_ = 0;
         lastTxTick_ = 0;
+        heartbeatOverdue_ = false;
         (void)uart_flush_input(kBtLinkUartPort);
         ESP_LOGI(TAG, "BT sidecar power is OFF");
         return;
@@ -99,6 +101,7 @@ void BtLinkManager::setPowered(const bool powered) {
     clearMetadata();
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
+    heartbeatOverdue_ = false;
     helloSent_ = false;
     modeSyncPending_ = true;
     (void)uart_flush_input(kBtLinkUartPort);
@@ -152,9 +155,22 @@ void BtLinkManager::poll() {
         }
     }
 
-    if (linkOnline_ && (now - lastRxTick_) >= kHeartbeatTimeoutTicks) {
-        ESP_LOGW(TAG, "BT sidecar heartbeat timed out");
-        updateLinkStatus(false, remoteState_, 0);
+    if (linkOnline_) {
+        const TickType_t rxAge = now - lastRxTick_;
+        if (rxAge >= kHeartbeatTimeoutTicks) {
+            if (!heartbeatOverdue_) {
+                heartbeatOverdue_ = true;
+                ESP_LOGW(TAG,
+                         "BT sidecar heartbeat overdue (%lu ms); holding the current audio route while the control link recovers",
+                         static_cast<unsigned long>(pdTICKS_TO_MS(rxAge)));
+            }
+
+            if (rxAge >= kHeartbeatDropTicks) {
+                heartbeatOverdue_ = false;
+                ESP_LOGW(TAG, "BT sidecar heartbeat timed out");
+                updateLinkStatus(false, remoteState_, 0);
+            }
+        }
     }
 
     if ((now - lastLogTick_) >= pdMS_TO_TICKS(5000)) {
@@ -223,6 +239,10 @@ void BtLinkManager::processRxBuffer() {
 
 void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
     lastRxTick_ = xTaskGetTickCount();
+    if (heartbeatOverdue_) {
+        heartbeatOverdue_ = false;
+        ESP_LOGI(TAG, "BT sidecar heartbeat recovered");
+    }
 
     switch (packet.header.type) {
         case bt_protocol::MessageType::Hello: {

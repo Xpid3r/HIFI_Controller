@@ -18,6 +18,10 @@ enum class AudioWireFormat : std::uint8_t {
     Slot16In32,
 };
 
+struct StereoPeakSnapshot {
+    std::array<std::uint16_t, config::kAudioChannelCount> rxPeakPermille {};
+};
+
 class AudioI2s {
 public:
     bool setRxDinPin(gpio_num_t rxDinPin);
@@ -37,6 +41,7 @@ public:
     void clearStartupSlotMisaligned();
     void applyStartupShiftFallback();
     void logCurrentRxDiagnostic(const char* label) const;
+    [[nodiscard]] StereoPeakSnapshot lastStereoPeakSnapshot() const;
     esp_err_t writeTxBlock(const std::uint8_t* txBytes,
                            std::size_t bytesToWrite,
                            std::uint16_t* sourcePeakPermille = nullptr,
@@ -75,6 +80,7 @@ private:
     uint32_t txZeroProgressTimeoutsSinceLastLog_ {0};
     uint32_t txZeroByteWritesSinceLastLog_ {0};
     uint32_t txWriteErrorsSinceLastLog_ {0};
+    uint32_t txMisalignedWritesSinceLastLog_ {0};
     uint32_t transferBlocksSinceLastLog_ {0};
     uint64_t transferGapUsSinceLastLog_ {0};
     uint32_t transferGapMaxUsSinceLastLog_ {0};
@@ -88,6 +94,7 @@ private:
     uint32_t transferBlockMaxUsSinceLastLog_ {0};
     uint64_t lastSuccessfulTransferStartUs_ {0};
     uint32_t lastTransferDiagLogMs_ {0};
+    StereoPeakSnapshot lastStereoPeakSnapshot_ {};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};
     std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};
     AudioWireFormat rxWireFormat_ {AudioWireFormat::Slot24In32};

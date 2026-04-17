@@ -17,6 +17,7 @@ constexpr std::int32_t kAudioFullScale24 = 0x7FFFFF;
 constexpr std::uint32_t kUnityGainQ16 = 1U << 16;
 constexpr std::size_t kTransportSampleBytes = config::kAudioSampleBytes;
 constexpr std::size_t kTransportFrameBytes = config::kAudioChannelCount * kTransportSampleBytes;
+constexpr uint32_t kBtClipDiagnosticLogPeriodMs = 1000;
 constexpr uint32_t kAudioTestToneFrames =
     (config::kAudioSampleRateHz * config::kAudioTestToneDurationMs) / 1000U;
 constexpr float kAudioTestTonePhaseStep =
@@ -97,6 +98,7 @@ void AudioManager::armStartupPrimeLocked() {
 void AudioManager::clearRuntimeStateLocked() {
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
+    lastBtClipDiagLogMs_ = 0;
     clipWarningBlocksRemaining_ = 0;
     actualClipActive_ = false;
     startupPrimeBlocksRemaining_ = 0;
@@ -153,6 +155,7 @@ bool AudioManager::init() {
     workingBufferBytes_ = config::kAudioTransferBlockBytes;
     rxTimeoutCount_ = 0;
     lastDebugLogMs_ = 0;
+    lastBtClipDiagLogMs_ = 0;
     clipWarningBlocksRemaining_ = 0;
     clipEventCount_ = 0;
     actualClipActive_ = false;
@@ -509,6 +512,21 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
         shouldRunPassthrough && (blockPeakPermille >= config::kAudioClipInputThresholdPermille || txClipped);
     if (actualClipDetected && !actualClipActive_) {
         clipEventCount_ += 1;
+        if (activeSource_ == AudioSource::Bluetooth) {
+            const uint32_t nowMs = esp_log_timestamp();
+            if ((nowMs - lastBtClipDiagLogMs_) >= kBtClipDiagnosticLogPeriodMs || lastBtClipDiagLogMs_ == 0) {
+                const auto stereoPeaks = lineI2s_.lastStereoPeakSnapshot();
+                ESP_LOGW(TAG,
+                         "BT clip event: peak=%u%% L=%u%% R=%u%% tx_clip=%d vol=%.1f dB",
+                         static_cast<unsigned>((blockPeakPermille + 5U) / 10U),
+                         static_cast<unsigned>((stereoPeaks.rxPeakPermille[0] + 5U) / 10U),
+                         static_cast<unsigned>((stereoPeaks.rxPeakPermille[1] + 5U) / 10U),
+                         txClipped ? 1 : 0,
+                         static_cast<double>(volumeDb_));
+                lineI2s_.logCurrentRxDiagnostic("BT clip RX slot diag");
+                lastBtClipDiagLogMs_ = nowMs;
+            }
+        }
     }
     actualClipActive_ = actualClipDetected;
 

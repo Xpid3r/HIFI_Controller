@@ -555,8 +555,10 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
             break;
         }
 
-        case ESP_A2D_AUDIO_STATE_EVT:
+        case ESP_A2D_AUDIO_STATE_EVT: {
+            bool restartingStream = false;
             portENTER_CRITICAL(&lock_);
+            restartingStream = !audioStreaming_ && (param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
             audioStreaming_ = (param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
             if (audioStreaming_) {
                 playbackState_ = bt_protocol::BtPlaybackState::Playing;
@@ -572,7 +574,11 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      "A2DP audio -> %u from %s",
                      static_cast<unsigned>(param->audio_stat.state),
                      formatBdAddr(param->audio_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
+            if (restartingStream) {
+                audioOutput_.restartStream();
+            }
             break;
+        }
 
         case ESP_A2D_AUDIO_CFG_EVT: {
             std::uint16_t sampleRateHz = 0;

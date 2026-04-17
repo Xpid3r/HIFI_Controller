@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -16,6 +17,7 @@ public:
     void setSampleRateHz(std::uint32_t sampleRateHz);
     [[nodiscard]] std::uint32_t sampleRateHz() const;
     void clearBufferedAudio();
+    void restartStream();
     void queuePcmFrames(const std::uint8_t* data, std::size_t sizeBytes);
 
 private:
@@ -69,4 +71,6 @@ private:
     std::size_t packChunkCapacity_ {0};
     std::uint8_t* writeChunk_ {nullptr};
     std::size_t writeChunkCapacity_ {0};
+    std::array<std::uint8_t, 4> sourceFrameCarry_ {};
+    std::size_t sourceFrameCarryBytes_ {0};
 };

@@ -49,6 +49,7 @@ private:
     TickType_t lastRxTick_ {0};
     TickType_t lastTxTick_ {0};
     TickType_t lastLogTick_ {0};
+    bool heartbeatOverdue_ {false};
     std::array<std::uint8_t, bt_protocol::kMaxPacketBytes * 4U> rxBuffer_ {};
     std::size_t rxBufferLength_ {0};
 };
