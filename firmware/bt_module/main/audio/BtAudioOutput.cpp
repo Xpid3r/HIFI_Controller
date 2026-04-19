@@ -9,6 +9,7 @@
 #include "board/board_pins.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "soc/soc_caps.h"
 
@@ -27,7 +28,6 @@ constexpr std::size_t kPrefetchBytes = 40U * 1024U;
 constexpr std::size_t kStartupPrefetchBytes = 56U * 1024U;
 constexpr std::size_t kI2sDmaDescriptorCount = 8;
 constexpr std::size_t kI2sDmaFrameCount = 511;
-constexpr std::uint32_t kI2sSlaveBclkDiv = 12;
 constexpr std::uint32_t kI2sWriteTimeoutMs = 250U;
 constexpr std::uint32_t kI2sWriteTimeoutRetries = 1;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
@@ -363,7 +363,7 @@ void BtAudioOutput::setDiagnosticToneMode(const DiagnosticToneMode mode) {
     diagnosticTonePhaseRad_ = 0.0;
     portEXIT_CRITICAL(&lock_);
 
-    if (changed) {
+    if (changed && mode != DiagnosticToneMode::Off) {
         ESP_LOGW(TAG, "BT direct diagnostic tone mode -> %s", diagnosticToneModeText(mode));
     }
     if (enabled_ && diagnosticToneStreaming_ && mode != DiagnosticToneMode::Off) {
@@ -383,7 +383,7 @@ void BtAudioOutput::setDiagnosticToneStreaming(const bool streaming) {
     startMs = diagnosticToneStreamStartMs_;
     portEXIT_CRITICAL(&lock_);
 
-    if (changed) {
+    if (changed && diagnosticToneMode_ != DiagnosticToneMode::Off) {
         ESP_LOGW(TAG,
                  "BT direct diagnostic tone streaming -> %s%s",
                  streaming ? "on" : "off",
@@ -621,8 +621,6 @@ void BtAudioOutput::writerTask() {
                 if (pendingBytes == 0) {
                     break;
                 }
-                inspectTransportFrames(writeChunk_, pendingBytes);
-
                 std::size_t pendingOffset = 0;
                 std::size_t remainingBytes = pendingBytes;
                 while (enabled_ && diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_ &&
@@ -681,8 +679,6 @@ void BtAudioOutput::writerTask() {
             if (pendingBytes == 0) {
                 break;
             }
-            inspectTransportFrames(writeChunk_, pendingBytes);
-
             std::uint32_t consecutiveTimeouts = 0;
             bool waitForRefill = false;
             while (enabled_ && pendingBytes > 0) {
@@ -796,7 +792,6 @@ bool BtAudioOutput::ensureChannelReady() {
     // here gives the TX DMA more breathing room.
     standardConfig.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
 #endif
-    standardConfig.clk_cfg.bclk_div = kI2sSlaveBclkDiv;
     standardConfig.slot_cfg =
         I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
     standardConfig.gpio_cfg.mclk = I2S_GPIO_UNUSED;
@@ -1033,7 +1028,6 @@ std::size_t BtAudioOutput::fillDiagnosticToneBytes(std::uint8_t* const out, cons
             static_cast<std::int16_t>(std::lround(std::sin(phaseRad) * static_cast<double>(kDiagnosticToneAmplitude16)));
         const std::int32_t sample24 = static_cast<std::int32_t>(sample16) << 8;
         const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
-
         phaseRad += phaseStep;
         if (phaseRad >= (2.0 * kPi)) {
             phaseRad = std::fmod(phaseRad, 2.0 * kPi);

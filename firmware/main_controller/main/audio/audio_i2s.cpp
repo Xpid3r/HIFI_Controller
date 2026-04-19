@@ -30,6 +30,7 @@ constexpr uint32_t kTransferDiagLogPeriodMs = 5000;
 // Mitigation only: this suppressor masks rare BT-side transient spikes well enough for
 // listening, but it is not the root-cause fix. Keep it conservative and revisit if the
 // underlying transport/source corruption mechanism is ever identified.
+constexpr bool kEnableBtSpikeSuppressor = false;
 constexpr uint32_t kBtSpikeSuppressPrimeFrames = config::kAudioDmaFrameCount * 2U;
 constexpr uint32_t kBtSpikeRecoveryFrames = 8U;
 constexpr uint32_t kBtSpikeSuppressMagnitudePermille = 350;
@@ -38,6 +39,9 @@ constexpr uint32_t kBtSpikeSuppressDeltaPermille = 220;
 constexpr uint32_t kBtSpikeSuppressEnvelopeRatio = 4;
 constexpr uint32_t kBtSeamArrivalMatchWindowMs = 500U;
 constexpr uint32_t kBtRxUnmatchedCaptureCooldownMs = 5000U;
+constexpr bool kEnableBtRxSuppressCaptureLogs = false;
+constexpr bool kEnableI2sTransferTimingLogs = false;
+constexpr bool kEnableBtSuppressorSummaryLogs = false;
 constexpr std::uint32_t permilleToMagnitude24(const std::uint32_t permille) {
     return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(kAudioFullScale24) * permille) + 500ULL) / 1000ULL);
 }
@@ -713,6 +717,9 @@ bool AudioI2s::start() {
              config::kAudioDmaFrameCount,
              static_cast<unsigned>(rxTransferBlockBytes() * config::kAudioDmaDescriptorCount),
              static_cast<unsigned>(txTransferBlockBytes() * config::kAudioDmaDescriptorCount));
+    ESP_LOGW(TAG,
+             "BT spike suppressor is %s in this build",
+             kEnableBtSpikeSuppressor ? "ENABLED" : "DISABLED");
     return true;
 }
 
@@ -941,7 +948,8 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     lastStereoPeakSnapshot_.rxPeakPermille =
         measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
-    const bool btSpikeSuppressorActive = txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
+    const bool btSpikeSuppressorActive =
+        kEnableBtSpikeSuppressor && txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
     // The BT suppressor is a band-aid on top of the working transport, not the root-cause
     // solution. It only runs on the BT input path and tries to stay as narrow as possible.
     if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 ||
@@ -1089,8 +1097,9 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                             matchedLagMs < btSeamMatchedMinLagMsSinceLastLog_) {
                             btSeamMatchedMinLagMsSinceLastLog_ = matchedLagMs;
                         }
-                    } else if (btRxUnmatchedCaptureLastLogMs_ == 0U ||
-                               (nowMs - btRxUnmatchedCaptureLastLogMs_) >= kBtRxUnmatchedCaptureCooldownMs) {
+                    } else if constexpr (kEnableBtRxSuppressCaptureLogs) {
+                        if (btRxUnmatchedCaptureLastLogMs_ == 0U ||
+                            (nowMs - btRxUnmatchedCaptureLastLogMs_) >= kBtRxUnmatchedCaptureCooldownMs) {
                         std::array<std::array<std::int32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
                             historyFrames {};
                         std::array<std::array<std::uint32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
@@ -1164,6 +1173,7 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                  postCount > 0U ? postWordsBuffer : "<none>");
                         btRxUnmatchedCaptureLastLogMs_ = nowMs;
                         btSuppressorRxCapturesSinceLastLog_ += 1U;
+                    }
                     }
                 }
 
@@ -1413,7 +1423,8 @@ void AudioI2s::maybeLogTransferDiagnostics() {
     btSuppressorRxCapturesSinceLastLog_ = 0;
     lastTransferDiagLogMs_ = nowMs;
 
-    if (transferBlocks > 0) {
+    if constexpr (kEnableI2sTransferTimingLogs) {
+        if (transferBlocks > 0) {
         const uint32_t transferGaps = transferBlocks > 1U ? (transferBlocks - 1U) : 0U;
         const uint32_t avgGapUs =
             transferGaps == 0U ? 0U : static_cast<uint32_t>(transferGapUs / static_cast<uint64_t>(transferGaps));
@@ -1451,9 +1462,11 @@ void AudioI2s::maybeLogTransferDiagnostics() {
                  (avgBlockUs % 1000U) / 100U,
                  transferBlockMaxUs / 1000U,
                  (transferBlockMaxUs % 1000U) / 100U);
+        }
     }
 
-    if (btSpikeSuppressedLeft > 0 || btSpikeSuppressedRight > 0 || btSpikeSuppressedBoth > 0) {
+    if constexpr (kEnableBtSuppressorSummaryLogs) {
+        if (btSpikeSuppressedLeft > 0 || btSpikeSuppressedRight > 0 || btSpikeSuppressedBoth > 0) {
         ESP_LOGI(TAG,
                  "BT spike suppressor over last 5 s: left=%" PRIu32 " right=%" PRIu32
                  " both=%" PRIu32 " max=%u%% match=%" PRIu32 " evt=%" PRIu32 " lag_min=%" PRIu32
@@ -1466,6 +1479,7 @@ void AudioI2s::maybeLogTransferDiagnostics() {
                  btSeamMatchedLastEventId,
                  btSeamMatchedMinLagMs,
                  btSuppressorRxCaptures);
+        }
     }
 
     if (rxReadTimeouts == 0 && rxZeroByteReads == 0 && txPartialTimeouts == 0 && txZeroProgressTimeouts == 0 &&

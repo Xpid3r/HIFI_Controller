@@ -11,6 +11,9 @@
 #include "esp_gap_bt_api.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 class ClassicBtService {
 public:
@@ -28,9 +31,13 @@ public:
 
 private:
     static constexpr std::size_t kPcmCaptureWindowFrames = 8U;
+    static constexpr std::size_t kPcmDeglitchCaptureWindowFrames = 4U;
     static constexpr std::size_t kPcmGapBucketCount = 5U;
     static constexpr std::size_t kPcmLengthBucketCount = 5U;
     static constexpr std::size_t kPcmQuarterBucketCount = 4U;
+    static constexpr std::size_t kPcmWorkSlotCount = 6U;
+    static constexpr std::size_t kPcmWorkSlotBytes = 4096U;
+    static constexpr std::size_t kPcmCallbackSizeTrackCount = 4U;
 
     struct PcmSeamSummary {
         std::uint32_t intervalStartMs {0};
@@ -64,12 +71,58 @@ private:
         std::array<std::uint32_t, 128U> delayedMod128Buckets {};
     };
 
+    struct PcmIntegritySummary {
+        std::uint32_t intervalStartMs {0};
+        std::uint32_t callbackCount {0};
+        std::uint32_t callbackBytes {0};
+        std::uint32_t callbackMinBytes {0};
+        std::uint32_t callbackMaxBytes {0};
+        std::array<std::uint32_t, kPcmCallbackSizeTrackCount> callbackSizeBytes {};
+        std::array<std::uint32_t, kPcmCallbackSizeTrackCount> callbackSizeCounts {};
+        std::uint32_t callbackSizeOverflowCount {0};
+        std::uint32_t fingerprintMismatchCount {0};
+        std::uint32_t queueDepthHighWater {0};
+        std::uint32_t staleGenerationDrops {0};
+        std::uint32_t fullDrops {0};
+        std::uint32_t oversizeDrops {0};
+        std::uint32_t deglitchLeftCount {0};
+        std::uint32_t deglitchRightCount {0};
+        std::uint32_t deglitchBothCount {0};
+        std::uint16_t deglitchMaxPermille {0};
+    };
+
+    struct PcmWorkItem {
+        std::uint32_t sequence {0};
+        std::uint32_t gapMs {0};
+        std::uint32_t timestampMs {0};
+        std::uint32_t generation {0};
+        std::uint32_t lengthBytes {0};
+        std::uint32_t fingerprint {0};
+        std::array<std::uint8_t, kPcmWorkSlotBytes> bytes {};
+    };
+
     static void gapCallback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param);
     static void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     static void a2dpDataCallback(const std::uint8_t* data, std::uint32_t len);
     static void avrcCallback(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param);
+    static void pcmWorkerTaskEntry(void* context);
 
     bool initializeStack();
+    bool initPcmWorker();
+    bool registerRootTestSinkEndpoint();
+    void pcmWorkerTask();
+    void enqueuePcmWork(const std::uint8_t* data,
+                        std::uint32_t len,
+                        std::uint32_t sequence,
+                        std::uint32_t gapMs,
+                        std::uint32_t timestampMs,
+                        std::uint32_t generation);
+    void queueDiagnosticMuteFrames(std::uint32_t len);
+    void applyPcmDeglitch(std::uint8_t* data, std::uint32_t len, std::uint32_t sequence, std::uint32_t timestampMs);
+    void flushPcmWorkQueue();
+    void maybeLogPcmWorkerHealth(std::uint32_t nowMs);
+    void maybeLogPcmIntegritySummary(std::uint32_t nowMs);
+    void logPcmIntegritySummary(const char* reason, std::uint32_t nowMs, bool resetWindow);
     void handleGapEvent(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param);
     void handleA2dpEvent(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     void handlePcmData(const std::uint8_t* data, std::uint32_t len);
@@ -102,6 +155,7 @@ private:
     bool a2dpConnected_ {false};
     bool audioStreaming_ {false};
     bool avrcConnected_ {false};
+    bool rootTestSinkEndpointRegistered_ {false};
     bt_protocol::BtMode requestedMode_ {bt_protocol::BtMode::Idle};
     bt_protocol::BtPlaybackState playbackState_ {bt_protocol::BtPlaybackState::Unknown};
     std::uint16_t sampleRateHz_ {0};
@@ -121,10 +175,31 @@ private:
     std::uint32_t pcmCaptureLastEventMs_ {0};
     std::uint32_t pcmCallbackSequence_ {0};
     std::uint32_t pcmLastCallbackMs_ {0};
+    std::uint32_t pcmWorkGeneration_ {1};
     std::uint32_t nextPcmSeamEventId_ {1};
     bool pcmSeamEventPending_ {false};
     bt_protocol::SeamEventPayload pendingPcmSeamEvent_ {};
     PcmSeamSummary pcmSeamSummary_ {};
+    PcmIntegritySummary pcmIntegritySummary_ {};
+    TaskHandle_t pcmWorkerTaskHandle_ {nullptr};
+    QueueHandle_t pcmWorkFreeQueue_ {nullptr};
+    QueueHandle_t pcmWorkReadyQueue_ {nullptr};
+    SemaphoreHandle_t pcmDiagnosticsMutex_ {nullptr};
+    std::array<PcmWorkItem, kPcmWorkSlotCount> pcmWorkItems_ {};
+    std::uint32_t pcmWorkDroppedSinceLastLog_ {0};
+    std::uint32_t pcmWorkOversizeDropsSinceLastLog_ {0};
+    std::uint32_t pcmWorkLastLogMs_ {0};
+    std::array<std::int32_t, 2> pcmDeglitchLastSample_ {};
+    std::array<std::uint32_t, 2> pcmDeglitchEnvelope_ {};
+    std::array<std::int32_t, 2> pcmDeglitchRecoveryAnchor_ {};
+    std::array<std::uint8_t, 2> pcmDeglitchRecoveryFramesRemaining_ {};
+    std::array<std::uint8_t, 2> pcmDeglitchBurstFramesRemaining_ {};
+    std::uint32_t pcmDeglitchPrimeFramesRemaining_ {0};
+    std::array<std::array<std::int32_t, 2>, kPcmDeglitchCaptureWindowFrames> pcmDeglitchCaptureHistory_ {};
+    std::size_t pcmDeglitchCaptureHistoryIndex_ {0};
+    std::size_t pcmDeglitchCaptureHistoryCount_ {0};
+    std::uint32_t pcmDeglitchLastCaptureMs_ {0};
+    std::array<std::uint8_t, kPcmWorkSlotBytes> pcmMuteBytes_ {};
     BtAudioOutput audioOutput_ {};
 
     static ClassicBtService* instance_;
