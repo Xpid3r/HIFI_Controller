@@ -18,7 +18,7 @@ namespace {
 
 constexpr const char* TAG = "LvglUi";
 
-constexpr std::size_t kDrawBufferLines = 20;
+constexpr std::size_t kDrawBufferLines = 40;
 constexpr int kTickPeriodMs = 5;
 constexpr int kScreenMargin = 10;
 constexpr int kHeaderTop = 8;
@@ -374,12 +374,20 @@ void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t*
     // The ILI9341 SPI transfer expects big-endian RGB565 data.
     lv_draw_sw_rgb565_swap(pixelMap, pixelCount);
 
-    if (!self->display_->drawBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
+    if (!self->display_->queueBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
         lv_display_flush_ready(display);
         return;
     }
+}
+
+bool LvglUi::onDisplayTransferDone(void* const userContext) {
+    auto* display = static_cast<lv_display_t*>(userContext);
+    if (display == nullptr) {
+        return false;
+    }
 
     lv_display_flush_ready(display);
+    return false;
 }
 
 void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
@@ -842,6 +850,7 @@ bool LvglUi::createDisplayDriver() {
     lv_display_set_color_format(lvDisplay_, LV_COLOR_FORMAT_RGB565);
     lv_display_set_user_data(lvDisplay_, this);
     lv_display_set_flush_cb(lvDisplay_, &LvglUi::flushDisplay);
+    display_->setTransferDoneCallback(&LvglUi::onDisplayTransferDone, lvDisplay_);
 
     return true;
 }

@@ -26,10 +26,10 @@ constexpr int kPanelNativeHeight = 320;
 constexpr int kDisplayWidth = board::display::kSwapXY ? kPanelNativeHeight : kPanelNativeWidth;
 constexpr int kDisplayHeight = board::display::kSwapXY ? kPanelNativeWidth : kPanelNativeHeight;
 constexpr int kDisplayMaxTransferLines = 40;
-constexpr unsigned int kDisplayPixelClockHz = 10 * 1000 * 1000;
+constexpr unsigned int kDisplayPixelClockHz = 20 * 1000 * 1000;
 constexpr int kDisplayCommandBits = 8;
 constexpr int kDisplayParameterBits = 8;
-constexpr std::size_t kDisplayTransferQueueDepth = 1;
+constexpr std::size_t kDisplayTransferQueueDepth = 4;
 constexpr TickType_t kTestPatternDelayTicks = pdMS_TO_TICKS(300);
 constexpr lcd_rgb_element_order_t kDisplayColorOrder = LCD_RGB_ELEMENT_ORDER_BGR;
 
@@ -90,6 +90,8 @@ bool Display::init() {
     ioConfig.spi_mode = 0;
     ioConfig.pclk_hz = kDisplayPixelClockHz;
     ioConfig.trans_queue_depth = kDisplayTransferQueueDepth;
+    ioConfig.on_color_trans_done = &Display::onColorTransferDone;
+    ioConfig.user_ctx = this;
     ioConfig.lcd_cmd_bits = kDisplayCommandBits;
     ioConfig.lcd_param_bits = kDisplayParameterBits;
 
@@ -245,6 +247,44 @@ bool Display::runTestPattern() {
 }
 
 bool Display::drawBitmap(const int x1, const int y1, const int x2, const int y2, const void* pixels) {
+    if (!submitBitmap(x1, y1, x2, y2, pixels, false)) {
+        return false;
+    }
+
+    return flushPendingTransfers();
+}
+
+bool Display::queueBitmap(const int x1, const int y1, const int x2, const int y2, const void* pixels) {
+    return submitBitmap(x1, y1, x2, y2, pixels, true);
+}
+
+void Display::setTransferDoneCallback(const TransferDoneCallback callback, void* const userContext) {
+    transferDoneCallback_ = callback;
+    transferDoneUserContext_ = userContext;
+}
+
+bool Display::onColorTransferDone(esp_lcd_panel_io_handle_t /*panelIo*/,
+                                  esp_lcd_panel_io_event_data_t* /*eventData*/,
+                                  void* const userContext) {
+    auto* self = static_cast<Display*>(userContext);
+    if (self == nullptr || !self->asyncTransferPending_) {
+        return false;
+    }
+
+    self->asyncTransferPending_ = false;
+    if (self->transferDoneCallback_ == nullptr) {
+        return false;
+    }
+
+    return self->transferDoneCallback_(self->transferDoneUserContext_);
+}
+
+bool Display::submitBitmap(const int x1,
+                           const int y1,
+                           const int x2,
+                           const int y2,
+                           const void* const pixels,
+                           const bool notifyTransferDone) {
     if (!initialized_) {
         ESP_LOGE(TAG, "drawBitmap called before init");
         return false;
@@ -258,13 +298,15 @@ bool Display::drawBitmap(const int x1, const int y1, const int x2, const int y2,
         return false;
     }
 
+    asyncTransferPending_ = notifyTransferDone;
     const esp_err_t err = esp_lcd_panel_draw_bitmap(panelHandle_, x1, y1, x2, y2, pixels);
     if (err != ESP_OK) {
+        asyncTransferPending_ = false;
         ESP_LOGE(TAG, "esp_lcd_panel_draw_bitmap failed: %s", esp_err_to_name(err));
         return false;
     }
 
-    return flushPendingTransfers();
+    return true;
 }
 
 void* Display::allocateDmaBuffer(const std::size_t bytes) const {

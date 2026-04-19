@@ -26,6 +26,7 @@ private:
     };
 
     static void flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t* pixelMap);
+    static bool onDisplayTransferDone(void* userContext);
     static void readTouch(lv_indev_t* indev, lv_indev_data_t* data);
     static void onSourceButtonClicked(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
