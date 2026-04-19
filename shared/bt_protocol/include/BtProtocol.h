@@ -52,6 +52,11 @@ enum class BtMediaCommand : std::uint8_t {
     Previous,
 };
 
+enum class BtSeamEventSource : std::uint8_t {
+    Unknown = 0,
+    PcmCallback,
+};
+
 enum class MessageType : std::uint8_t {
     Hello = 0,
     Heartbeat,
@@ -60,6 +65,7 @@ enum class MessageType : std::uint8_t {
     Metadata,
     MediaControl,
     Fault,
+    SeamEvent,
 };
 
 enum class StatusFlags : std::uint8_t {
@@ -134,6 +140,21 @@ struct __attribute__((packed)) MediaControlPayload {
     std::uint16_t reserved1 {0};
 };
 
+enum : std::uint8_t {
+    kSeamEventFlagLeft = 1U << 0,
+    kSeamEventFlagRight = 1U << 1,
+    kSeamEventFlagNearEdge = 1U << 2,
+    kSeamEventFlagGapOdd = 1U << 3,
+};
+
+struct __attribute__((packed)) SeamEventPayload {
+    std::uint32_t eventId {0};
+    std::uint32_t timestampMs {0};
+    BtSeamEventSource source {BtSeamEventSource::Unknown};
+    std::uint8_t flags {0};
+    std::uint16_t magnitudePermille {0};
+};
+
 struct DecodedPacket {
     PacketHeader header {};
     const std::uint8_t* payload {nullptr};
@@ -152,6 +173,7 @@ static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
 static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
 static_assert(sizeof(MetadataPayload) == 52, "Unexpected metadata payload size");
 static_assert(sizeof(MediaControlPayload) == 4, "Unexpected media control payload size");
+static_assert(sizeof(SeamEventPayload) == 12, "Unexpected seam-event payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {
     return kHeaderBytes + payloadBytes + kFooterBytes;
@@ -164,6 +186,7 @@ const char* toString(BtMode mode);
 const char* toString(BtState state);
 const char* toString(BtPlaybackState state);
 const char* toString(BtMediaCommand command);
+const char* toString(BtSeamEventSource source);
 std::uint16_t crc16Ccitt(const std::uint8_t* data, std::size_t sizeBytes);
 bool encodePacket(MessageType type,
                   std::uint8_t sequence,

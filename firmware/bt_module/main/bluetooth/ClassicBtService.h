@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include "BtProtocol.h"
@@ -17,6 +18,7 @@ public:
     void poll();
     void setRequestedMode(bt_protocol::BtMode mode);
     bool sendMediaCommand(bt_protocol::BtMediaCommand command);
+    bool takePendingSeamEvent(bt_protocol::SeamEventPayload* payload);
 
     [[nodiscard]] bt_protocol::BtState reportedState(bt_protocol::BtMode requestedMode) const;
     [[nodiscard]] bt_protocol::BtPlaybackState playbackState() const;
@@ -25,6 +27,8 @@ public:
     void fillMetadataPayload(bt_protocol::MetadataPayload* payload) const;
 
 private:
+    static constexpr std::size_t kPcmCaptureWindowFrames = 8U;
+
     static void gapCallback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param);
     static void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     static void a2dpDataCallback(const std::uint8_t* data, std::uint32_t len);
@@ -35,6 +39,11 @@ private:
     void handleA2dpEvent(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     void handlePcmData(const std::uint8_t* data, std::uint32_t len);
     void handleAvrcEvent(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param);
+    void inspectPcmData(const std::uint8_t* data,
+                        std::uint32_t len,
+                        std::uint32_t callbackSequence,
+                        std::uint32_t callbackGapMs);
+    void resetPcmDiagnosticsLocked();
     void applyPendingMode();
     bool applyScanMode(bt_protocol::BtMode mode);
     void requestDisconnectForIdle();
@@ -65,6 +74,19 @@ private:
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> artist_ {};
     std::uint32_t changeRevision_ {0};
     std::uint8_t avrcTransactionLabel_ {0};
+    std::array<std::int32_t, 2> pcmLastSample_ {};
+    std::array<std::int32_t, 2> pcmSeamLastDelta_ {};
+    std::array<std::uint32_t, 2> pcmSeamErrorEnvelope_ {};
+    std::array<std::array<std::int32_t, 2>, kPcmCaptureWindowFrames> pcmCaptureHistory_ {};
+    std::size_t pcmCaptureHistoryIndex_ {0};
+    std::size_t pcmCaptureHistoryCount_ {0};
+    std::uint32_t pcmCapturePrimeFramesRemaining_ {0};
+    std::uint32_t pcmCaptureLastEventMs_ {0};
+    std::uint32_t pcmCallbackSequence_ {0};
+    std::uint32_t pcmLastCallbackMs_ {0};
+    std::uint32_t nextPcmSeamEventId_ {1};
+    bool pcmSeamEventPending_ {false};
+    bt_protocol::SeamEventPayload pendingPcmSeamEvent_ {};
     BtAudioOutput audioOutput_ {};
 
     static ClassicBtService* instance_;

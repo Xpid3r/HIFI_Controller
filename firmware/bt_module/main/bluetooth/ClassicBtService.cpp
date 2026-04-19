@@ -1,6 +1,7 @@
 #include "bluetooth/ClassicBtService.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 
@@ -18,6 +19,15 @@ constexpr const char* kDeviceName = "HIFI Controller";
 constexpr char kFixedPinCode[] = "1234";
 constexpr std::uint8_t kFixedPinLength = 4;
 constexpr std::uint8_t kMetadataAttributeMask = ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST;
+// Root-cause tap: watch decoded PCM exactly as it arrives from the A2DP callback.
+constexpr std::uint32_t kPcmFullScale16 = 0x7FFFU;
+constexpr std::uint32_t kPcmCapturePrimeFrames = 480U;
+constexpr std::uint32_t kPcmCaptureCooldownMs = 5000U;
+constexpr std::uint32_t kPcmCapturePredictionError16 = ((kPcmFullScale16 * 100U) + 500U) / 1000U;
+constexpr std::uint32_t kPcmCaptureDeltaFloor16 = ((kPcmFullScale16 * 70U) + 500U) / 1000U;
+constexpr std::uint32_t kPcmCaptureErrorEnvelopeFloor16 = ((kPcmFullScale16 * 20U) + 500U) / 1000U;
+constexpr std::uint32_t kPcmCaptureErrorEnvelopeRatio = 4U;
+constexpr std::uint32_t kPcmCaptureGapAnomalyMs = 25U;
 
 const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::size_t bufferBytes) {
     if (address == nullptr || buffer == nullptr || bufferBytes < 18U) {
@@ -124,6 +134,84 @@ bool copyMetadataText(const std::uint8_t* source, const int sourceLength, std::a
     *destination = nextValue;
     return true;
 }
+
+std::uint32_t absoluteSampleMagnitude16(const std::int32_t sample) {
+    return sample >= 0 ? static_cast<std::uint32_t>(sample) : static_cast<std::uint32_t>(-sample);
+}
+
+std::uint32_t sampleDeltaMagnitude32(const std::int32_t lhs, const std::int32_t rhs) {
+    const std::int64_t delta = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
+    return static_cast<std::uint32_t>(delta >= 0 ? delta : -delta);
+}
+
+std::uint16_t magnitude16ToPermille(std::uint32_t magnitude) {
+    if (magnitude > kPcmFullScale16) {
+        magnitude = kPcmFullScale16;
+    }
+    return static_cast<std::uint16_t>((magnitude * 1000U + (kPcmFullScale16 / 2U)) / kPcmFullScale16);
+}
+
+const char* suspiciousSideText(const bool left, const bool right) {
+    if (left && right) {
+        return "LR";
+    }
+    if (left) {
+        return "L";
+    }
+    if (right) {
+        return "R";
+    }
+    return "-";
+}
+
+template <std::size_t N>
+void copyRecentStereoHistory(const std::array<std::array<std::int32_t, 2>, N>& history,
+                             const std::size_t nextIndex,
+                             const std::size_t storedCount,
+                             std::array<std::array<std::int32_t, 2>, N>* const out,
+                             std::size_t* const outCount) {
+    if (out == nullptr || outCount == nullptr) {
+        return;
+    }
+
+    const std::size_t snapshotCount = std::min(N, storedCount);
+    *outCount = snapshotCount;
+    if (snapshotCount == 0U) {
+        return;
+    }
+
+    const std::size_t startIndex = (nextIndex + N - snapshotCount) % N;
+    for (std::size_t index = 0; index < snapshotCount; ++index) {
+        (*out)[index] = history[(startIndex + index) % N];
+    }
+}
+
+template <std::size_t N>
+void formatStereoFrameWindow(const std::array<std::array<std::int32_t, 2>, N>& frames,
+                             const std::size_t count,
+                             char* const buffer,
+                             const std::size_t bufferBytes) {
+    if (buffer == nullptr || bufferBytes == 0U) {
+        return;
+    }
+
+    buffer[0] = '\0';
+    std::size_t used = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        const int written =
+            std::snprintf(buffer + used,
+                          bufferBytes - used,
+                          "%s(%ld,%ld)",
+                          index == 0U ? "" : " ",
+                          static_cast<long>(frames[index][0]),
+                          static_cast<long>(frames[index][1]));
+        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
+            buffer[bufferBytes - 1U] = '\0';
+            return;
+        }
+        used += static_cast<std::size_t>(written);
+    }
+}
 }  // namespace
 
 ClassicBtService* ClassicBtService::instance_ = nullptr;
@@ -152,10 +240,19 @@ bool ClassicBtService::init() {
         artist_.fill('\0');
         changeRevision_ = 0;
         avrcTransactionLabel_ = 0;
+        nextPcmSeamEventId_ = 1;
+        pcmSeamEventPending_ = false;
+        pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
+        resetPcmDiagnosticsLocked();
         portEXIT_CRITICAL(&lock_);
     }
 
     instance_ = this;
+#if CONFIG_BTDM_CTRL_MODEM_SLEEP
+    ESP_LOGI(TAG, "BT controller modem sleep is ENABLED");
+#else
+    ESP_LOGW(TAG, "BT controller modem sleep is DISABLED for root-cause hunting");
+#endif
     return initializeStack();
 }
 
@@ -196,6 +293,22 @@ bool ClassicBtService::sendMediaCommand(const bt_protocol::BtMediaCommand comman
 
     ESP_LOGI(TAG, "AVRCP passthrough -> %s", bt_protocol::toString(command));
     return true;
+}
+
+bool ClassicBtService::takePendingSeamEvent(bt_protocol::SeamEventPayload* const payload) {
+    if (payload == nullptr) {
+        return false;
+    }
+
+    bool hadEvent = false;
+    portENTER_CRITICAL(&lock_);
+    hadEvent = pcmSeamEventPending_;
+    if (hadEvent) {
+        *payload = pendingPcmSeamEvent_;
+        pcmSeamEventPending_ = false;
+    }
+    portEXIT_CRITICAL(&lock_);
+    return hadEvent;
 }
 
 bt_protocol::BtState ClassicBtService::reportedState(const bt_protocol::BtMode requestedMode) const {
@@ -529,6 +642,7 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
 
                 case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
                     clearConnectionStateLocked();
+                    resetPcmDiagnosticsLocked();
                     markChangedLocked();
                     connectionChanged = true;
                     break;
@@ -560,6 +674,9 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
             portENTER_CRITICAL(&lock_);
             restartingStream = !audioStreaming_ && (param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
             audioStreaming_ = (param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
+            if (restartingStream || !audioStreaming_) {
+                resetPcmDiagnosticsLocked();
+            }
             if (audioStreaming_) {
                 playbackState_ = bt_protocol::BtPlaybackState::Playing;
             } else if (a2dpConnected_) {
@@ -616,10 +733,204 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
     }
 }
 
+void ClassicBtService::inspectPcmData(const std::uint8_t* const data,
+                                      const std::uint32_t len,
+                                      const std::uint32_t callbackSequence,
+                                      const std::uint32_t callbackGapMs) {
+    if (data == nullptr || len < 4U) {
+        return;
+    }
+
+    const std::size_t frameCount = static_cast<std::size_t>(len / 4U);
+    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        const std::size_t offset = frameIndex * 4U;
+        std::int32_t frameSamples[2] {
+            static_cast<std::int16_t>(static_cast<std::uint16_t>(data[offset]) |
+                                      (static_cast<std::uint16_t>(data[offset + 1U]) << 8U)),
+            static_cast<std::int16_t>(static_cast<std::uint16_t>(data[offset + 2U]) |
+                                      (static_cast<std::uint16_t>(data[offset + 3U]) << 8U)),
+        };
+        bool seamSuspicious[2] {};
+        std::uint16_t maxSeamPermilleThisFrame = 0;
+        std::uint16_t magnitudePermille[2] {};
+        std::uint32_t seamErrorThreshold[2] {};
+        std::uint32_t deltaMagnitude[2] {};
+        std::uint32_t seamErrorMagnitude[2] {};
+        std::int32_t currentDelta[2] {};
+        std::int32_t previousDelta[2] {};
+        const bool nearBoundary = frameIndex < kPcmCaptureWindowFrames ||
+                                  (frameCount - frameIndex - 1U) < kPcmCaptureWindowFrames;
+        const bool gapAnomaly = callbackGapMs > kPcmCaptureGapAnomalyMs;
+        for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
+            previousDelta[channelIndex] = pcmSeamLastDelta_[channelIndex];
+            currentDelta[channelIndex] = frameSamples[channelIndex] - pcmLastSample_[channelIndex];
+        }
+
+        if (pcmCapturePrimeFramesRemaining_ > 0U) {
+            pcmCapturePrimeFramesRemaining_ -= 1U;
+        } else {
+            for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
+                const std::uint32_t magnitude = absoluteSampleMagnitude16(frameSamples[channelIndex]);
+                magnitudePermille[channelIndex] = magnitude16ToPermille(magnitude);
+                const std::uint32_t delta =
+                    sampleDeltaMagnitude32(frameSamples[channelIndex], pcmLastSample_[channelIndex]);
+                deltaMagnitude[channelIndex] = delta;
+                seamErrorMagnitude[channelIndex] =
+                    sampleDeltaMagnitude32(currentDelta[channelIndex], previousDelta[channelIndex]);
+                const std::uint32_t dominantDelta =
+                    std::max(deltaMagnitude[channelIndex], sampleDeltaMagnitude32(previousDelta[channelIndex], 0));
+                const std::uint64_t scaledSeamEnvelope =
+                    static_cast<std::uint64_t>(pcmSeamErrorEnvelope_[channelIndex]) *
+                    static_cast<std::uint64_t>(kPcmCaptureErrorEnvelopeRatio);
+                seamErrorThreshold[channelIndex] =
+                    std::max<std::uint32_t>(kPcmCaptureErrorEnvelopeFloor16,
+                                            static_cast<std::uint32_t>(
+                                                std::min<std::uint64_t>(scaledSeamEnvelope, kPcmFullScale16)));
+                if (seamErrorMagnitude[channelIndex] >= kPcmCapturePredictionError16 &&
+                    dominantDelta >= kPcmCaptureDeltaFloor16 &&
+                    seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex]) {
+                    seamSuspicious[channelIndex] = true;
+                    maxSeamPermilleThisFrame = std::max<std::uint16_t>(
+                        maxSeamPermilleThisFrame, magnitude16ToPermille(seamErrorMagnitude[channelIndex]));
+                }
+            }
+        }
+
+        if (seamSuspicious[0] || seamSuspicious[1]) {
+            const std::uint32_t nowMs = esp_log_timestamp();
+            if (pcmCaptureLastEventMs_ == 0U || (nowMs - pcmCaptureLastEventMs_) >= kPcmCaptureCooldownMs) {
+                std::array<std::array<std::int32_t, 2>, kPcmCaptureWindowFrames> historyFrames {};
+                std::array<std::array<std::int32_t, 2>, kPcmCaptureWindowFrames> postFrames {};
+                std::size_t historyCount = 0;
+                copyRecentStereoHistory(
+                    pcmCaptureHistory_, pcmCaptureHistoryIndex_, pcmCaptureHistoryCount_, &historyFrames, &historyCount);
+
+                const std::size_t postCount = std::min<std::size_t>(kPcmCaptureWindowFrames, frameCount - frameIndex - 1U);
+                for (std::size_t postIndex = 0; postIndex < postCount; ++postIndex) {
+                    const std::size_t postOffset = (frameIndex + 1U + postIndex) * 4U;
+                    postFrames[postIndex][0] =
+                        static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset]) |
+                                                  (static_cast<std::uint16_t>(data[postOffset + 1U]) << 8U));
+                    postFrames[postIndex][1] =
+                        static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset + 2U]) |
+                                                  (static_cast<std::uint16_t>(data[postOffset + 3U]) << 8U));
+                }
+
+                char preBuffer[256] {};
+                char postBuffer[256] {};
+                formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
+                formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
+
+                bool streamingSnapshot = false;
+                bt_protocol::BtPlaybackState playbackSnapshot = bt_protocol::BtPlaybackState::Unknown;
+                bt_protocol::SeamEventPayload seamEvent {};
+                portENTER_CRITICAL(&lock_);
+                streamingSnapshot = audioStreaming_;
+                playbackSnapshot = playbackState_;
+                seamEvent.eventId = nextPcmSeamEventId_++;
+                seamEvent.timestampMs = nowMs;
+                seamEvent.source = bt_protocol::BtSeamEventSource::PcmCallback;
+                seamEvent.flags = 0;
+                if (seamSuspicious[0]) {
+                    seamEvent.flags |= bt_protocol::kSeamEventFlagLeft;
+                }
+                if (seamSuspicious[1]) {
+                    seamEvent.flags |= bt_protocol::kSeamEventFlagRight;
+                }
+                if (nearBoundary) {
+                    seamEvent.flags |= bt_protocol::kSeamEventFlagNearEdge;
+                }
+                if (gapAnomaly) {
+                    seamEvent.flags |= bt_protocol::kSeamEventFlagGapOdd;
+                }
+                seamEvent.magnitudePermille = maxSeamPermilleThisFrame;
+                pendingPcmSeamEvent_ = seamEvent;
+                pcmSeamEventPending_ = true;
+                portEXIT_CRITICAL(&lock_);
+
+                ESP_LOGW(
+                    TAG,
+                    "PCM callback seam capture: id=%" PRIu32 " seq=%" PRIu32 " gap=%" PRIu32
+                    " ms len=%" PRIu32 "B frames=%u idx=%u/%u edge=%u gap_odd=%u side=%s err=%u%%"
+                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld) err_thr=(%" PRIu32 ",%" PRIu32 ")"
+                    " stream=%u play=%u",
+                    seamEvent.eventId,
+                    callbackSequence,
+                    callbackGapMs,
+                    len,
+                    static_cast<unsigned>(frameCount),
+                    static_cast<unsigned>(frameIndex + 1U),
+                    static_cast<unsigned>(frameCount),
+                    static_cast<unsigned>(nearBoundary),
+                    static_cast<unsigned>(gapAnomaly),
+                    suspiciousSideText(seamSuspicious[0], seamSuspicious[1]),
+                    static_cast<unsigned>((maxSeamPermilleThisFrame + 5U) / 10U),
+                    static_cast<unsigned>((magnitudePermille[0] + 5U) / 10U),
+                    static_cast<unsigned>((magnitudePermille[1] + 5U) / 10U),
+                    static_cast<long>(currentDelta[0]),
+                    static_cast<long>(currentDelta[1]),
+                    static_cast<long>(previousDelta[0]),
+                    static_cast<long>(previousDelta[1]),
+                    seamErrorThreshold[0],
+                    seamErrorThreshold[1],
+                    static_cast<unsigned>(streamingSnapshot),
+                    static_cast<unsigned>(playbackSnapshot));
+                ESP_LOGW(TAG, "PCM callback capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
+                ESP_LOGW(TAG,
+                         "PCM callback capture hit/post: hit=(%ld,%ld) post=%s",
+                         static_cast<long>(frameSamples[0]),
+                         static_cast<long>(frameSamples[1]),
+                         postCount > 0U ? postBuffer : "<none>");
+                pcmCaptureLastEventMs_ = nowMs;
+            }
+        }
+
+        for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
+            pcmLastSample_[channelIndex] = frameSamples[channelIndex];
+            const std::uint32_t errorMagnitude =
+                sampleDeltaMagnitude32(currentDelta[channelIndex], pcmSeamLastDelta_[channelIndex]);
+            pcmSeamLastDelta_[channelIndex] = currentDelta[channelIndex];
+            if (errorMagnitude >= pcmSeamErrorEnvelope_[channelIndex]) {
+                pcmSeamErrorEnvelope_[channelIndex] = errorMagnitude;
+            } else {
+                pcmSeamErrorEnvelope_[channelIndex] -=
+                    (pcmSeamErrorEnvelope_[channelIndex] - errorMagnitude + 7U) / 8U;
+            }
+        }
+
+        pcmCaptureHistory_[pcmCaptureHistoryIndex_][0] = frameSamples[0];
+        pcmCaptureHistory_[pcmCaptureHistoryIndex_][1] = frameSamples[1];
+        pcmCaptureHistoryIndex_ = (pcmCaptureHistoryIndex_ + 1U) % kPcmCaptureWindowFrames;
+        if (pcmCaptureHistoryCount_ < kPcmCaptureWindowFrames) {
+            pcmCaptureHistoryCount_ += 1U;
+        }
+    }
+}
+
+void ClassicBtService::resetPcmDiagnosticsLocked() {
+    pcmLastSample_.fill(0);
+    pcmSeamLastDelta_.fill(0);
+    pcmSeamErrorEnvelope_.fill(0);
+    pcmCaptureHistory_.fill({});
+    pcmCaptureHistoryIndex_ = 0;
+    pcmCaptureHistoryCount_ = 0;
+    pcmCapturePrimeFramesRemaining_ = kPcmCapturePrimeFrames;
+    pcmCaptureLastEventMs_ = 0;
+    pcmCallbackSequence_ = 0;
+    pcmLastCallbackMs_ = 0;
+    pcmSeamEventPending_ = false;
+    pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
+}
+
 void ClassicBtService::handlePcmData(const std::uint8_t* const data, const std::uint32_t len) {
     if (data == nullptr || len == 0) {
         return;
     }
+    const std::uint32_t nowMs = esp_log_timestamp();
+    const std::uint32_t callbackGapMs = pcmLastCallbackMs_ == 0U ? 0U : (nowMs - pcmLastCallbackMs_);
+    pcmLastCallbackMs_ = nowMs;
+    pcmCallbackSequence_ += 1U;
+    inspectPcmData(data, len, pcmCallbackSequence_, callbackGapMs);
     audioOutput_.queuePcmFrames(data, len);
 }
 

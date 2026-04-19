@@ -283,6 +283,14 @@ void AudioManager::setEqEnabled(const bool enabled) {
     unlock();
 }
 
+void AudioManager::noteBluetoothSeamEvent(const bt_protocol::SeamEventPayload& payload, const uint32_t arrivalMs) {
+    if (!lock()) {
+        return;
+    }
+    lineI2s_.noteBtSeamEvent(payload, arrivalMs);
+    unlock();
+}
+
 bool AudioManager::triggerTestTone() {
     if (!lock()) {
         return false;

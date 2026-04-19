@@ -18,6 +18,8 @@ It exists for traceability. The final code now works well enough for real listen
   - controller-side clip and RX-slot diagnostics showed the remaining artifact is a pre-gain digital spike, not just a final analog-only fault
   - with the current controller-side BT spike suppressor and smoothed recovery enabled, real music listening is now effectively clean in multi-minute runs with no obvious artifacts heard in the latest `>2.5 min` test
   - the remaining residual issue is now mainly visible on stress-style low-frequency fixed-tone tests such as `20 Hz`, where a few rare pops can still be provoked
+  - newer BT-side seam captures now correlate well with the remaining music-side glitches
+  - some lower-frequency stress-test crackles still appear without a matching BT-side seam capture, so a second smaller residual artifact class is still under investigation
 
 ## Traceable branch history
 - `bt-module-uart-bringup`
@@ -249,6 +251,53 @@ Latest observed behavior with that suppressor in place:
   - `528 Hz` and higher fixed tones are effectively clean in the latest testing
   - `20 Hz` still exposes the remaining edge case, but it is now reduced from frequent pop groups to only occasional isolated pops in the latest pass
 
+### 11. Current root-cause status after the first clean baseline
+Once the controller-side heartbeat timeout regression was fixed, the Bluetooth path became stable enough that the remaining artifact could be investigated without the old reconnect and overflow noise obscuring the results.
+
+Important findings from this stage:
+- the false heartbeat-timeout bug was a real separate defect on the controller
+- it could force bogus `offline` transitions and unnecessary BT audio-path restarts during otherwise valid connect / stream transitions
+- after that fix, the old long producer-overflow storms and false stream tear-down patterns disappeared from the current baseline
+- that cleanup improved overall listening quality substantially, but it did not remove the remaining rare crackle / pop family by itself
+
+The investigation tooling was also cleaned up at this stage:
+- the old broad amplitude-based BT probes were removed because they were too noisy and no longer correlated reliably with what was actually heard
+- stale BT-module-only test scaffolding such as the temporary local bypass path and stereo remap experiments was removed from the active codepath
+- the BT module now keeps seam-focused diagnostics only:
+  - decoded PCM seam capture at the A2DP callback boundary
+  - packed transport seam capture just before BT-side I2S TX
+- the controller now records BT seam events using controller-local arrival time rather than trying to correlate only against the sidecar's remote millisecond clock
+- the controller also keeps one-shot RX suppress captures for cases where the BT suppressor fires without any recent BT seam-event match
+
+What the current tests suggest:
+- the remaining music-side glitches still correlate strongly with BT-side seam captures
+- those matched events are visible in decoded PCM before the BT-side packing / transmit stage, which keeps the main root-cause suspicion upstream of inter-board transport packing
+- some residual low-frequency stress-test crackles do not show a matching BT-side seam capture, which leaves open a second smaller artifact class at or after controller RX
+- the cleanest recent split is now:
+  - music glitches still correlate well with BT-side decoded-PCM seam captures
+  - the tone-heavy `20 Hz` / `528 Hz` crackle family does not currently correlate reliably with those same BT-side seam captures
+
+The present working model is therefore:
+- main remaining music-pop family:
+  - likely born in the Bluetooth decoded-PCM stream before BT-side transport packing
+- smaller residual stress-tone family:
+  - still not fully localized
+  - now being tested with controller-local RX suppress captures when no BT seam event matches
+
+The current next discriminator is intentionally simpler than the earlier seam work:
+- feed a known local sine directly through the BT module output path
+- keep the downstream transport, controller RX path, and suppressor path the same
+- compare that local-bypass result against the normal A2DP-decoded result
+
+Interpretation target:
+- if the bypass tone is clean while A2DP-decoded tones are still pop-prone, the unresolved tone artifact still lives upstream in or near the Bluetooth decode path
+- if the bypass tone still shows the same crackle family, the second residual class is downstream of A2DP decode
+
+The practical status remains unchanged:
+- the controller suppressor is still only a band-aid mitigation
+- it is useful because it makes the system listenable enough for controlled testing
+- but it is not the final answer and should not be mistaken for root-cause removal
+
 ## Current behavior by test status
 
 ### Hardware-validated
@@ -263,6 +312,12 @@ Latest observed behavior with that suppressor in place:
 - normal music listening is now effectively clean in the current baseline
 - the remaining audible edge case is low-frequency fixed-tone stress testing, especially around `20 Hz`, where rare isolated pops can still be provoked
 - the present controller-side spike suppressor with smoothed recovery greatly reduces the artifact, but it should still be treated as a band-aid mitigation rather than a final root-cause removal
+- deeper current investigation is focused on separating:
+  - BT-side decoded-PCM seam events that already exist before transport packing
+  - smaller controller-RX-side suppressor hits that currently show no recent BT seam-event match
+- the immediate next test path is a BT-module local sine bypass so the unresolved tone artifact can be classified as:
+  - upstream of A2DP decode
+  - or downstream in the shared transport / controller receive side
 
 ## Why PSRAM helped
 PSRAM was not a magic fix, but it removed an important constraint:

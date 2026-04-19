@@ -221,6 +221,11 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
 - During BT investigation, the controller serial log can also report `BT clip event`, `BT clip RX slot diag`, and `BT spike suppressor over last 5 s` summaries so rare residual artifacts can be correlated with the received digital stream rather than only with what is heard.
+- The current deeper BT root-cause pass also uses:
+  - BT-module seam captures at the decoded PCM callback and just before BT-side I2S TX
+  - controller-side `Bluetooth seam event` logs using controller-local arrival time
+  - controller-side `BT RX suppress capture` logs when the suppressor fires without any recent BT seam-event match
+- The controller BT suppressor remains useful for listening-level stability, but it is still only a band-aid mitigation rather than the final root-cause solution.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
@@ -321,6 +326,9 @@ The front-panel LED policy is controller-owned:
 - the Bluetooth source now has a hardware-validated I2S audio handoff, with negotiated sample-rate reporting between boards, shared-clock-domain routing on the main controller, and PSRAM-backed buffering on the sidecar
 - the current working Bluetooth baseline keeps normal stereo, no longer shows the earlier recurring overflow / teardown regressions, and is now in late listening-level polish rather than basic bring-up
 - in the latest listening passes, normal music playback has been effectively clean for multi-minute runs, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests
+- the old controller heartbeat-timeout regression that could falsely mark the sidecar offline during valid stream transitions has been fixed in the current investigation branch, which removed a major source of reconnect / overflow noise from testing
+- the current root-cause work suggests the main remaining music-pop family is still upstream of BT-side transport packing, while some lower-frequency stress-test crackles may be a second smaller class that only appears at or after controller RX
+- the clearest current split is that music glitches still correlate with BT-side seam events, while the remaining tone-heavy `20 Hz` / `528 Hz` crackles do not yet correlate reliably with those BT seam taps
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
@@ -348,6 +356,9 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
   - the original large BT pops have been reduced far enough that normal music listening is now effectively clean in the current controller-suppressor baseline
   - the remaining audible issue is mainly sub-bass or fixed-tone stress testing, especially around `20 Hz`, rather than everyday music playback
+  - deeper investigation now focuses on distinguishing BT decoded-PCM seam events from smaller unmatched controller-RX suppress captures
+  - the next discriminator is a BT-module local sine bypass test that keeps the downstream path unchanged while removing A2DP decode from the equation
+  - the current BT suppressor should still be documented and treated as a band-aid mitigation, not as the final fix
   - the path should still be rechecked after longer listening runs, after any final hardware/layout changes, and before deciding whether BT should also use automatic clip backoff like the wired path
 - Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
 

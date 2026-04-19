@@ -15,6 +15,16 @@ constexpr TickType_t kHeartbeatIntervalTicks = pdMS_TO_TICKS(1000);
 constexpr TickType_t kHeartbeatTimeoutTicks = pdMS_TO_TICKS(4000);
 constexpr TickType_t kHeartbeatDropTicks = pdMS_TO_TICKS(12000);
 constexpr std::size_t kRxChunkBytes = 64;
+
+TickType_t elapsedTicksSince(const TickType_t now, const TickType_t then) {
+    // BtLinkManager can receive packets and refresh lastRxTick_ before poll()
+    // re-checks the timeout path. Clamp the tiny "timestamp from the future"
+    // case to zero so a fresh packet cannot underflow into a fake multi-day age.
+    if (then > now && (then - now) <= kHeartbeatDropTicks) {
+        return 0;
+    }
+    return now - then;
+}
 }  // namespace
 
 bool BtLinkManager::init(CommandBus* commandBus) {
@@ -132,13 +142,13 @@ void BtLinkManager::poll() {
         return;
     }
 
-    const TickType_t now = xTaskGetTickCount();
-
     std::uint8_t rxChunk[kRxChunkBytes];
     const int bytesRead = uart_read_bytes(kBtLinkUartPort, rxChunk, sizeof(rxChunk), 0);
     if (bytesRead > 0) {
         processRxBytes(rxChunk, static_cast<std::size_t>(bytesRead));
     }
+
+    const TickType_t now = xTaskGetTickCount();
 
     if (!helloSent_) {
         helloSent_ = sendHello();
@@ -156,7 +166,7 @@ void BtLinkManager::poll() {
     }
 
     if (linkOnline_) {
-        const TickType_t rxAge = now - lastRxTick_;
+        const TickType_t rxAge = elapsedTicksSince(now, lastRxTick_);
         if (rxAge >= kHeartbeatTimeoutTicks) {
             if (!heartbeatOverdue_) {
                 heartbeatOverdue_ = true;
@@ -290,6 +300,16 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
                 return;
             }
             updateMetadata(payload);
+            break;
+        }
+
+        case bt_protocol::MessageType::SeamEvent: {
+            bt_protocol::SeamEventPayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed BT seam event");
+                return;
+            }
+            postSeamEvent(payload);
             break;
         }
 
@@ -455,5 +475,21 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.btSampleRateHz = remoteSampleRateHz_;
     command.btTitle = remoteTitle_;
     command.btArtist = remoteArtist_;
+    (void)commandBus_->post(command, 0);
+}
+
+void BtLinkManager::postSeamEvent(const bt_protocol::SeamEventPayload& payload) const {
+    if (commandBus_ == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::BtSeamEvent;
+    command.btSeamEventId = payload.eventId;
+    command.btSeamEventTimestampMs = payload.timestampMs;
+    command.btSeamEventArrivalMs = esp_log_timestamp();
+    command.btSeamEventSource = payload.source;
+    command.btSeamEventFlags = payload.flags;
+    command.btSeamEventMagnitudePermille = payload.magnitudePermille;
     (void)commandBus_->post(command, 0);
 }

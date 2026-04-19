@@ -1,5 +1,6 @@
 #include "link/ControllerLink.h"
 
+#include <cinttypes>
 #include <cstring>
 
 #include "bluetooth/BtModeStateMachine.h"
@@ -96,6 +97,13 @@ void ControllerLink::poll() {
                  bt_protocol::toString(stateMachine_->playbackState()));
         (void)sendStatus();
         (void)sendMetadata();
+    }
+
+    if (helloSent_ && stateMachine_ != nullptr) {
+        bt_protocol::SeamEventPayload seamEvent {};
+        if (stateMachine_->takePendingSeamEvent(&seamEvent)) {
+            (void)sendSeamEvent(seamEvent);
+        }
     }
 
     if ((nowTicks - lastHeartbeatTxTick_) >= kHeartbeatIntervalTicks) {
@@ -260,6 +268,7 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
         }
 
         case bt_protocol::MessageType::Metadata:
+        case bt_protocol::MessageType::SeamEvent:
         case bt_protocol::MessageType::Fault:
             ESP_LOGI(TAG, "Controller sent %s (not handled yet)", bt_protocol::toString(packet.header.type));
             break;
@@ -333,4 +342,17 @@ bool ControllerLink::sendMetadata() {
         payload = stateMachine_->metadata();
     }
     return sendPacket(bt_protocol::MessageType::Metadata, &payload, sizeof(payload));
+}
+
+bool ControllerLink::sendSeamEvent(const bt_protocol::SeamEventPayload& payload) {
+    const bool sent = sendPacket(bt_protocol::MessageType::SeamEvent, &payload, sizeof(payload));
+    if (sent) {
+        ESP_LOGI(TAG,
+                 "Forwarded BT seam event id=%" PRIu32 " src=%s flags=0x%02x err=%u%%",
+                 payload.eventId,
+                 bt_protocol::toString(payload.source),
+                 payload.flags,
+                 static_cast<unsigned>((payload.magnitudePermille + 5U) / 10U));
+    }
+    return sent;
 }

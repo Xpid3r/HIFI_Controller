@@ -1,6 +1,7 @@
 #include "App.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
 
 #include "board_pins.h"
@@ -846,6 +847,27 @@ void App::handleCommand(const Command& command) {
                      static_cast<unsigned>(btSampleRateHz));
             break;
         }
+
+        case CommandType::BtSeamEvent:
+            {
+                bt_protocol::SeamEventPayload payload {};
+                payload.eventId = command.btSeamEventId;
+                payload.timestampMs = command.btSeamEventTimestampMs;
+                payload.source = command.btSeamEventSource;
+                payload.flags = command.btSeamEventFlags;
+                payload.magnitudePermille = command.btSeamEventMagnitudePermille;
+                audioManager_.noteBluetoothSeamEvent(payload, command.btSeamEventArrivalMs);
+            }
+            ESP_LOGI(TAG,
+                     "Bluetooth seam event: id=%" PRIu32 " src=%s flags=0x%02x err=%u%% remote=%" PRIu32
+                     " ms arrival=%" PRIu32 " ms",
+                     command.btSeamEventId,
+                     bt_protocol::toString(command.btSeamEventSource),
+                     command.btSeamEventFlags,
+                     static_cast<unsigned>((command.btSeamEventMagnitudePermille + 5U) / 10U),
+                     command.btSeamEventTimestampMs,
+                     command.btSeamEventArrivalMs);
+            break;
 
         case CommandType::AudioReady: {
             bool relayMuteRequired = true;

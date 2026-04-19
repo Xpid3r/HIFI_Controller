@@ -13,6 +13,10 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 - Added controller-side BT stream forensics, including per-channel `BT clip event` logs, raw RX slot diagnostics, and heartbeat-grace handling so brief sidecar control-link delays no longer immediately tear audio down.
 - Added a BT-only spike suppressor on the main controller receive path, then refined it with smoothed recovery so caught spikes no longer snap straight back into the waveform. This is currently a band-aid mitigation, not a verified root-cause fix.
 - In the latest baseline this makes normal music playback effectively clean in multi-minute listening, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests such as `20 Hz`.
+- Fixed a controller-side Bluetooth heartbeat-age regression that could underflow during valid RX processing, falsely mark the sidecar offline, and trigger unnecessary BT audio-path restarts during connect / stream transitions.
+- Cleaned out stale Bluetooth investigation scaffolding that was no longer helping root-cause work, including the BT-module diagnostic bypass path, old stereo remap test code, and older amplitude-based BT probe summaries.
+- Kept the newer seam-focused investigation path instead: BT-module seam captures at decoded PCM callback / pre-TX points, controller-side seam-event arrival tracking, and controller-side unmatched RX suppress captures for the smaller residual artifact class still under investigation.
+- The clearest current root-cause split is now that music glitches still correlate with BT-side decoded-PCM seam events, while the remaining low-frequency fixed-tone crackle family does not yet correlate reliably with those same BT seam taps.
 
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.

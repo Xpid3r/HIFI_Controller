@@ -22,6 +22,7 @@ private:
     void processRxBytes(const std::uint8_t* data, std::size_t sizeBytes);
     void processRxBuffer();
     void handlePacket(const bt_protocol::DecodedPacket& packet);
+    void postSeamEvent(const bt_protocol::SeamEventPayload& payload) const;
     void updateRemoteState(bt_protocol::BtState state, std::uint16_t sampleRateHz);
     void updateMetadata(const bt_protocol::MetadataPayload& payload);
     void clearMetadata();

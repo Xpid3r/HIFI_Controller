@@ -1,6 +1,8 @@
 #include "audio/BtAudioOutput.h"
 
 #include <algorithm>
+#include <cinttypes>
+#include <cstdio>
 #include <cstring>
 
 #include "board/board_pins.h"
@@ -18,14 +20,6 @@ constexpr std::size_t kSourceSampleBytes = sizeof(std::int16_t);
 constexpr std::size_t kSourceFrameBytes = kSourceSampleBytes * kStereoChannelCount;
 constexpr std::size_t kTransportSampleBytes = 4;
 constexpr std::size_t kTransportFrameBytes = kTransportSampleBytes * kStereoChannelCount;
-enum class StereoDiagnosticMode : std::uint8_t {
-    Off = 0,
-    MirrorLeftToBoth,
-    MirrorRightToBoth,
-    SwapLeftRight,
-};
-
-constexpr StereoDiagnosticMode kStereoDiagnosticMode = StereoDiagnosticMode::Off;
 constexpr std::size_t kWriteChunkBytes = 1024;
 constexpr std::size_t kBufferedReserveBytes = 16U * 1024U;
 constexpr std::size_t kPrefetchBytes = 40U * 1024U;
@@ -37,18 +31,99 @@ constexpr std::uint32_t kI2sWriteTimeoutMs = 250U;
 constexpr std::uint32_t kI2sWriteTimeoutRetries = 1;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
 constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
+// Root-cause tap: watch the packed inter-board transport stream right before BT-side I2S TX.
+constexpr std::uint32_t kAudioFullScale24 = 0x7FFFFFU;
+constexpr std::uint32_t kTxCapturePrimeFrames = 480U;
+constexpr std::uint32_t kTxCaptureCooldownMs = 5000U;
+constexpr std::uint32_t kTxCapturePredictionError24 = ((kAudioFullScale24 * 100U) + 500U) / 1000U;
+constexpr std::uint32_t kTxCaptureDeltaFloor24 = ((kAudioFullScale24 * 70U) + 500U) / 1000U;
+constexpr std::uint32_t kTxCaptureErrorEnvelopeFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
+constexpr std::uint32_t kTxCaptureErrorEnvelopeRatio = 4U;
+constexpr std::uint32_t kTxCaptureGapAnomalyMs = 15U;
 
-const char* stereoDiagnosticModeText(const StereoDiagnosticMode mode) {
-    switch (mode) {
-        case StereoDiagnosticMode::MirrorLeftToBoth:
-            return "mirror-left-to-both";
-        case StereoDiagnosticMode::MirrorRightToBoth:
-            return "mirror-right-to-both";
-        case StereoDiagnosticMode::SwapLeftRight:
-            return "swap-left-right";
-        case StereoDiagnosticMode::Off:
-        default:
-            return "off";
+std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
+    const std::uint32_t rawWord = static_cast<std::uint32_t>(bytes[0]) |
+                                  (static_cast<std::uint32_t>(bytes[1]) << 8U) |
+                                  (static_cast<std::uint32_t>(bytes[2]) << 16U) |
+                                  (static_cast<std::uint32_t>(bytes[3]) << 24U);
+    return static_cast<std::int32_t>(rawWord) >> 8;
+}
+
+std::uint32_t absoluteSampleMagnitude24(const std::int32_t sample) {
+    return sample >= 0 ? static_cast<std::uint32_t>(sample) : static_cast<std::uint32_t>(-sample);
+}
+
+std::uint32_t sampleDeltaMagnitude32(const std::int32_t lhs, const std::int32_t rhs) {
+    const std::int64_t delta = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
+    return static_cast<std::uint32_t>(delta >= 0 ? delta : -delta);
+}
+
+std::uint16_t magnitude24ToPermille(std::uint32_t magnitude) {
+    if (magnitude > kAudioFullScale24) {
+        magnitude = kAudioFullScale24;
+    }
+    return static_cast<std::uint16_t>((magnitude * 1000U + (kAudioFullScale24 / 2U)) / kAudioFullScale24);
+}
+
+const char* suspiciousSideText(const bool left, const bool right) {
+    if (left && right) {
+        return "LR";
+    }
+    if (left) {
+        return "L";
+    }
+    if (right) {
+        return "R";
+    }
+    return "-";
+}
+
+template <std::size_t N>
+void copyRecentStereoHistory(const std::array<std::array<std::int32_t, 2>, N>& history,
+                             const std::size_t nextIndex,
+                             const std::size_t storedCount,
+                             std::array<std::array<std::int32_t, 2>, N>* const out,
+                             std::size_t* const outCount) {
+    if (out == nullptr || outCount == nullptr) {
+        return;
+    }
+
+    const std::size_t snapshotCount = std::min(N, storedCount);
+    *outCount = snapshotCount;
+    if (snapshotCount == 0U) {
+        return;
+    }
+
+    const std::size_t startIndex = (nextIndex + N - snapshotCount) % N;
+    for (std::size_t index = 0; index < snapshotCount; ++index) {
+        (*out)[index] = history[(startIndex + index) % N];
+    }
+}
+
+template <std::size_t N>
+void formatStereoFrameWindow(const std::array<std::array<std::int32_t, 2>, N>& frames,
+                             const std::size_t count,
+                             char* const buffer,
+                             const std::size_t bufferBytes) {
+    if (buffer == nullptr || bufferBytes == 0U) {
+        return;
+    }
+
+    buffer[0] = '\0';
+    std::size_t used = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        const int written =
+            std::snprintf(buffer + used,
+                          bufferBytes - used,
+                          "%s(%ld,%ld)",
+                          index == 0U ? "" : " ",
+                          static_cast<long>(frames[index][0]),
+                          static_cast<long>(frames[index][1]));
+        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
+            buffer[bufferBytes - 1U] = '\0';
+            return;
+        }
+        used += static_cast<std::size_t>(written);
     }
 }
 }  // namespace
@@ -170,11 +245,6 @@ bool BtAudioOutput::init() {
     }
 
     initialized_ = true;
-    if (kStereoDiagnosticMode != StereoDiagnosticMode::Off) {
-        ESP_LOGW(TAG,
-                 "Stereo diagnostic mode is ENABLED on BT output: %s",
-                 stereoDiagnosticModeText(kStereoDiagnosticMode));
-    }
     ESP_LOGI(TAG,
              "BT audio output ready on I2S0 slave BCLK=%d WS=%d DOUT=%d",
              static_cast<int>(board::kAudioBclk),
@@ -360,16 +430,7 @@ void BtAudioOutput::queuePcmFrames(const std::uint8_t* const data, const std::si
                 const std::size_t sourceFrameOffset = (framesQueued + chunkFrameIndex) * kSourceFrameBytes;
                 const std::size_t packedFrameOffset = chunkFrameIndex * kTransportFrameBytes;
                 for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
-                    std::size_t sourceChannelIndex = channelIndex;
-                    if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorLeftToBoth) {
-                        sourceChannelIndex = 0;
-                    } else if (kStereoDiagnosticMode == StereoDiagnosticMode::MirrorRightToBoth) {
-                        sourceChannelIndex = kStereoChannelCount - 1U;
-                    } else if (kStereoDiagnosticMode == StereoDiagnosticMode::SwapLeftRight) {
-                        sourceChannelIndex = kStereoChannelCount - 1U - channelIndex;
-                    }
-
-                    const std::size_t sourceOffset = sourceFrameOffset + (sourceChannelIndex * kSourceSampleBytes);
+                    const std::size_t sourceOffset = sourceFrameOffset + (channelIndex * kSourceSampleBytes);
                     const std::uint16_t raw16 = static_cast<std::uint16_t>(sourceBytes[sourceOffset]) |
                                                 (static_cast<std::uint16_t>(sourceBytes[sourceOffset + 1U]) << 8U);
                     const std::int32_t sample24 = static_cast<std::int32_t>(static_cast<std::int16_t>(raw16)) << 8;
@@ -473,6 +534,7 @@ void BtAudioOutput::writerTask() {
             if (pendingBytes == 0) {
                 break;
             }
+            inspectTransportFrames(writeChunk_, pendingBytes);
 
             std::uint32_t consecutiveTimeouts = 0;
             bool waitForRefill = false;
@@ -684,6 +746,16 @@ void BtAudioOutput::resetBufferLocked() {
     recoveredPartialTimeoutsSinceLastLog_ = 0;
     recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
     lastRecoveredLogTick_ = 0;
+    txLastSample24_.fill(0);
+    txSeamLastDelta24_.fill(0);
+    txSeamErrorEnvelope24_.fill(0);
+    txCaptureHistory24_.fill({});
+    txCaptureHistoryIndex_ = 0;
+    txCaptureHistoryCount_ = 0;
+    txCapturePrimeFramesRemaining_ = kTxCapturePrimeFrames;
+    txCaptureLastEventMs_ = 0;
+    txChunkSequence_ = 0;
+    txLastChunkMs_ = 0;
     startupPrefetchComplete_ = false;
     txStallRecoveryPending_ = false;
     sourceFrameCarryBytes_ = 0;
@@ -765,6 +837,143 @@ void BtAudioOutput::noteRecoveredTxTimeout(const bool madeProgress) {
                  "BT audio recovered TX stalls over last 5 s: partial=%u zero=%u",
                  static_cast<unsigned>(partialTimeouts),
                  static_cast<unsigned>(zeroProgressTimeouts));
+    }
+}
+
+void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const std::size_t sizeBytes) {
+    if (data == nullptr || sizeBytes < kTransportFrameBytes) {
+        return;
+    }
+
+    const std::uint32_t nowMs = esp_log_timestamp();
+    const std::uint32_t chunkGapMs = txLastChunkMs_ == 0U ? 0U : (nowMs - txLastChunkMs_);
+    txLastChunkMs_ = nowMs;
+    txChunkSequence_ += 1U;
+    const std::size_t frameCount = sizeBytes / kTransportFrameBytes;
+    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        std::int32_t frameSamples[kStereoChannelCount] {};
+        bool seamSuspicious[kStereoChannelCount] {};
+        std::uint16_t maxSeamPermilleThisFrame = 0;
+        std::uint16_t magnitudePermille[kStereoChannelCount] {};
+        std::uint32_t seamErrorThreshold[kStereoChannelCount] {};
+        std::uint32_t deltaMagnitude[kStereoChannelCount] {};
+        std::uint32_t seamErrorMagnitude[kStereoChannelCount] {};
+        std::int32_t currentDelta[kStereoChannelCount] {};
+        std::int32_t previousDelta[kStereoChannelCount] {};
+        const bool nearBoundary = frameIndex < kTxCaptureWindowFrames ||
+                                  (frameCount - frameIndex - 1U) < kTxCaptureWindowFrames;
+        const bool gapAnomaly = chunkGapMs > kTxCaptureGapAnomalyMs;
+
+        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
+            const std::size_t offset = (frameIndex * kTransportFrameBytes) + (channelIndex * kTransportSampleBytes);
+            frameSamples[channelIndex] = unpackTransportSample24(data + offset);
+            previousDelta[channelIndex] = txSeamLastDelta24_[channelIndex];
+            currentDelta[channelIndex] = frameSamples[channelIndex] - txLastSample24_[channelIndex];
+        }
+
+        if (txCapturePrimeFramesRemaining_ > 0U) {
+            txCapturePrimeFramesRemaining_ -= 1U;
+        } else {
+            for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
+                const std::uint32_t magnitude = absoluteSampleMagnitude24(frameSamples[channelIndex]);
+                magnitudePermille[channelIndex] = magnitude24ToPermille(magnitude);
+                const std::uint32_t delta =
+                    sampleDeltaMagnitude32(frameSamples[channelIndex], txLastSample24_[channelIndex]);
+                deltaMagnitude[channelIndex] = delta;
+                seamErrorMagnitude[channelIndex] =
+                    sampleDeltaMagnitude32(currentDelta[channelIndex], previousDelta[channelIndex]);
+                const std::uint32_t dominantDelta =
+                    std::max(deltaMagnitude[channelIndex], sampleDeltaMagnitude32(previousDelta[channelIndex], 0));
+                const std::uint64_t scaledSeamEnvelope =
+                    static_cast<std::uint64_t>(txSeamErrorEnvelope24_[channelIndex]) *
+                    static_cast<std::uint64_t>(kTxCaptureErrorEnvelopeRatio);
+                seamErrorThreshold[channelIndex] =
+                    std::max<std::uint32_t>(kTxCaptureErrorEnvelopeFloor24,
+                                            static_cast<std::uint32_t>(
+                                                std::min<std::uint64_t>(scaledSeamEnvelope, kAudioFullScale24)));
+                if (seamErrorMagnitude[channelIndex] >= kTxCapturePredictionError24 &&
+                    dominantDelta >= kTxCaptureDeltaFloor24 &&
+                    seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex]) {
+                    seamSuspicious[channelIndex] = true;
+                    maxSeamPermilleThisFrame = std::max<std::uint16_t>(
+                        maxSeamPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
+                }
+            }
+        }
+
+        if (seamSuspicious[0] || seamSuspicious[1]) {
+            if (txCaptureLastEventMs_ == 0U || (nowMs - txCaptureLastEventMs_) >= kTxCaptureCooldownMs) {
+                std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> historyFrames {};
+                std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> postFrames {};
+                std::size_t historyCount = 0;
+                copyRecentStereoHistory(
+                    txCaptureHistory24_, txCaptureHistoryIndex_, txCaptureHistoryCount_, &historyFrames, &historyCount);
+
+                const std::size_t postCount = std::min<std::size_t>(kTxCaptureWindowFrames, frameCount - frameIndex - 1U);
+                for (std::size_t postIndex = 0; postIndex < postCount; ++postIndex) {
+                    const std::size_t postOffset = ((frameIndex + 1U + postIndex) * kTransportFrameBytes);
+                    postFrames[postIndex][0] = unpackTransportSample24(data + postOffset);
+                    postFrames[postIndex][1] =
+                        unpackTransportSample24(data + postOffset + kTransportSampleBytes);
+                }
+
+                char preBuffer[256] {};
+                char postBuffer[256] {};
+                formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
+                formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
+
+                ESP_LOGW(
+                    TAG,
+                    "BT I2S TX seam capture: chunk=%" PRIu32 " gap=%" PRIu32
+                    " ms bytes=%u frames=%u idx=%u/%u edge=%u gap_odd=%u side=%s err=%u%%"
+                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld) err_thr=(%" PRIu32 ",%" PRIu32 ")",
+                    txChunkSequence_,
+                    chunkGapMs,
+                    static_cast<unsigned>(sizeBytes),
+                    static_cast<unsigned>(frameCount),
+                    static_cast<unsigned>(frameIndex + 1U),
+                    static_cast<unsigned>(frameCount),
+                    static_cast<unsigned>(nearBoundary),
+                    static_cast<unsigned>(gapAnomaly),
+                    suspiciousSideText(seamSuspicious[0], seamSuspicious[1]),
+                    static_cast<unsigned>((maxSeamPermilleThisFrame + 5U) / 10U),
+                    static_cast<unsigned>((magnitudePermille[0] + 5U) / 10U),
+                    static_cast<unsigned>((magnitudePermille[1] + 5U) / 10U),
+                    static_cast<long>(currentDelta[0]),
+                    static_cast<long>(currentDelta[1]),
+                    static_cast<long>(previousDelta[0]),
+                    static_cast<long>(previousDelta[1]),
+                    seamErrorThreshold[0],
+                    seamErrorThreshold[1]);
+                ESP_LOGW(TAG, "BT I2S TX capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
+                ESP_LOGW(TAG,
+                         "BT I2S TX capture hit/post: hit=(%ld,%ld) post=%s",
+                         static_cast<long>(frameSamples[0]),
+                         static_cast<long>(frameSamples[1]),
+                         postCount > 0U ? postBuffer : "<none>");
+                txCaptureLastEventMs_ = nowMs;
+            }
+        }
+
+        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
+            txLastSample24_[channelIndex] = frameSamples[channelIndex];
+            const std::uint32_t errorMagnitude =
+                sampleDeltaMagnitude32(currentDelta[channelIndex], txSeamLastDelta24_[channelIndex]);
+            txSeamLastDelta24_[channelIndex] = currentDelta[channelIndex];
+            if (errorMagnitude >= txSeamErrorEnvelope24_[channelIndex]) {
+                txSeamErrorEnvelope24_[channelIndex] = errorMagnitude;
+            } else {
+                txSeamErrorEnvelope24_[channelIndex] -=
+                    (txSeamErrorEnvelope24_[channelIndex] - errorMagnitude + 7U) / 8U;
+            }
+        }
+
+        txCaptureHistory24_[txCaptureHistoryIndex_][0] = frameSamples[0];
+        txCaptureHistory24_[txCaptureHistoryIndex_][1] = frameSamples[1];
+        txCaptureHistoryIndex_ = (txCaptureHistoryIndex_ + 1U) % kTxCaptureWindowFrames;
+        if (txCaptureHistoryCount_ < kTxCaptureWindowFrames) {
+            txCaptureHistoryCount_ += 1U;
+        }
     }
 }
 
