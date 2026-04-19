@@ -5,6 +5,14 @@ This project is being developed incrementally on versioned branches.
 The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
 ## Unreleased
+- Added the first controller-owned DSP/EQ feature set on `2026-04-19` after the Bluetooth audio release baseline had stabilized.
+- Added a persistent `7`-band stereo EQ on the main controller with standard graphic-EQ centers at `63 Hz`, `160 Hz`, `400 Hz`, `1 kHz`, `2.5 kHz`, `6.3 kHz`, and `16 kHz`.
+- Refactored the controller audio path so it can switch from pure passthrough to a `read -> process -> write` flow when DSP is active, while preserving the stable wired/Bluetooth `24-bit in 32-bit slots` transport baseline.
+- Added a dedicated `EqProcessor` with fixed shelf/peaking filters, automatic EQ headroom preamp, and shared support for both `Line In` and Bluetooth playback.
+- Extended persistent settings with EQ enable state, per-band gains, and a saved `Custom` preset slot.
+- Added a full-screen TFT EQ page reachable from the main screen, with live vertical bar controls, preset selection, real-time drag updates, front-panel back navigation, save confirmation, and automatic timeout back to the main screen after inactivity.
+- Generalized clip-triggered volume auto-backoff so real output clipping can step the persistent volume down on Bluetooth as well as `Line In`.
+- Increased the LVGL UI task stack to `8192` bytes after the EQ save-confirmation popup exposed a reproducible `ui_task` stack overflow during validation.
 
 ## 0.2.4 - 2026-04-19
 - Closed the main Bluetooth audio artifact hunt after the intensive `2026-04-16` through `2026-04-19` investigation window, following the earlier pairing / AVRCP groundwork completed on `2026-04-14` and `2026-04-15`.

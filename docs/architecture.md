@@ -4,6 +4,7 @@
 This project is an ESP32-based hi-fi controller with:
 - LVGL touchscreen HMI
 - a main control screen with a separate debug/status view
+- a controller-owned `7`-band EQ screen with presets and a saved custom slot
 - source selection
 - standby and mute sequencing
 - relay control
@@ -121,6 +122,7 @@ The current `AppState` covers:
 - power state
 - selected source
 - volume
+- EQ enable state and the current `7`-band gain curve
 - audio clip warning state
 - mute state
 - relay state summary
@@ -181,8 +183,10 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
-- Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
-- Bluetooth clip auto-backoff is not enabled. The current release baseline instead relies on the BT-side ingress cleanup path and the cleaner callback/output architecture rather than automatic Bluetooth gain changes.
+- The controller now supports a real DSP path when needed: it can read, process, and write audio blocks instead of only doing direct passthrough.
+- A controller-owned `7`-band EQ is now integrated on top of that path with standard centers at `63 Hz`, `160 Hz`, `400 Hz`, `1 kHz`, `2.5 kHz`, `6.3 kHz`, and `16 kHz`.
+- The EQ processor applies automatic preamp headroom based on active boost so strong positive curves do not immediately clip the path.
+- Output clipping now raises an on-screen warning and can automatically reduce the persistent main volume by `1 dB` on each new clip event for both `Line In` and Bluetooth.
 - Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
@@ -192,11 +196,13 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
-- `firmware/main_controller/main/managers/AudioManager.*`: audio task-facing control, passthrough servicing, source-selectable I2S RX routing, metering, clip-event detection, and test tone handling
+- `firmware/main_controller/main/audio/EqProcessor.*`: controller-side `7`-band EQ DSP
+- `firmware/main_controller/main/managers/AudioManager.*`: audio task-facing control, passthrough servicing, DSP insertion, source-selectable I2S RX routing, metering, clip-event detection, and test tone handling
 - `firmware/main_controller/main/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
 - `firmware/main_controller/main/board_pins.h`: centralized Pmod I2S2 pins plus the Bluetooth-sidecar I2S data-input pin
 - `firmware/bt_module/main/audio/BtAudioOutput.*`: sidecar I2S slave transmitter for decoded Bluetooth PCM
 - `docs/bluetooth/audio-handoff.md`: detailed traceable history of the Bluetooth audio bring-up and PSRAM stabilization work
+- `docs/audio/equalizer.md`: controller EQ/DSP baseline, UI behavior, and persistence model
 
 ### Pmod I2S2 pin assumptions
 Current placeholder mapping for the bring-up build:
@@ -222,6 +228,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 ### Current diagnostics
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
+- The main screen now includes access to a dedicated EQ page with live bars, presets, and a saved custom slot.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -319,28 +326,29 @@ The front-panel LED policy is controller-owned:
 - the TFT backlight currently uses on/off control only on this hardware revision; saved brightness exists in settings, but true PWM dimming is intentionally disabled pending final hardware validation
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
+- the UI now includes a full controller-owned EQ screen with `7` bands, built-in presets, one saved custom preset slot, save confirmation, and inactivity timeout
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
 - the Bluetooth source now has a hardware-validated I2S audio handoff, with negotiated sample-rate reporting between boards, shared-clock-domain routing on the main controller, and PSRAM-backed buffering on the sidecar
-- the current working Bluetooth baseline keeps normal stereo, no longer shows the earlier recurring overflow / teardown regressions, and is now in late listening-level polish rather than basic bring-up
-- in the latest listening passes, normal music playback has been effectively clean for multi-minute runs, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests
-- the old controller heartbeat-timeout regression that could falsely mark the sidecar offline during valid stream transitions has been fixed in the current investigation branch, which removed a major source of reconnect / overflow noise from testing
-- the current root-cause work suggests the main remaining music-pop family is still upstream of BT-side transport packing, while some lower-frequency stress-test crackles may be a second smaller class that only appears at or after controller RX
-- the clearest current split is that music glitches still correlate with BT-side seam events, while the remaining tone-heavy `20 Hz` / `528 Hz` crackles do not yet correlate reliably with those BT seam taps
+- the current working Bluetooth baseline is now release-stable for normal music playback on the mains-powered prototype:
+  - the callback fast-path refactor is in place
+  - the BT-ingress burst-aware deglitcher is in place
+  - the sidecar keeps modem sleep disabled
+  - the controller BT spike suppressor is no longer required in the clean listening baseline
 - the later direct-writer BT diagnostic tone test largely exonerated the lower steady-state path:
   - `BtAudioOutput` steady-state writer
   - inter-board I2S transport
   - controller RX path
   - controller DAC/output side
 - that same result also showed the older software-pumped bypass was a misleading test artifact rather than evidence of a real downstream defect
-- the obsolete software-pumped bypass has since been removed from the active investigation path; the direct-writer diagnostic tone remains as an off-by-default test hook
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
 - software mute now works independently from relay mute
 - the main volume slider is live, persisted, and now provides the complete listening-level range including positive gain
-- clip indication and automatic one-step clip backoff are implemented on the wired line-input path
+- clip indication and automatic one-step clip backoff are implemented on both the wired and Bluetooth listening paths
+- the first integrated controller-side EQ/DSP path is now in place and hardware-validated
 - persistent settings updates are now supervisor-owned rather than being initiated directly from the audio task
 - relay state debug is visible on screen
 - front-panel power button is implemented
@@ -359,14 +367,13 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay outputs, thermal inputs, and some board pin assignments are still partly placeholder-backed.
 - Several board pin assignments are still provisional and should be updated to the final PCB netlist.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
-- The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
-  - the original large BT pops have been reduced far enough that normal music listening is now effectively clean in the current controller-suppressor baseline
-  - the remaining audible issue is mainly sub-bass or fixed-tone stress testing, especially around `20 Hz`, rather than everyday music playback
-  - deeper investigation now focuses back upstream on decoded PCM delivery and A2DP callback behavior, because the direct-writer bypass test was clean enough to clear the lower steady-state transport/output chain
-  - the old software-pumped bypass should no longer be treated as evidence against the downstream path; it was itself a misleading test harness artifact
-  - the current BT suppressor should still be documented and treated as a band-aid mitigation, not as the final fix
-  - the path should still be rechecked after longer listening runs, after any final hardware/layout changes, and before deciding whether BT should also use automatic clip backoff like the wired path
-- Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.
+- The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.
+- The current EQ feature is a strong first release slice, but it is still a global controller EQ:
+  - no per-source curves
+  - no user-adjustable `Q`
+  - no multiple saved user presets
+  - no broader product-facing preset-management UI yet
+- Final source routing beyond the current wired path and deeper DSP beyond the current `7`-band EQ still need to be layered onto the now-working audio foundation.
 
 ## Coding expectations
 - preserve working display and touch code
