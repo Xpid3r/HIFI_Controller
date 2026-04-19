@@ -28,6 +28,41 @@ public:
 
 private:
     static constexpr std::size_t kPcmCaptureWindowFrames = 8U;
+    static constexpr std::size_t kPcmGapBucketCount = 5U;
+    static constexpr std::size_t kPcmLengthBucketCount = 5U;
+    static constexpr std::size_t kPcmQuarterBucketCount = 4U;
+
+    struct PcmSeamSummary {
+        std::uint32_t intervalStartMs {0};
+        std::uint32_t hitCount {0};
+        std::uint32_t seamTriggerCount {0};
+        std::uint32_t outlierTriggerCount {0};
+        std::uint32_t leftOnlyCount {0};
+        std::uint32_t rightOnlyCount {0};
+        std::uint32_t bothCount {0};
+        std::uint32_t onTimeHitCount {0};
+        std::uint32_t delayedHitCount {0};
+        std::uint32_t nearEdgeCount {0};
+        std::uint32_t onTimeNearEdgeCount {0};
+        std::uint32_t delayedNearEdgeCount {0};
+        std::uint32_t gapOddCount {0};
+        std::array<std::uint32_t, kPcmGapBucketCount> gapBuckets {};
+        std::array<std::uint32_t, kPcmLengthBucketCount> lengthBuckets {};
+        std::array<std::uint32_t, kPcmQuarterBucketCount> quarterBuckets {};
+        std::array<std::uint32_t, kPcmQuarterBucketCount> onTimeQuarterBuckets {};
+        std::array<std::uint32_t, kPcmQuarterBucketCount> delayedQuarterBuckets {};
+        std::array<std::uint32_t, 8U> mod8Buckets {};
+        std::array<std::uint32_t, 16U> mod16Buckets {};
+        std::array<std::uint32_t, 32U> mod32Buckets {};
+        std::array<std::uint32_t, 64U> mod64Buckets {};
+        std::array<std::uint32_t, 128U> mod128Buckets {};
+        std::array<std::uint32_t, 32U> onTimeMod32Buckets {};
+        std::array<std::uint32_t, 64U> onTimeMod64Buckets {};
+        std::array<std::uint32_t, 128U> onTimeMod128Buckets {};
+        std::array<std::uint32_t, 32U> delayedMod32Buckets {};
+        std::array<std::uint32_t, 64U> delayedMod64Buckets {};
+        std::array<std::uint32_t, 128U> delayedMod128Buckets {};
+    };
 
     static void gapCallback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param);
     static void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
@@ -42,8 +77,10 @@ private:
     void inspectPcmData(const std::uint8_t* data,
                         std::uint32_t len,
                         std::uint32_t callbackSequence,
-                        std::uint32_t callbackGapMs);
+                        std::uint32_t callbackGapMs,
+                        std::uint32_t callbackTimestampMs);
     void resetPcmDiagnosticsLocked();
+    void maybeReportPcmSeamSummary(std::uint32_t nowMs);
     void applyPendingMode();
     bool applyScanMode(bt_protocol::BtMode mode);
     void requestDisconnectForIdle();
@@ -87,6 +124,7 @@ private:
     std::uint32_t nextPcmSeamEventId_ {1};
     bool pcmSeamEventPending_ {false};
     bt_protocol::SeamEventPayload pendingPcmSeamEvent_ {};
+    PcmSeamSummary pcmSeamSummary_ {};
     BtAudioOutput audioOutput_ {};
 
     static ClassicBtService* instance_;

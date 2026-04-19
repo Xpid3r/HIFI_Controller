@@ -486,10 +486,17 @@ void BtLinkManager::postSeamEvent(const bt_protocol::SeamEventPayload& payload) 
     Command command {};
     command.type = CommandType::BtSeamEvent;
     command.btSeamEventId = payload.eventId;
+    command.btSeamEventSequence = payload.sequence;
     command.btSeamEventTimestampMs = payload.timestampMs;
     command.btSeamEventArrivalMs = esp_log_timestamp();
     command.btSeamEventSource = payload.source;
+    command.btSeamEventTriggerKind = payload.triggerKind;
     command.btSeamEventFlags = payload.flags;
+    command.btSeamEventErrorPermille = payload.errorPermille;
     command.btSeamEventMagnitudePermille = payload.magnitudePermille;
+    command.btSeamEventFrameIndex = payload.frameIndex;
+    command.btSeamEventFrameCount = payload.frameCount;
+    command.btSeamEventFrameBytes = payload.frameBytes;
+    command.btSeamEventGapMs = payload.gapMs;
     (void)commandBus_->post(command, 0);
 }

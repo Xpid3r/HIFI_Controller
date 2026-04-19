@@ -853,18 +853,33 @@ void App::handleCommand(const Command& command) {
                 bt_protocol::SeamEventPayload payload {};
                 payload.eventId = command.btSeamEventId;
                 payload.timestampMs = command.btSeamEventTimestampMs;
+                payload.sequence = command.btSeamEventSequence;
+                payload.frameIndex = command.btSeamEventFrameIndex;
+                payload.frameCount = command.btSeamEventFrameCount;
+                payload.frameBytes = command.btSeamEventFrameBytes;
+                payload.gapMs = command.btSeamEventGapMs;
+                payload.errorPermille = command.btSeamEventErrorPermille;
                 payload.source = command.btSeamEventSource;
-                payload.flags = command.btSeamEventFlags;
                 payload.magnitudePermille = command.btSeamEventMagnitudePermille;
+                payload.triggerKind = command.btSeamEventTriggerKind;
+                payload.flags = command.btSeamEventFlags;
                 audioManager_.noteBluetoothSeamEvent(payload, command.btSeamEventArrivalMs);
             }
             ESP_LOGI(TAG,
-                     "Bluetooth seam event: id=%" PRIu32 " src=%s flags=0x%02x err=%u%% remote=%" PRIu32
-                     " ms arrival=%" PRIu32 " ms",
+                     "Bluetooth seam event: id=%" PRIu32 " kind=%s src=%s flags=0x%02x"
+                     " err=%u%% mag=%u%% seq=%" PRIu32 " gap=%u ms idx=%u/%u"
+                     " bytes=%u remote=%" PRIu32 " ms arrival=%" PRIu32 " ms",
                      command.btSeamEventId,
+                     bt_protocol::toString(command.btSeamEventTriggerKind),
                      bt_protocol::toString(command.btSeamEventSource),
                      command.btSeamEventFlags,
+                     static_cast<unsigned>((command.btSeamEventErrorPermille + 5U) / 10U),
                      static_cast<unsigned>((command.btSeamEventMagnitudePermille + 5U) / 10U),
+                     command.btSeamEventSequence,
+                     static_cast<unsigned>(command.btSeamEventGapMs),
+                     static_cast<unsigned>(command.btSeamEventFrameIndex),
+                     static_cast<unsigned>(command.btSeamEventFrameCount),
+                     static_cast<unsigned>(command.btSeamEventFrameBytes),
                      command.btSeamEventTimestampMs,
                      command.btSeamEventArrivalMs);
             break;

@@ -9,7 +9,7 @@ namespace bt_protocol {
 
 constexpr std::uint8_t kMagic0 = 'B';
 constexpr std::uint8_t kMagic1 = 'T';
-constexpr std::uint16_t kProtocolVersion = 2;
+constexpr std::uint16_t kProtocolVersion = 3;
 constexpr std::size_t kMaxPayloadBytes = 64;
 constexpr std::size_t kMetadataTitleBytes = 24;
 constexpr std::size_t kMetadataArtistBytes = 24;
@@ -55,6 +55,12 @@ enum class BtMediaCommand : std::uint8_t {
 enum class BtSeamEventSource : std::uint8_t {
     Unknown = 0,
     PcmCallback,
+};
+
+enum class BtSeamTriggerKind : std::uint8_t {
+    Unknown = 0,
+    Seam,
+    Outlier,
 };
 
 enum class MessageType : std::uint8_t {
@@ -150,9 +156,17 @@ enum : std::uint8_t {
 struct __attribute__((packed)) SeamEventPayload {
     std::uint32_t eventId {0};
     std::uint32_t timestampMs {0};
-    BtSeamEventSource source {BtSeamEventSource::Unknown};
-    std::uint8_t flags {0};
+    std::uint32_t sequence {0};
+    std::uint16_t frameIndex {0};
+    std::uint16_t frameCount {0};
+    std::uint16_t frameBytes {0};
+    std::uint16_t gapMs {0};
+    std::uint16_t errorPermille {0};
     std::uint16_t magnitudePermille {0};
+    BtSeamEventSource source {BtSeamEventSource::Unknown};
+    BtSeamTriggerKind triggerKind {BtSeamTriggerKind::Unknown};
+    std::uint8_t flags {0};
+    std::uint8_t reserved {0};
 };
 
 struct DecodedPacket {
@@ -173,7 +187,7 @@ static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
 static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
 static_assert(sizeof(MetadataPayload) == 52, "Unexpected metadata payload size");
 static_assert(sizeof(MediaControlPayload) == 4, "Unexpected media control payload size");
-static_assert(sizeof(SeamEventPayload) == 12, "Unexpected seam-event payload size");
+static_assert(sizeof(SeamEventPayload) == 28, "Unexpected seam-event payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {
     return kHeaderBytes + payloadBytes + kFooterBytes;
@@ -187,6 +201,7 @@ const char* toString(BtState state);
 const char* toString(BtPlaybackState state);
 const char* toString(BtMediaCommand command);
 const char* toString(BtSeamEventSource source);
+const char* toString(BtSeamTriggerKind kind);
 std::uint16_t crc16Ccitt(const std::uint8_t* data, std::size_t sizeBytes);
 bool encodePacket(MessageType type,
                   std::uint8_t sequence,

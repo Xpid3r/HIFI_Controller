@@ -129,6 +129,18 @@ const char* toString(const BtSeamEventSource source) {
     }
 }
 
+const char* toString(const BtSeamTriggerKind kind) {
+    switch (kind) {
+        case BtSeamTriggerKind::Seam:
+            return "Seam";
+        case BtSeamTriggerKind::Outlier:
+            return "Outlier";
+        case BtSeamTriggerKind::Unknown:
+        default:
+            return "Unknown";
+    }
+}
+
 std::uint16_t crc16Ccitt(const std::uint8_t* data, const std::size_t sizeBytes) {
     if (data == nullptr) {
         return 0;

@@ -73,9 +73,16 @@ private:
         std::uint32_t id {0};
         std::uint32_t arrivalMs {0};
         std::uint32_t remoteTimestampMs {0};
+        std::uint32_t sequence {0};
         std::uint16_t magnitudePermille {0};
+        std::uint16_t errorPermille {0};
+        std::uint16_t frameIndex {0};
+        std::uint16_t frameCount {0};
+        std::uint16_t frameBytes {0};
+        std::uint16_t gapMs {0};
         std::uint8_t flags {0};
         bt_protocol::BtSeamEventSource source {bt_protocol::BtSeamEventSource::Unknown};
+        bt_protocol::BtSeamTriggerKind triggerKind {bt_protocol::BtSeamTriggerKind::Unknown};
     };
 
     struct BtRecentSuppressHit {
@@ -135,9 +142,11 @@ private:
     uint32_t btSeamMatchedMinLagMsSinceLastLog_ {0};
     uint32_t btSuppressorRxCapturesSinceLastLog_ {0};
     std::array<std::array<std::int32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames> btRxCaptureHistory24_ {};
+    std::array<std::array<std::uint32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames> btRxCaptureHistoryWords_ {};
     std::size_t btRxCaptureHistoryIndex_ {0};
     std::size_t btRxCaptureHistoryCount_ {0};
     uint32_t btRxUnmatchedCaptureLastLogMs_ {0};
+    std::uint32_t btRxBlockSequence_ {0};
     StereoPeakSnapshot lastStereoPeakSnapshot_ {};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};
     std::uint32_t sampleRateHz_ {config::kAudioSampleRateHz};

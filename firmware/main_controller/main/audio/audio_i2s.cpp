@@ -95,6 +95,15 @@ std::int32_t unpackTransportSample24(const std::uint8_t* const bytes, const std:
     return static_cast<std::int32_t>(rawWord) >> 8;
 }
 
+std::uint32_t loadTransportWord(const std::uint8_t* const bytes, const std::size_t sampleBytes) {
+    if (sampleBytes == 2U) {
+        return static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8U);
+    }
+
+    return static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8U) |
+           (static_cast<std::uint32_t>(bytes[2]) << 16U) | (static_cast<std::uint32_t>(bytes[3]) << 24U);
+}
+
 void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample24, const std::size_t sampleBytes) {
     if (sampleBytes == 2) {
         const std::int16_t sample16 = static_cast<std::int16_t>(sample24 >> 8);
@@ -131,12 +140,12 @@ const char* suspiciousSideText(const bool left, const bool right) {
     return "-";
 }
 
-template <std::size_t N>
+template <typename SampleT, std::size_t N>
 void copyRecentStereoHistory(
-    const std::array<std::array<std::int32_t, config::kAudioChannelCount>, N>& history,
+    const std::array<std::array<SampleT, config::kAudioChannelCount>, N>& history,
     const std::size_t nextIndex,
     const std::size_t storedCount,
-    std::array<std::array<std::int32_t, config::kAudioChannelCount>, N>* const out,
+    std::array<std::array<SampleT, config::kAudioChannelCount>, N>* const out,
     std::size_t* const outCount) {
     if (out == nullptr || outCount == nullptr) {
         return;
@@ -174,6 +183,34 @@ void formatStereoFrameWindow(
                           index == 0U ? "" : " ",
                           static_cast<long>(frames[index][0]),
                           static_cast<long>(frames[index][1]));
+        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
+            buffer[bufferBytes - 1U] = '\0';
+            return;
+        }
+        used += static_cast<std::size_t>(written);
+    }
+}
+
+template <std::size_t N>
+void formatStereoWordWindow(
+    const std::array<std::array<std::uint32_t, config::kAudioChannelCount>, N>& frames,
+    const std::size_t count,
+    char* const buffer,
+    const std::size_t bufferBytes) {
+    if (buffer == nullptr || bufferBytes == 0U) {
+        return;
+    }
+
+    buffer[0] = '\0';
+    std::size_t used = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        const int written =
+            std::snprintf(buffer + used,
+                          bufferBytes - used,
+                          "%s(%08" PRIx32 ",%08" PRIx32 ")",
+                          index == 0U ? "" : " ",
+                          frames[index][0],
+                          frames[index][1]);
         if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
             buffer[bufferBytes - 1U] = '\0';
             return;
@@ -658,8 +695,10 @@ bool AudioI2s::start() {
     btSeamMatchedMinLagMsSinceLastLog_ = 0;
     btSuppressorRxCapturesSinceLastLog_ = 0;
     btRxCaptureHistory24_.fill({});
+    btRxCaptureHistoryWords_.fill({});
     btRxCaptureHistoryIndex_ = 0;
     btRxCaptureHistoryCount_ = 0;
+    btRxBlockSequence_ = 0;
     btRxUnmatchedCaptureLastLogMs_ = 0;
     lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
     ESP_LOGI(TAG,
@@ -734,8 +773,10 @@ void AudioI2s::stop() {
     btSeamMatchedMinLagMsSinceLastLog_ = 0;
     btSuppressorRxCapturesSinceLastLog_ = 0;
     btRxCaptureHistory24_.fill({});
+    btRxCaptureHistoryWords_.fill({});
     btRxCaptureHistoryIndex_ = 0;
     btRxCaptureHistoryCount_ = 0;
+    btRxBlockSequence_ = 0;
     btRxUnmatchedCaptureLastLogMs_ = 0;
     lastStereoPeakSnapshot_ = StereoPeakSnapshot {};
 }
@@ -791,9 +832,16 @@ void AudioI2s::noteBtSeamEvent(const bt_protocol::SeamEventPayload& payload, con
     recentEvent.id = payload.eventId;
     recentEvent.arrivalMs = arrivalMs;
     recentEvent.remoteTimestampMs = payload.timestampMs;
+    recentEvent.sequence = payload.sequence;
     recentEvent.magnitudePermille = payload.magnitudePermille;
+    recentEvent.errorPermille = payload.errorPermille;
+    recentEvent.frameIndex = payload.frameIndex;
+    recentEvent.frameCount = payload.frameCount;
+    recentEvent.frameBytes = payload.frameBytes;
+    recentEvent.gapMs = payload.gapMs;
     recentEvent.flags = payload.flags;
     recentEvent.source = payload.source;
+    recentEvent.triggerKind = payload.triggerKind;
     btRecentSeamEvents_[btRecentSeamEventIndex_] = recentEvent;
     btRecentSeamEventIndex_ = (btRecentSeamEventIndex_ + 1U) % btRecentSeamEvents_.size();
     if (btRecentSeamEventCount_ < btRecentSeamEvents_.size()) {
@@ -905,6 +953,7 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
         uint32_t btSuppressedBothThisBlock = 0;
         uint16_t btMaxSuppressedPermilleThisBlock = 0;
         const std::size_t sourceSampleBytes = txOverrideBytes != nullptr ? txSampleBytes : rxSampleBytes;
+        const std::uint32_t btRxBlockSequence = btSpikeSuppressorActive ? (++btRxBlockSequence_) : 0U;
         const auto matchRecentSeamArrival = [this](const std::uint32_t nowMs,
                                                    std::uint32_t* const matchedEventId,
                                                    std::uint32_t* const matchedLagMs) {
@@ -952,8 +1001,12 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
 
             if (btSpikeSuppressorActive) {
                 std::int32_t rawFrameSamples[config::kAudioChannelCount] {};
+                std::uint32_t rawFrameWords[config::kAudioChannelCount] {};
                 for (std::size_t channelIndex = 0; channelIndex < config::kAudioChannelCount; ++channelIndex) {
                     rawFrameSamples[channelIndex] = frameSamples[channelIndex];
+                    const std::size_t sourceOffset =
+                        ((frameIndex * config::kAudioChannelCount) + channelIndex) * sourceSampleBytes;
+                    rawFrameWords[channelIndex] = loadTransportWord(txBytes + sourceOffset, sourceSampleBytes);
                 }
                 bool suppressed[config::kAudioChannelCount] {};
                 if (btSpikePrimeFramesRemaining_ > 0) {
@@ -1040,11 +1093,21 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                (nowMs - btRxUnmatchedCaptureLastLogMs_) >= kBtRxUnmatchedCaptureCooldownMs) {
                         std::array<std::array<std::int32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
                             historyFrames {};
+                        std::array<std::array<std::uint32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
+                            historyWords {};
                         std::array<std::array<std::int32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
                             postFrames {};
+                        std::array<std::array<std::uint32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames>
+                            postWords {};
                         std::size_t historyCount = 0;
                         copyRecentStereoHistory(
                             btRxCaptureHistory24_, btRxCaptureHistoryIndex_, btRxCaptureHistoryCount_, &historyFrames, &historyCount);
+                        std::size_t historyWordCount = 0;
+                        copyRecentStereoHistory(btRxCaptureHistoryWords_,
+                                                btRxCaptureHistoryIndex_,
+                                                btRxCaptureHistoryCount_,
+                                                &historyWords,
+                                                &historyWordCount);
 
                         const std::size_t postCount =
                             std::min<std::size_t>(kBtRxCaptureWindowFrames, frameCount - frameIndex - 1U);
@@ -1055,15 +1118,26 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                     sourceSampleBytes;
                                 postFrames[postIndex][channelIndex] =
                                     unpackTransportSample24(txBytes + postOffset, sourceSampleBytes);
+                                postWords[postIndex][channelIndex] =
+                                    loadTransportWord(txBytes + postOffset, sourceSampleBytes);
                             }
                         }
 
                         char preBuffer[256] {};
                         char postBuffer[256] {};
+                        char preWordsBuffer[256] {};
+                        char postWordsBuffer[256] {};
                         formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
                         formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
+                        formatStereoWordWindow(historyWords, historyWordCount, preWordsBuffer, sizeof(preWordsBuffer));
+                        formatStereoWordWindow(postWords, postCount, postWordsBuffer, sizeof(postWordsBuffer));
                         ESP_LOGW(TAG,
-                                 "BT RX suppress capture: side=%s raw=(%ld,%ld) out=(%ld,%ld) prev=(%ld,%ld) mag=%u%%",
+                                 "BT RX suppress capture: block=%" PRIu32 " frame=%u/%u side=%s"
+                                 " raw=(%ld,%ld) out=(%ld,%ld) prev=(%ld,%ld)"
+                                 " raw_words=(%08" PRIx32 ",%08" PRIx32 ") mag=%u%%",
+                                 btRxBlockSequence,
+                                 static_cast<unsigned>(frameIndex + 1U),
+                                 static_cast<unsigned>(frameCount),
                                  suspiciousSideText(suppressed[0], suppressed[1]),
                                  static_cast<long>(rawFrameSamples[0]),
                                  static_cast<long>(rawFrameSamples[1]),
@@ -1071,6 +1145,8 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                  static_cast<long>(frameSamples[1]),
                                  static_cast<long>(btSpikeLastSample24_[0]),
                                  static_cast<long>(btSpikeLastSample24_[1]),
+                                 rawFrameWords[0],
+                                 rawFrameWords[1],
                                  static_cast<unsigned>((hitMagnitudePermille + 5U) / 10U));
                         ESP_LOGW(TAG, "BT RX suppress capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
                         ESP_LOGW(TAG,
@@ -1078,6 +1154,14 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
                                  static_cast<long>(rawFrameSamples[0]),
                                  static_cast<long>(rawFrameSamples[1]),
                                  postCount > 0U ? postBuffer : "<none>");
+                        ESP_LOGW(TAG,
+                                 "BT RX suppress capture raw pre: %s",
+                                 historyWordCount > 0U ? preWordsBuffer : "<none>");
+                        ESP_LOGW(TAG,
+                                 "BT RX suppress capture raw hit/post: hit=(%08" PRIx32 ",%08" PRIx32 ") post=%s",
+                                 rawFrameWords[0],
+                                 rawFrameWords[1],
+                                 postCount > 0U ? postWordsBuffer : "<none>");
                         btRxUnmatchedCaptureLastLogMs_ = nowMs;
                         btSuppressorRxCapturesSinceLastLog_ += 1U;
                     }
@@ -1096,6 +1180,8 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
 
                 btRxCaptureHistory24_[btRxCaptureHistoryIndex_][0] = rawFrameSamples[0];
                 btRxCaptureHistory24_[btRxCaptureHistoryIndex_][1] = rawFrameSamples[1];
+                btRxCaptureHistoryWords_[btRxCaptureHistoryIndex_][0] = rawFrameWords[0];
+                btRxCaptureHistoryWords_[btRxCaptureHistoryIndex_][1] = rawFrameWords[1];
                 btRxCaptureHistoryIndex_ = (btRxCaptureHistoryIndex_ + 1U) % kBtRxCaptureWindowFrames;
                 if (btRxCaptureHistoryCount_ < kBtRxCaptureWindowFrames) {
                     btRxCaptureHistoryCount_ += 1U;

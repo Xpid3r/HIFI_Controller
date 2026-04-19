@@ -7,14 +7,14 @@
 
 namespace {
 constexpr const char* TAG = "BtModule";
+BtModeStateMachine gBtModeStateMachine;
+ControllerLink gControllerLink;
 }
 
 extern "C" void app_main(void) {
-    BtModeStateMachine btModeStateMachine;
-    btModeStateMachine.init();
+    gBtModeStateMachine.init();
 
-    ControllerLink controllerLink;
-    if (!controllerLink.init(&btModeStateMachine)) {
+    if (!gControllerLink.init(&gBtModeStateMachine)) {
         ESP_LOGE(TAG, "Failed to initialize controller UART link");
         return;
     }
@@ -24,7 +24,7 @@ extern "C" void app_main(void) {
              static_cast<unsigned>(bt_protocol::kProtocolVersion));
 
     while (true) {
-        controllerLink.poll();
+        gControllerLink.poll();
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

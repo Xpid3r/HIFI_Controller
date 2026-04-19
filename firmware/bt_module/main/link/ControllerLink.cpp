@@ -348,11 +348,18 @@ bool ControllerLink::sendSeamEvent(const bt_protocol::SeamEventPayload& payload)
     const bool sent = sendPacket(bt_protocol::MessageType::SeamEvent, &payload, sizeof(payload));
     if (sent) {
         ESP_LOGI(TAG,
-                 "Forwarded BT seam event id=%" PRIu32 " src=%s flags=0x%02x err=%u%%",
+                 "Forwarded BT seam event id=%" PRIu32 " kind=%s src=%s flags=0x%02x"
+                 " err=%u%% mag=%u%% seq=%" PRIu32 " gap=%u ms idx=%u/%u",
                  payload.eventId,
+                 bt_protocol::toString(payload.triggerKind),
                  bt_protocol::toString(payload.source),
                  payload.flags,
-                 static_cast<unsigned>((payload.magnitudePermille + 5U) / 10U));
+                 static_cast<unsigned>((payload.errorPermille + 5U) / 10U),
+                 static_cast<unsigned>((payload.magnitudePermille + 5U) / 10U),
+                 payload.sequence,
+                 static_cast<unsigned>(payload.gapMs),
+                 static_cast<unsigned>(payload.frameIndex),
+                 static_cast<unsigned>(payload.frameCount));
     }
     return sent;
 }

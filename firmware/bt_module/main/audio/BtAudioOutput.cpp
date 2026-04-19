@@ -35,12 +35,17 @@ constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
 // Root-cause tap: watch the packed inter-board transport stream right before BT-side I2S TX.
 constexpr std::uint32_t kAudioFullScale24 = 0x7FFFFFU;
 constexpr std::uint32_t kTxCapturePrimeFrames = 480U;
-constexpr std::uint32_t kTxCaptureCooldownMs = 5000U;
+constexpr std::uint32_t kTxCaptureCooldownMs = 15000U;
 constexpr std::uint32_t kTxCapturePredictionError24 = ((kAudioFullScale24 * 100U) + 500U) / 1000U;
 constexpr std::uint32_t kTxCaptureDeltaFloor24 = ((kAudioFullScale24 * 70U) + 500U) / 1000U;
 constexpr std::uint32_t kTxCaptureErrorEnvelopeFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
 constexpr std::uint32_t kTxCaptureErrorEnvelopeRatio = 4U;
+constexpr std::uint32_t kTxOutlierPredictionError24 = ((kAudioFullScale24 * 35U) + 500U) / 1000U;
+constexpr std::uint32_t kTxOutlierDeltaFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
+constexpr std::uint32_t kTxOutlierErrorEnvelopeFloor24 = ((kAudioFullScale24 * 10U) + 500U) / 1000U;
+constexpr std::uint32_t kTxOutlierErrorEnvelopeRatio = 2U;
 constexpr std::uint32_t kTxCaptureGapAnomalyMs = 15U;
+constexpr std::uint16_t kTxOutlierCaptureErrorPermille = 250U;
 constexpr std::uint32_t kDiagnosticToneSegmentMs = 30000U;
 constexpr std::int16_t kDiagnosticToneAmplitude16 = 14000;
 constexpr double kPi = 3.14159265358979323846;
@@ -111,6 +116,10 @@ const char* suspiciousSideText(const bool left, const bool right) {
         return "R";
     }
     return "-";
+}
+
+const char* captureKindText(const bool seamTrigger) {
+    return seamTrigger ? "seam" : "outlier";
 }
 
 template <std::size_t N>
@@ -1060,9 +1069,11 @@ void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const
     for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
         std::int32_t frameSamples[kStereoChannelCount] {};
         bool seamSuspicious[kStereoChannelCount] {};
-        std::uint16_t maxSeamPermilleThisFrame = 0;
+        bool outlierSuspicious[kStereoChannelCount] {};
+        std::uint16_t maxErrorPermilleThisFrame = 0;
         std::uint16_t magnitudePermille[kStereoChannelCount] {};
         std::uint32_t seamErrorThreshold[kStereoChannelCount] {};
+        std::uint32_t outlierErrorThreshold[kStereoChannelCount] {};
         std::uint32_t deltaMagnitude[kStereoChannelCount] {};
         std::uint32_t seamErrorMagnitude[kStereoChannelCount] {};
         std::int32_t currentDelta[kStereoChannelCount] {};
@@ -1098,17 +1109,41 @@ void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const
                     std::max<std::uint32_t>(kTxCaptureErrorEnvelopeFloor24,
                                             static_cast<std::uint32_t>(
                                                 std::min<std::uint64_t>(scaledSeamEnvelope, kAudioFullScale24)));
-                if (seamErrorMagnitude[channelIndex] >= kTxCapturePredictionError24 &&
-                    dominantDelta >= kTxCaptureDeltaFloor24 &&
-                    seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex]) {
+                const std::uint64_t scaledOutlierEnvelope =
+                    static_cast<std::uint64_t>(txSeamErrorEnvelope24_[channelIndex]) *
+                    static_cast<std::uint64_t>(kTxOutlierErrorEnvelopeRatio);
+                outlierErrorThreshold[channelIndex] =
+                    std::max<std::uint32_t>(kTxOutlierErrorEnvelopeFloor24,
+                                            static_cast<std::uint32_t>(
+                                                std::min<std::uint64_t>(scaledOutlierEnvelope, kAudioFullScale24)));
+                const bool seamTrigger = seamErrorMagnitude[channelIndex] >= kTxCapturePredictionError24 &&
+                                         dominantDelta >= kTxCaptureDeltaFloor24 &&
+                                         seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex];
+                const bool outlierTrigger = !seamTrigger &&
+                                            seamErrorMagnitude[channelIndex] >= kTxOutlierPredictionError24 &&
+                                            delta >= kTxOutlierDeltaFloor24 &&
+                                            seamErrorMagnitude[channelIndex] > outlierErrorThreshold[channelIndex];
+                if (seamTrigger) {
                     seamSuspicious[channelIndex] = true;
-                    maxSeamPermilleThisFrame = std::max<std::uint16_t>(
-                        maxSeamPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
+                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
+                        maxErrorPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
+                } else if (outlierTrigger) {
+                    outlierSuspicious[channelIndex] = true;
+                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
+                        maxErrorPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
                 }
             }
         }
 
-        if (seamSuspicious[0] || seamSuspicious[1]) {
+        const bool suspiciousChannels[kStereoChannelCount] {
+            seamSuspicious[0] || outlierSuspicious[0],
+            seamSuspicious[1] || outlierSuspicious[1],
+        };
+        const bool seamTrigger = seamSuspicious[0] || seamSuspicious[1];
+        const bool outlierTrigger = outlierSuspicious[0] || outlierSuspicious[1];
+        const bool captureWorthwhile =
+            seamTrigger || (outlierTrigger && (gapAnomaly || maxErrorPermilleThisFrame >= kTxOutlierCaptureErrorPermille));
+        if (captureWorthwhile) {
             if (txCaptureLastEventMs_ == 0U || (nowMs - txCaptureLastEventMs_) >= kTxCaptureCooldownMs) {
                 std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> historyFrames {};
                 std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> postFrames {};
@@ -1131,9 +1166,11 @@ void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const
 
                 ESP_LOGW(
                     TAG,
-                    "BT I2S TX seam capture: chunk=%" PRIu32 " gap=%" PRIu32
+                    "BT I2S TX capture: kind=%s chunk=%" PRIu32 " gap=%" PRIu32
                     " ms bytes=%u frames=%u idx=%u/%u edge=%u gap_odd=%u side=%s err=%u%%"
-                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld) err_thr=(%" PRIu32 ",%" PRIu32 ")",
+                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld)"
+                    " thr(seam=%" PRIu32 "/%" PRIu32 " out=%" PRIu32 "/%" PRIu32 ")",
+                    captureKindText(seamTrigger),
                     txChunkSequence_,
                     chunkGapMs,
                     static_cast<unsigned>(sizeBytes),
@@ -1142,8 +1179,8 @@ void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const
                     static_cast<unsigned>(frameCount),
                     static_cast<unsigned>(nearBoundary),
                     static_cast<unsigned>(gapAnomaly),
-                    suspiciousSideText(seamSuspicious[0], seamSuspicious[1]),
-                    static_cast<unsigned>((maxSeamPermilleThisFrame + 5U) / 10U),
+                    suspiciousSideText(suspiciousChannels[0], suspiciousChannels[1]),
+                    static_cast<unsigned>((maxErrorPermilleThisFrame + 5U) / 10U),
                     static_cast<unsigned>((magnitudePermille[0] + 5U) / 10U),
                     static_cast<unsigned>((magnitudePermille[1] + 5U) / 10U),
                     static_cast<long>(currentDelta[0]),
@@ -1151,7 +1188,9 @@ void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const
                     static_cast<long>(previousDelta[0]),
                     static_cast<long>(previousDelta[1]),
                     seamErrorThreshold[0],
-                    seamErrorThreshold[1]);
+                    seamErrorThreshold[1],
+                    outlierErrorThreshold[0],
+                    outlierErrorThreshold[1]);
                 ESP_LOGW(TAG, "BT I2S TX capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
                 ESP_LOGW(TAG,
                          "BT I2S TX capture hit/post: hit=(%ld,%ld) post=%s",
