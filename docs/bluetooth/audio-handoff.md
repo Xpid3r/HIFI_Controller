@@ -4,25 +4,59 @@ This document records the actual bring-up path for Bluetooth audio between the E
 
 It exists for traceability. The final code now works well enough for real listening tests, but getting there required several distinct design changes, failed experiments, and hardware-validated corrections that should not be lost.
 
-## Current validated result
-- the Bluetooth sidecar and main controller now pass real A2DP audio over the inter-board I2S link
+## Final release baseline
+- the Bluetooth sidecar and main controller now pass real A2DP audio over the inter-board I2S link in a release-stable way
 - the sidecar remains an I2S slave transmitter and the ESP32-S3 remains the only audio clock master
-- negotiated Bluetooth sample rate is reported over the UART control link and the controller retunes to match
-- the sidecar now uses the WROVER module's PSRAM for the large Bluetooth audio ring buffer
+- negotiated Bluetooth sample rate is still reported over the UART control link and the controller retunes to match
+- the sidecar uses the WROVER module's PSRAM for the large Bluetooth audio ring buffer
 - the inter-board transport remains on the explicit working `24-bit in 32-bit slots` path
-- current listening result is:
+- the stable listening baseline now keeps:
+  - the callback fast-path refactor on the BT module
+  - the BT-ingress burst-aware deglitcher
+  - Bluetooth modem sleep disabled on the sidecar
+  - AVRCP play-status polling enabled
+  - the controller BT spike suppressor disabled in the clean validation build
+- current validated listening result is:
   - stereo is correct
-  - stutter is nearly gone
-  - the old frequent overflow and stream-stop patterns are gone in the current baseline
-  - brief sidecar-heartbeat delays no longer immediately tear down the audio route on the controller
-  - controller-side clip and RX-slot diagnostics showed the remaining artifact is a pre-gain digital spike, not just a final analog-only fault
-  - with the current controller-side BT spike suppressor and smoothed recovery enabled, real music listening is now effectively clean in multi-minute runs with no obvious artifacts heard in the latest `>2.5 min` test
-  - the remaining residual issue is now mainly visible on stress-style low-frequency fixed-tone tests such as `20 Hz`, where a few rare pops can still be provoked
-  - newer BT-side seam captures now correlate well with the remaining music-side glitches
-  - some lower-frequency stress-test crackles still appear without a matching BT-side seam capture, so a second smaller residual artifact class is still under investigation
-  - a later BT-module direct-writer tone bypass proved that the lower steady-state path can pass a clean local `20 Hz` tone and a nearly clean local `528 Hz` tone with the controller suppressor disabled
-  - that same result showed the earlier software-pumped BT bypass was itself a misleading burst/crackle generator and should not be treated as evidence against the downstream path
-  - the strongest current root-cause box is therefore back upstream of steady-state BT output pacing: near decoded A2DP PCM, callback delivery, or the Bluetooth stack/decoder boundary itself
+  - the old overflow, stall, and stream-stop patterns are gone in normal playback
+  - the earlier diagnostic-induced stutter is gone because the intrusive live probes were removed
+  - the same-song validation runs on `2026-04-19` completed artifact-free even with the controller BT spike suppressor disabled
+  - the remaining upstream residue is still believed to exist as rare short bursts near decoded A2DP PCM ingress, but it is now handled well enough by the BT-side cleanup path that it is no longer audible in the current release baseline
+
+## Bughunt summary (`2026-04-16` to `2026-04-19`)
+The concentrated Bluetooth audio bughunt ran for roughly four days after the pairing / AVRCP groundwork was already in place.
+
+- `2026-04-16`
+  - first practical audio handoff bring-up
+  - PSRAM buffering enabled on the BT sidecar
+  - early overflow, stall, and watchdog work
+- `2026-04-17`
+  - controller-side heartbeat hardening and suppressor-based listening baseline
+  - stronger transport and seam diagnostics
+- `2026-04-19`
+  - downstream exoneration via direct-writer tone tests
+  - callback/worker integrity checks
+  - source A/B and ESP-IDF stack A/B
+  - callback fast-path refactor
+  - BT-ingress burst-aware deglitcher
+  - release-baseline cleanup
+
+The important conclusions from that investigation were:
+- the downstream steady-state path is basically sound:
+  - `BtAudioOutput`
+  - inter-board I2S transport
+  - controller RX/TX path
+  - DAC/output side
+- the older software-pumped bypass path was a misleading test artifact and was removed
+- the callback-to-worker handoff on the BT module is clean and not the source of corruption
+- intrusive live diagnostics near the A2DP callback can themselves create audible artifacts and should not be used in release builds
+- the practical fix is not one single proven internal ESP-IDF function change; it is the combination of:
+  - keeping the callback path very light
+  - removing harmful experimental baggage from the live path
+  - correcting rare ingress bursts immediately on the BT side before transport
+
+## Reading the rest of this document
+The detailed sections below preserve the real bring-up and investigation history, including several failed experiments. They are intentionally kept for traceability, but some sections describe intermediate baselines that are no longer the active release configuration.
 
 ## Traceable branch history
 - `bt-module-uart-bringup`

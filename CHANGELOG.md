@@ -5,21 +5,18 @@ This project is being developed incrementally on versioned branches.
 The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
 ## Unreleased
-- Restructured the repo into a multi-firmware layout with the current ESP32-S3 controller project under `firmware/main_controller`, a new Bluetooth-side firmware scaffold under `firmware/bt_module`, and a shared protocol area under `shared/bt_protocol`.
-- Added a VSCode multi-root workspace so both firmware projects can be built from the GUI without opening separate windows or relying on terminal commands.
-- Kept the speaker relay muted continuously through `Line In` source activation until the audio path reports `AudioReady`, removing the earlier unmute/remute relay churn during startup.
-- Shortened the final post-ready speaker-relay settle window because the Pmod path is already muted through TX warmup and startup prime before first live audio.
-- Hardened the Bluetooth audio handoff further by preserving BT callback tails across frame boundaries, tightening full-frame transport alignment checks, and keeping the working explicit `24-bit in 32-bit slots` inter-board format after a failed `16-in-32` diagnostic experiment was reverted.
-- Added controller-side BT stream forensics, including per-channel `BT clip event` logs, raw RX slot diagnostics, and heartbeat-grace handling so brief sidecar control-link delays no longer immediately tear audio down.
-- Added a BT-only spike suppressor on the main controller receive path, then refined it with smoothed recovery so caught spikes no longer snap straight back into the waveform. This is currently a band-aid mitigation, not a verified root-cause fix.
-- In the latest baseline this makes normal music playback effectively clean in multi-minute listening, while the remaining audible edge case is mostly limited to low-frequency fixed-tone stress tests such as `20 Hz`.
-- Fixed a controller-side Bluetooth heartbeat-age regression that could underflow during valid RX processing, falsely mark the sidecar offline, and trigger unnecessary BT audio-path restarts during connect / stream transitions.
-- Cleaned out stale Bluetooth investigation scaffolding that was no longer helping root-cause work, including the BT-module diagnostic bypass path, old stereo remap test code, and older amplitude-based BT probe summaries.
-- Kept the newer seam-focused investigation path instead: BT-module seam captures at decoded PCM callback / pre-TX points, controller-side seam-event arrival tracking, and controller-side unmatched RX suppress captures for the smaller residual artifact class still under investigation.
-- The clearest current root-cause split is now that music glitches still correlate with BT-side decoded-PCM seam events, while the remaining low-frequency fixed-tone crackle family does not yet correlate reliably with those same BT seam taps.
-- Added a cleaner BT-module direct-writer diagnostic tone path for downstream A/B testing. That test showed the lower steady-state path is basically sound: once the tone was generated directly inside `BtAudioOutput`, `20 Hz` became clean and `528 Hz` became nearly clean with the controller suppressor disabled.
-- That same result showed the older software-pumped bypass was a misleading test artifact rather than a real downstream transport/output failure, so the root-cause hunt now moves back upstream toward decoded PCM delivery and BT stack / callback behavior.
-- Removed the obsolete software-pumped bypass from the active BT investigation path and restored the controller suppressor-on baseline for returning to normal A2DP root-cause work. The direct-writer diagnostic tone remains available as an off-by-default downstream A/B tool.
+
+## 0.2.4 - 2026-04-19
+- Closed the main Bluetooth audio artifact hunt after the intensive `2026-04-16` through `2026-04-19` investigation window, following the earlier pairing / AVRCP groundwork completed on `2026-04-14` and `2026-04-15`.
+- Kept the multi-firmware repo layout (`firmware/main_controller`, `firmware/bt_module`, `shared/bt_protocol`) and the VSCode multi-root workspace as the long-term project structure.
+- Reworked the Bluetooth sidecar A2DP callback into a fast handoff path: decoded PCM is now copied into a small work queue and processed by a worker task instead of doing heavy analysis and output preparation directly on the Bluetooth callback thread.
+- Confirmed through callback-to-worker integrity checks that the sidecar handoff path is clean, then removed the intrusive live root-cause instrumentation that had started perturbing playback during the investigation.
+- Kept the stable inter-board Bluetooth audio format on the explicit working `24-bit in 32-bit slots` path after the `16-in-32` transport experiment proved unstable and was reverted.
+- Added a narrow BT-ingress burst-aware deglitcher on the sidecar so the rare short decoded-PCM bursts seen at Bluetooth ingress are corrected before they hit the inter-board audio transport.
+- Verified that the lower steady-state path is fundamentally sound: the direct-writer BT diagnostic tone path passed clean or nearly clean tones with the controller suppressor disabled, which exonerated `BtAudioOutput`, the inter-board I2S link, and the downstream controller / DAC path.
+- Fixed the controller-side Bluetooth heartbeat-age regression that could falsely mark the sidecar offline and trigger unnecessary BT audio-path restarts during otherwise valid connect / stream transitions.
+- Settled on the current Bluetooth release baseline: modem sleep disabled on the BT sidecar, AVRCP play-status polling enabled, `bclk_div` override removed, forced custom-SEP root-test code removed, quiet runtime logs, and the controller BT spike suppressor no longer required for the clean listening baseline.
+- Removed the temporary stack A/B environments, custom-SEP root-test plumbing, seam-event protocol, tone/bypass investigation scaffolding, and other debug-only code that was useful during the hunt but not part of the stable release path.
 
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.

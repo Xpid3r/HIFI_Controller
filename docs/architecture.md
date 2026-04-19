@@ -170,22 +170,25 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - The Bluetooth audio handoff is now hardware-validated on the current prototype:
   - negotiated `44.1 kHz` and `48 kHz` sample-rate retuning works
   - stereo is correct
-  - stutter is now rare
+  - normal music playback is clean in the current release baseline
   - PSRAM-backed buffering on the WROVER sidecar removed the old internal-RAM ceiling on the large BT ring buffer
   - the inter-board path stays on the explicit working `24-bit in 32-bit slots` format after a later `16-in-32` diagnostic shortcut proved unstable and was reverted
 - The wired I2S engine now stays clocked once started and outputs silence when inactive, which keeps source and standby transitions more stable during bring-up.
 - Internally, the ESP-IDF transport now uses slot-aligned 32-bit words while preserving the external `24-bit in 32-bit slots` bus format.
 - The sidecar now explicitly expands decoded A2DP `int16` PCM into slot-aligned 32-bit words before I2S TX. That corrected the earlier channel-placement and implicit-packing issues seen during audio bring-up.
+- The BT module A2DP callback now uses a fast handoff path: decoded PCM is copied into a small work queue and processed by a worker instead of doing heavy work directly on the Bluetooth callback thread.
+- The BT module now applies a narrow burst-aware deglitcher immediately at BT ingress before transport, which cleans the rare short ingress bursts that remained after the callback fast-path cleanup.
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
 - The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - Line-input clipping now raises an on-screen warning and automatically reduces the main volume by `1 dB` on each new clip event.
-- Bluetooth clip auto-backoff is not enabled yet. Residual BT artifacts are still under active listening-level diagnosis, so the current work favors localization and suppression over automatic gain changes.
+- Bluetooth clip auto-backoff is not enabled. The current release baseline instead relies on the BT-side ingress cleanup path and the cleaner callback/output architecture rather than automatic Bluetooth gain changes.
 - Persistent settings writes are now serialized through the controller supervisor task so runtime audio events no longer update settings ownership from the audio task directly.
 - A legacy temporary input-boost setting is migrated into the main volume setting on load so older saved configurations carry forward cleanly.
 - Boot-time and restart-time audio startup now use a longer clocks-off restart dwell plus a longer TX-only warmup before RX starts, with no forced extra muted restart pass. That reduced the observed bad-boot rate more effectively than the earlier extra-pass policy, but it has not eliminated the issue.
 - On the BT path, the controller now tolerates brief sidecar-heartbeat delays without immediately tearing the audio route down, which removed one stream-stop regression found during the residual-pop investigation.
-- The controller now includes BT-specific clip/RX forensics plus a BT spike suppressor on the receive path with a smoothed recovery stage. In current listening tests that suppressor catches the half-scale transient spikes that used to line up with audible BT pops before they become obvious output clipping, but it should still be treated as a band-aid mitigation rather than a proven root-cause fix.
+- Bluetooth modem sleep is intentionally disabled on the sidecar in the current mains-powered release baseline because that produced the most reliable listening result during the final root-cause pass.
+- The controller-side BT spike suppressor remains available as a safety-net tool, but it is disabled in the current clean validation baseline and is no longer the primary mitigation path.
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -219,15 +222,10 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 ### Current diagnostics
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
-- The serial log reports the active audio configuration, first-live transitions, periodic controller/UI state, and rare clip/startup warnings.
-- During BT investigation, the controller serial log can also report `BT clip event`, `BT clip RX slot diag`, and `BT spike suppressor over last 5 s` summaries so rare residual artifacts can be correlated with the received digital stream rather than only with what is heard.
-- The current deeper BT root-cause pass also uses:
-  - BT-module seam captures at the decoded PCM callback and just before BT-side I2S TX
-  - controller-side `Bluetooth seam event` logs using controller-local arrival time
-  - controller-side `BT RX suppress capture` logs when the suppressor fires without any recent BT seam-event match
-  - a BT-module direct-writer diagnostic tone mode that bypasses decoded A2DP PCM and injects known-good transport data from inside `BtAudioOutput`
-- The controller BT suppressor remains useful for listening-level stability, but it is still only a band-aid mitigation rather than the final root-cause solution.
-- The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
+- The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
+- The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
+- If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
+- The debug screen still includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
 The longest and most difficult `0.2a` debug thread was an intermittent `Line In` startup failure that only appeared on some cold boots or live I2S restarts.
