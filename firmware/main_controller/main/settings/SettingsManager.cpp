@@ -15,6 +15,11 @@ constexpr const char* kKeyPreferredSource = "pref_src";
 constexpr const char* kKeyVolumeTenthDb = "vol_tenth";
 constexpr const char* kKeyLegacyLineInTrimTenthDb = "lin_trim";
 constexpr const char* kKeyEqEnabled = "eq_en";
+constexpr const char* kKeyEqBandTenthDb[config::kEqBandCount] = {"eq_b0", "eq_b1", "eq_b2", "eq_b3",
+                                                                 "eq_b4", "eq_b5", "eq_b6"};
+constexpr const char* kKeyCustomEqBandTenthDb[config::kEqBandCount] = {"eq_c0", "eq_c1", "eq_c2", "eq_c3",
+                                                                       "eq_c4", "eq_c5", "eq_c6"};
+constexpr const char* kKeyCustomEqSaved = "eq_c_sv";
 constexpr const char* kKeyBrightness = "bright";
 constexpr const char* kKeyLightsEnabled = "lights";
 
@@ -81,6 +86,17 @@ PersistentSettings SettingsManager::loadSettings() {
         static_cast<float>(readI32OrDefault(handle, kKeyLegacyLineInTrimTenthDb, 0)) / 10.0f;
     settings.volumeDb = std::clamp(settings.volumeDb + legacyLineInTrimDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     settings.eqEnabled = readU8OrDefault(handle, kKeyEqEnabled, config::kDefaultEqEnabled ? 1U : 0U) != 0U;
+    for (std::size_t index = 0; index < config::kEqBandCount; ++index) {
+        settings.eqBandGainDb[index] =
+            static_cast<float>(readI32OrDefault(handle, kKeyEqBandTenthDb[index], 0)) / 10.0f;
+        settings.eqBandGainDb[index] =
+            std::clamp(settings.eqBandGainDb[index], config::kEqBandMinDb, config::kEqBandMaxDb);
+        settings.customEqBandGainDb[index] =
+            static_cast<float>(readI32OrDefault(handle, kKeyCustomEqBandTenthDb[index], 0)) / 10.0f;
+        settings.customEqBandGainDb[index] =
+            std::clamp(settings.customEqBandGainDb[index], config::kEqBandMinDb, config::kEqBandMaxDb);
+    }
+    settings.customEqPresetSaved = readU8OrDefault(handle, kKeyCustomEqSaved, 0U) != 0U;
     settings.screenBrightness = readU8OrDefault(handle, kKeyBrightness, config::kDefaultScreenBrightness);
     settings.lightsEnabled = readU8OrDefault(handle, kKeyLightsEnabled, config::kDefaultLightsEnabled ? 1U : 0U) != 0U;
 
@@ -128,6 +144,29 @@ esp_err_t SettingsManager::saveSettings(const PersistentSettings& settings) {
     }
     if (err == ESP_OK) {
         err = nvs_set_u8(handle, kKeyEqEnabled, settings.eqEnabled ? 1U : 0U);
+    }
+    if (err == ESP_OK) {
+        for (std::size_t index = 0; index < config::kEqBandCount; ++index) {
+            err = nvs_set_i32(handle,
+                              kKeyEqBandTenthDb[index],
+                              static_cast<int32_t>(std::lround(settings.eqBandGainDb[index] * 10.0f)));
+            if (err != ESP_OK) {
+                break;
+            }
+        }
+    }
+    if (err == ESP_OK) {
+        for (std::size_t index = 0; index < config::kEqBandCount; ++index) {
+            err = nvs_set_i32(handle,
+                              kKeyCustomEqBandTenthDb[index],
+                              static_cast<int32_t>(std::lround(settings.customEqBandGainDb[index] * 10.0f)));
+            if (err != ESP_OK) {
+                break;
+            }
+        }
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyCustomEqSaved, settings.customEqPresetSaved ? 1U : 0U);
     }
     if (err == ESP_OK) {
         err = nvs_set_u8(handle, kKeyBrightness, settings.screenBrightness);

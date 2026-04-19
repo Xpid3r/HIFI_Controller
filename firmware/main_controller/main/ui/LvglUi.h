@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "AppState.h"
@@ -20,6 +21,7 @@ public:
 private:
     enum class View : uint8_t {
         Main = 0,
+        Eq,
         Debug
     };
 
@@ -32,6 +34,15 @@ private:
     static void onBtPrevButtonClicked(lv_event_t* event);
     static void onBtPlayPauseButtonClicked(lv_event_t* event);
     static void onBtNextButtonClicked(lv_event_t* event);
+    static void onEqButtonClicked(lv_event_t* event);
+    static void onEqToggleSwitchChanged(lv_event_t* event);
+    static void onEqPresetDropdownChanged(lv_event_t* event);
+    static void onEqSaveButtonClicked(lv_event_t* event);
+    static void onEqSaveConfirmClicked(lv_event_t* event);
+    static void onEqSaveCancelClicked(lv_event_t* event);
+    static void onEqBandTitleClicked(lv_event_t* event);
+    static void onEqBandNudgeButtonClicked(lv_event_t* event);
+    static void onEqBandSliderEvent(lv_event_t* event);
     static void onDebugButtonClicked(lv_event_t* event);
     static void onBackButtonClicked(lv_event_t* event);
     static void onVolumeSliderEvent(lv_event_t* event);
@@ -44,9 +55,23 @@ private:
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
     void refreshMainVolumeLabel();
+    void syncEqSlidersFromState(const AppState& state);
+    void syncEqPresetDropdown(const AppState& state);
+    void refreshEqLabels(const AppState& state);
+    void applyEqSliderVisual(std::size_t bandIndex, float gainDb);
+    void setEqSaveConfirmVisible(bool visible);
+    void updateEqSaveButtonVisibility(const AppState& state);
+    [[nodiscard]] bool eqCustomPresetDirty(const AppState& state) const;
+    void noteEqInteraction();
+    void updateEqNavigationCueAnimation();
+    void navigateBackFromEq(const char* actionName);
+    void applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* actionName);
+    [[nodiscard]] std::array<float, config::kEqBandCount> currentEqGainsForUi() const;
     void refreshBtModeButton();
     [[nodiscard]] int volumeDbToSliderValue(float volumeDb) const;
     [[nodiscard]] float sliderValueToVolumeDb(int sliderValue) const;
+    [[nodiscard]] int eqGainDbToSliderValue(float gainDb) const;
+    [[nodiscard]] float sliderValueToEqGainDb(int sliderValue) const;
     void updateTouchStatusLabel();
     void postCommand(const Command& command);
     void recordUiAction(const char* actionName);
@@ -63,6 +88,7 @@ private:
     void* drawBuffer2_ {nullptr};
     AppState lastState_ {};
     lv_obj_t* mainPanel_ {nullptr};
+    lv_obj_t* mainEqButton_ {nullptr};
     lv_obj_t* mainStatusLabel_ {nullptr};
     lv_obj_t* mainAudioLabel_ {nullptr};
     lv_obj_t* mainBtLabel_ {nullptr};
@@ -75,6 +101,17 @@ private:
     lv_obj_t* mainBtPlayPauseButton_ {nullptr};
     lv_obj_t* mainBtPlayPauseButtonLabel_ {nullptr};
     lv_obj_t* mainBtNextButton_ {nullptr};
+    lv_obj_t* eqPanel_ {nullptr};
+    lv_obj_t* eqToggleSwitch_ {nullptr};
+    lv_obj_t* eqPresetDropdown_ {nullptr};
+    lv_obj_t* eqSaveButton_ {nullptr};
+    lv_obj_t* eqBackArrowLabel_ {nullptr};
+    lv_obj_t* eqSaveConfirmOverlay_ {nullptr};
+    lv_obj_t* eqAdjustMinusButton_ {nullptr};
+    lv_obj_t* eqAdjustPlusButton_ {nullptr};
+    std::array<lv_obj_t*, config::kEqBandCount> eqBandSliders_ {};
+    std::array<lv_obj_t*, config::kEqBandCount> eqBandTitleButtons_ {};
+    std::array<lv_obj_t*, config::kEqBandCount> eqBandTitleLabels_ {};
     lv_obj_t* debugPanel_ {nullptr};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};
@@ -93,10 +130,18 @@ private:
     lv_obj_t* footerLabel_ {nullptr};
     float volumePreviewDb_ {-24.0f};
     float lastVolumeCommandDb_ {-24.0f};
+    std::array<float, config::kEqBandCount> eqPreviewGainDb_ {makeDefaultEqBandGains()};
+    std::array<float, config::kEqBandCount> lastEqBandCommandDb_ {makeDefaultEqBandGains()};
+    std::array<uint32_t, config::kEqBandCount> lastEqBandCommandMs_ {};
+    std::array<bool, config::kEqBandCount> eqBandPreviewActive_ {};
+    std::size_t selectedEqBandIndex_ {3};
+    bool eqPresetDropdownSyncing_ {false};
     View activeView_ {View::Main};
     uint16_t lastTouchX_ {0};
     uint16_t lastTouchY_ {0};
     uint32_t lastVolumeCommandMs_ {0};
+    uint32_t lastEqInteractionMs_ {0};
+    uint32_t lastUiBackRequestCount_ {0};
     uint32_t uiActionCount_ {0};
     bool touchPressed_ {false};
     bool volumePreviewActive_ {false};

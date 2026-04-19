@@ -62,6 +62,10 @@ private:
     void setVolume(float volumeDb);
     void applyClipVolumeBackoff(uint32_t backoffSteps);
     void setEqEnabled(bool enabled);
+    void setEqBandGain(uint8_t bandIndex, float gainDb);
+    void setEqBandGains(const std::array<float, config::kEqBandCount>& gainsDb);
+    void saveEqCustomPreset(const std::array<float, config::kEqBandCount>& gainsDb);
+    void setUiEqScreenActive(bool active);
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
     void enterFault(FaultFlag flag, const char* reason);
     void setRelaySequenceState(RelaySequenceState state, TickType_t nowTicks, uint32_t delayMs = 0);

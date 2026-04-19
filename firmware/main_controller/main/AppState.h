@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "BtProtocol.h"
+#include "config.h"
 
 constexpr std::size_t kTemperatureSensorCount = 3;
 
@@ -42,7 +43,8 @@ enum class FrontPanelLedMode : uint8_t {
     Off = 0,
     SolidOn,
     Breathing,
-    FaultBlink
+    FaultBlink,
+    UiNavigatePulse
 };
 
 enum class FaultFlag : uint32_t {
@@ -139,10 +141,19 @@ struct FrontPanelState {
     FrontPanelLedMode powerLedMode {FrontPanelLedMode::Off};
 };
 
+inline std::array<float, config::kEqBandCount> makeDefaultEqBandGains() {
+    std::array<float, config::kEqBandCount> gains {};
+    gains.fill(0.0f);
+    return gains;
+}
+
 struct PersistentSettings {
     AudioSource preferredSource {AudioSource::LineIn1};
     float volumeDb {-24.0f};
     bool eqEnabled {false};
+    std::array<float, config::kEqBandCount> eqBandGainDb {makeDefaultEqBandGains()};
+    std::array<float, config::kEqBandCount> customEqBandGainDb {makeDefaultEqBandGains()};
+    bool customEqPresetSaved {false};
     uint8_t screenBrightness {80};
     bool lightsEnabled {true};
 };
@@ -163,6 +174,9 @@ struct AppState {
     bool audioClipWarning {false};
     bool audioTestToneActive {false};
     bool eqEnabled {false};
+    std::array<float, config::kEqBandCount> eqBandGainDb {makeDefaultEqBandGains()};
+    bool uiEqScreenActive {false};
+    uint32_t uiBackRequestCount {0};
     float volumeDb {-24.0f};
     PersistentSettings settings {};
 };
@@ -267,6 +281,8 @@ inline const char* toString(const FrontPanelLedMode mode) {
             return "brth";
         case FrontPanelLedMode::FaultBlink:
             return "flt";
+        case FrontPanelLedMode::UiNavigatePulse:
+            return "nav";
         default:
             return "unk";
     }

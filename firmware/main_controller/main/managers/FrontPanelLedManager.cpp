@@ -86,9 +86,22 @@ void FrontPanelLedManager::update(const FrontPanelLedMode mode, const TickType_t
             desiredDuty = elapsedMs < (blinkPeriodMs / 2U) ? kMaxDuty : 0U;
             break;
         }
+
+        case FrontPanelLedMode::UiNavigatePulse: {
+            const uint32_t pulsePeriodMs = std::max<uint32_t>(config::kFrontPanelLedBreathPeriodMs, 300U);
+            const uint32_t elapsedMs = static_cast<uint32_t>(nowTicks * portTICK_PERIOD_MS) % pulsePeriodMs;
+            const uint32_t halfPeriodMs = std::max<uint32_t>(pulsePeriodMs / 2U, 1U);
+            const uint32_t rampMs = elapsedMs < halfPeriodMs ? elapsedMs : (pulsePeriodMs - elapsedMs);
+            const uint32_t baseDuty = (kMaxDuty * 18U) / 100U;
+            const uint32_t pulseSpan = kMaxDuty - baseDuty;
+            desiredDuty = baseDuty + ((pulseSpan * rampMs) / halfPeriodMs);
+            break;
+        }
     }
 
-    if ((mode != FrontPanelLedMode::Breathing && mode != FrontPanelLedMode::FaultBlink) && mode == lastMode_) {
+    if ((mode != FrontPanelLedMode::Breathing && mode != FrontPanelLedMode::FaultBlink &&
+         mode != FrontPanelLedMode::UiNavigatePulse) &&
+        mode == lastMode_) {
         return;
     }
 

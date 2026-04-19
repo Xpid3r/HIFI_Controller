@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "AppState.h"
+#include "audio/EqProcessor.h"
 #include "audio/audio_i2s.h"
 #include "freertos/semphr.h"
 
@@ -23,6 +24,8 @@ public:
     void setBluetoothSampleRateHz(uint16_t sampleRateHz);
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
+    void setEqBandGain(uint8_t bandIndex, float gainDb);
+    void setEqBandGains(const std::array<float, config::kEqBandCount>& gainsDb);
     bool triggerTestTone();
     AudioLoopEvent process(const AppState& state);
     [[nodiscard]] bool wantsRealtimeService() const;
@@ -46,6 +49,7 @@ private:
     void clearTestTone();
     void fillTestToneBuffer(std::size_t bytesToWrite);
     void fillSilentBuffer(std::size_t bytesToWrite);
+    bool shouldUseManualEqPath(bool shouldRunPassthrough, bool startupFailureLatched, bool softwareMuted) const;
     void consumeTestToneFrames(std::size_t bytesWritten);
     void updateInputMeter(uint16_t blockPeakPermille);
     void maybeLogTransferWarning(esp_err_t transferErr);
@@ -77,6 +81,11 @@ private:
     float testTonePhaseRad_ {0.0f};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> toneBuffer_ {};
     std::array<std::uint8_t, config::kAudioTransferBlockBytes> silentBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> rxBuffer_ {};
+    std::array<std::uint8_t, config::kAudioTransferBlockBytes> processedBuffer_ {};
+    std::array<std::int32_t, config::kAudioDmaFrameCount * config::kAudioChannelCount> eqSampleBuffer_ {};
+    std::array<float, config::kEqBandCount> eqBandGainDb_ {makeDefaultEqBandGains()};
+    audio::EqProcessor eqProcessor_ {};
     audio::AudioI2s lineI2s_ {};
     mutable SemaphoreHandle_t mutex_ {nullptr};
 };

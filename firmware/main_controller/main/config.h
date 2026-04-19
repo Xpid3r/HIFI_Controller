@@ -13,6 +13,9 @@ constexpr float kDefaultVolumeDb = -24.0f;
 constexpr float kVolumeMinDb = -80.0f;
 constexpr float kVolumeMaxDb = 12.0f;
 constexpr float kVolumeAutoReduceStepDb = 1.0f;
+constexpr std::size_t kEqBandCount = 7;
+constexpr float kEqBandMinDb = -12.0f;
+constexpr float kEqBandMaxDb = 12.0f;
 constexpr uint8_t kDefaultScreenBrightness = 80;
 constexpr bool kDefaultEqEnabled = false;
 constexpr bool kDefaultLightsEnabled = true;
@@ -91,7 +94,10 @@ constexpr std::size_t kAudioDmaRingBytes = kAudioDmaDescriptorCount * kAudioTran
 
 constexpr uint32_t kSupervisorTaskStack = 6144;
 constexpr uint32_t kAudioTaskStack = 6144;
-constexpr uint32_t kUiTaskStack = 6144;
+// The EQ screen now uses a denser LVGL layout plus an in-screen confirmation
+// overlay. Give the UI task extra stack headroom so transient render/input
+// paths do not overflow during interactive popups.
+constexpr uint32_t kUiTaskStack = 8192;
 constexpr uint32_t kBtTaskStack = 4096;
 constexpr uint32_t kThermalTaskStack = 4096;
 

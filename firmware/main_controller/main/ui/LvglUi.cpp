@@ -10,6 +10,8 @@
 #include "display/Display.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "touch/Ft6206Touch.h"
 
 namespace {
@@ -36,6 +38,53 @@ constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 12;
 constexpr int kMainSliderInset = 4;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
+constexpr uint32_t kEqInactivityTimeoutMs = 60000;
+constexpr int kEqHeaderButtonY = 6;
+constexpr int kEqPresetX = 82;
+constexpr int kEqPresetWidth = 120;
+constexpr int kEqSaveButtonX = 208;
+constexpr int kEqSaveButtonWidth = 54;
+constexpr int kEqBackArrowX = 286;
+constexpr int kEqControlButtonX = 272;
+constexpr int kEqControlButtonWidth = 36;
+constexpr int kEqControlButtonHeight = 52;
+constexpr int kEqControlPlusY = 78;
+constexpr int kEqControlMinusY = 140;
+constexpr int kEqChartTop = 46;
+constexpr int kEqChartHeight = 148;
+constexpr int kEqChartBottom = kEqChartTop + kEqChartHeight;
+constexpr int kEqAxisLabelX = 6;
+constexpr int kEqAxisLabelWidth = 28;
+constexpr int kEqBarsLeft = 40;
+constexpr int kEqBarWidth = 20;
+constexpr int kEqBarGap = 12;
+constexpr int kEqTitleTop = 206;
+constexpr int kEqTitleButtonWidth = 30;
+constexpr int kEqTitleButtonHeight = 22;
+constexpr int kEqSliderMin = -120;
+constexpr int kEqSliderMax = 120;
+constexpr float kEqNudgeStepDb = 0.5f;
+constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
+                                                                         "2.5k", "6.3k", "16k"};
+
+struct EqPreset {
+    const char* name;
+    std::array<float, config::kEqBandCount> gainsDb;
+};
+
+constexpr std::array<EqPreset, 6> kEqPresets = {{
+    {"Zero", {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}},
+    {"Bass Boost", {4.5f, 3.0f, 1.0f, 0.0f, -0.5f, -1.0f, -1.0f}},
+    {"Treble Boost", {-1.5f, -1.0f, 0.0f, 0.0f, 1.5f, 3.5f, 4.5f}},
+    {"Vocal", {-2.0f, -1.0f, 1.5f, 3.0f, 2.0f, 0.5f, -1.0f}},
+    {"Loudness", {3.0f, 2.0f, 0.5f, 0.0f, 1.0f, 2.0f, 2.5f}},
+    {"V Shape", {3.5f, 2.0f, -1.0f, -2.0f, -0.5f, 2.0f, 3.5f}},
+}};
+
+constexpr uint16_t kEqPresetCustomIndex = static_cast<uint16_t>(kEqPresets.size());
+constexpr const char* kEqPresetOptions =
+    "Zero\nBass Boost\nTreble Boost\nVocal\nLoudness\nV Shape\nCustom";
+constexpr uint32_t kEqNavigationPulsePeriodMs = config::kFrontPanelLedBreathPeriodMs;
 
 bool floatEquals(const float left, const float right) {
     return left == right || (std::isnan(left) && std::isnan(right));
@@ -43,6 +92,65 @@ bool floatEquals(const float left, const float right) {
 
 bool temperatureReadingEquals(const TemperatureReading& left, const TemperatureReading& right) {
     return left.valid == right.valid && floatEquals(left.celsius, right.celsius);
+}
+
+bool eqBandGainsEqual(const std::array<float, config::kEqBandCount>& left,
+                      const std::array<float, config::kEqBandCount>& right) {
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (!floatEquals(left[index], right[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint16_t matchingEqPresetIndex(const std::array<float, config::kEqBandCount>& gainsDb,
+                               const std::array<float, config::kEqBandCount>& customGainsDb,
+                               const bool customPresetSaved) {
+    if (customPresetSaved && eqBandGainsEqual(gainsDb, customGainsDb)) {
+        return kEqPresetCustomIndex;
+    }
+
+    for (std::size_t index = 0; index < kEqPresets.size(); ++index) {
+        if (eqBandGainsEqual(gainsDb, kEqPresets[index].gainsDb)) {
+            return static_cast<uint16_t>(index);
+        }
+    }
+    return kEqPresetCustomIndex;
+}
+
+lv_color_t eqSliderColorForGainDb(const float gainDb) {
+    const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    const lv_color_t minColor = lv_color_hex(0x2680EB);
+    const lv_color_t midColor = lv_color_hex(0x35B66A);
+    const lv_color_t maxColor = lv_color_hex(0xD94A38);
+    if (clampedGainDb <= 0.0f) {
+        const float normalized = (clampedGainDb - config::kEqBandMinDb) / (0.0f - config::kEqBandMinDb);
+        return lv_color_mix(midColor, minColor, static_cast<uint8_t>(std::lround(normalized * 255.0f)));
+    }
+
+    const float normalized = clampedGainDb / config::kEqBandMaxDb;
+    return lv_color_mix(maxColor, midColor, static_cast<uint8_t>(std::lround(normalized * 255.0f)));
+}
+
+int eqBarX(const std::size_t bandIndex) {
+    return kEqBarsLeft + static_cast<int>(bandIndex) * (kEqBarWidth + kEqBarGap);
+}
+
+int eqAxisYForDb(const float gainDb) {
+    const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    const float normalized =
+        (config::kEqBandMaxDb - clampedGainDb) / (config::kEqBandMaxDb - config::kEqBandMinDb);
+    return kEqChartTop + static_cast<int>(std::lround(normalized * static_cast<float>(kEqChartHeight)));
+}
+
+uint8_t navigationPulseMix(const uint32_t nowMs) {
+    const uint32_t periodMs = std::max<uint32_t>(kEqNavigationPulsePeriodMs, 300U);
+    const uint32_t halfPeriodMs = std::max<uint32_t>(periodMs / 2U, 1U);
+    const uint32_t elapsedMs = nowMs % periodMs;
+    const uint32_t rampMs = elapsedMs < halfPeriodMs ? elapsedMs : (periodMs - elapsedMs);
+    const float normalized = static_cast<float>(rampMs) / static_cast<float>(halfPeriodMs);
+    return static_cast<uint8_t>(std::lround(80.0f + (175.0f * normalized)));
 }
 
 const char* bluetoothLinkText(const AppState& state) {
@@ -106,6 +214,7 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.audioInputPeakPermille == right.audioInputPeakPermille &&
            left.audioClipWarning == right.audioClipWarning &&
            left.audioTestToneActive == right.audioTestToneActive && left.eqEnabled == right.eqEnabled &&
+           eqBandGainsEqual(left.eqBandGainDb, right.eqBandGainDb) &&
            floatEquals(left.volumeDb, right.volumeDb);
 }
 
@@ -169,7 +278,13 @@ bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) 
     lastState_ = AppState {};
     volumePreviewDb_ = lastState_.volumeDb;
     lastVolumeCommandDb_ = volumePreviewDb_;
+    eqPreviewGainDb_ = lastState_.eqBandGainDb;
+    lastEqBandCommandDb_ = eqPreviewGainDb_;
+    lastEqBandCommandMs_.fill(0);
+    eqBandPreviewActive_.fill(false);
+    lastEqInteractionMs_ = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     activeView_ = View::Main;
+    setActiveView(activeView_);
     updateStateLabels(lastState_);
     updateTouchStatusLabel();
 
@@ -181,6 +296,13 @@ bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) 
 void LvglUi::updateState(const AppState& state) {
     if (!initialized_) {
         return;
+    }
+
+    if (state.uiBackRequestCount != lastUiBackRequestCount_) {
+        lastUiBackRequestCount_ = state.uiBackRequestCount;
+        if (activeView_ == View::Eq) {
+            navigateBackFromEq("Panel");
+        }
     }
 
     if (volumePreviewActive_) {
@@ -197,6 +319,22 @@ void LvglUi::updateState(const AppState& state) {
         syncVolumeSliderFromState(state);
     }
 
+    for (std::size_t index = 0; index < eqBandPreviewActive_.size(); ++index) {
+        if (eqBandPreviewActive_[index]) {
+            const bool gainCommitted = floatEquals(state.eqBandGainDb[index], eqPreviewGainDb_[index]);
+            const bool appGainChanged = !floatEquals(state.eqBandGainDb[index], lastState_.eqBandGainDb[index]);
+            if (gainCommitted || appGainChanged) {
+                eqBandPreviewActive_[index] = false;
+            }
+        }
+        if (!eqBandPreviewActive_[index]) {
+            eqPreviewGainDb_[index] = state.eqBandGainDb[index];
+            lastEqBandCommandDb_[index] = state.eqBandGainDb[index];
+        }
+    }
+    syncEqSlidersFromState(state);
+    syncEqPresetDropdown(state);
+
     if (displayedStateEquals(lastState_, state)) {
         lastState_ = state;
         return;
@@ -212,6 +350,14 @@ void LvglUi::process() {
     }
 
     lv_timer_handler();
+    updateEqNavigationCueAnimation();
+
+    const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (activeView_ == View::Eq && (nowMs - lastEqInteractionMs_) >= kEqInactivityTimeoutMs) {
+        navigateBackFromEq("EQ idle");
+        lastEqInteractionMs_ = nowMs;
+    }
+
     updateTouchStatusLabel();
 }
 
@@ -352,6 +498,256 @@ void LvglUi::onBtNextButtonClicked(lv_event_t* event) {
     self->recordUiAction("Next");
 }
 
+void LvglUi::onEqButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->noteEqInteraction();
+    self->setActiveView(View::Eq);
+    self->recordUiAction("EQ");
+}
+
+void LvglUi::onEqToggleSwitchChanged(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr || self->eqToggleSwitch_ == nullptr) {
+        return;
+    }
+
+    const lv_event_code_t code = lv_event_get_code(event);
+    if (code != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetEqEnabled;
+    command.enabled = lv_obj_has_state(self->eqToggleSwitch_, LV_STATE_CHECKED);
+    self->postCommand(command);
+    self->recordUiAction(command.enabled ? "EQ On" : "EQ Off");
+}
+
+void LvglUi::onEqPresetDropdownChanged(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr || self->eqPresetDropdown_ == nullptr || self->eqPresetDropdownSyncing_) {
+        return;
+    }
+
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+
+    const uint16_t selected = lv_dropdown_get_selected(self->eqPresetDropdown_);
+    if (selected < kEqPresets.size()) {
+        self->applyEqPresetGains(kEqPresets[selected].gainsDb, kEqPresets[selected].name);
+        return;
+    }
+    if (selected == kEqPresetCustomIndex) {
+        self->applyEqPresetGains(self->lastState_.settings.customEqBandGainDb, "Custom");
+    }
+}
+
+void LvglUi::onEqSaveButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    if (!self->eqCustomPresetDirty(self->lastState_)) {
+        return;
+    }
+
+    self->noteEqInteraction();
+    self->setEqSaveConfirmVisible(true);
+    self->recordUiAction("Save?");
+}
+
+void LvglUi::onEqSaveConfirmClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SaveEqCustomPreset;
+    command.eqBandGainsDb = self->currentEqGainsForUi();
+    self->postCommand(command);
+    self->noteEqInteraction();
+    self->setEqSaveConfirmVisible(false);
+
+    if (self->eqPresetDropdown_ != nullptr) {
+        self->eqPresetDropdownSyncing_ = true;
+        lv_dropdown_set_selected(self->eqPresetDropdown_, kEqPresetCustomIndex);
+        self->eqPresetDropdownSyncing_ = false;
+    }
+
+    self->recordUiAction("Save EQ");
+}
+
+void LvglUi::onEqSaveCancelClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->noteEqInteraction();
+    self->setEqSaveConfirmVisible(false);
+    self->recordUiAction("Save no");
+}
+
+void LvglUi::onEqBandTitleClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    lv_obj_t* const button = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (button == nullptr) {
+        return;
+    }
+
+    for (std::size_t index = 0; index < config::kEqBandCount; ++index) {
+        if (self->eqBandTitleButtons_[index] == button) {
+            self->noteEqInteraction();
+            self->selectedEqBandIndex_ = index;
+            self->refreshEqLabels(self->lastState_);
+            self->recordUiAction(kEqBandNames[index]);
+            return;
+        }
+    }
+}
+
+void LvglUi::onEqBandNudgeButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    lv_obj_t* const button = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (button == nullptr) {
+        return;
+    }
+
+    float deltaDb = 0.0f;
+    if (button == self->eqAdjustMinusButton_) {
+        deltaDb = -kEqNudgeStepDb;
+    } else if (button == self->eqAdjustPlusButton_) {
+        deltaDb = kEqNudgeStepDb;
+    }
+
+    const std::size_t bandIndex = self->selectedEqBandIndex_;
+    if (bandIndex >= config::kEqBandCount || deltaDb == 0.0f) {
+        return;
+    }
+
+    self->noteEqInteraction();
+    const float currentGainDb = self->eqBandPreviewActive_[bandIndex] ? self->eqPreviewGainDb_[bandIndex]
+                                                                       : self->lastState_.eqBandGainDb[bandIndex];
+    const float nextGainDb =
+        std::clamp(currentGainDb + deltaDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    if (floatEquals(nextGainDb, currentGainDb)) {
+        return;
+    }
+
+    self->eqBandPreviewActive_[bandIndex] = true;
+    self->eqPreviewGainDb_[bandIndex] = nextGainDb;
+    self->lastEqBandCommandDb_[bandIndex] = nextGainDb;
+    self->lastEqBandCommandMs_[bandIndex] = esp_log_timestamp();
+
+    if (self->eqBandSliders_[bandIndex] != nullptr) {
+        lv_slider_set_value(self->eqBandSliders_[bandIndex], self->eqGainDbToSliderValue(nextGainDb), LV_ANIM_OFF);
+    }
+
+    Command command {};
+    command.type = CommandType::SetEqBandGain;
+    command.eqBandIndex = static_cast<uint8_t>(bandIndex);
+    command.eqBandGainDb = nextGainDb;
+    self->postCommand(command);
+    self->refreshEqLabels(self->lastState_);
+    self->recordUiAction(deltaDb < 0.0f ? "EQ -" : "EQ +");
+}
+
+void LvglUi::onEqBandSliderEvent(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    lv_obj_t* const slider = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (slider == nullptr) {
+        return;
+    }
+
+    std::size_t bandIndex = self->eqBandSliders_.size();
+    for (std::size_t index = 0; index < self->eqBandSliders_.size(); ++index) {
+        if (self->eqBandSliders_[index] == slider) {
+            bandIndex = index;
+            break;
+        }
+    }
+    if (bandIndex >= self->eqBandSliders_.size()) {
+        return;
+    }
+
+      const lv_event_code_t code = lv_event_get_code(event);
+      if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) {
+          return;
+      }
+
+      const bool wasSelected = self->selectedEqBandIndex_ == bandIndex;
+      if (!wasSelected) {
+          self->noteEqInteraction();
+          self->selectedEqBandIndex_ = bandIndex;
+          const float currentGainDb = self->eqBandPreviewActive_[bandIndex] ? self->eqPreviewGainDb_[bandIndex]
+                                                                            : self->lastState_.eqBandGainDb[bandIndex];
+          const int currentSliderValue = self->eqGainDbToSliderValue(currentGainDb);
+          if (lv_slider_get_value(slider) != currentSliderValue) {
+              lv_slider_set_value(slider, currentSliderValue, LV_ANIM_OFF);
+          }
+          self->refreshEqLabels(self->lastState_);
+          if (code == LV_EVENT_RELEASED) {
+              self->recordUiAction(kEqBandNames[bandIndex]);
+          }
+          return;
+      }
+
+      self->noteEqInteraction();
+      self->selectedEqBandIndex_ = bandIndex;
+      self->eqBandPreviewActive_[bandIndex] = true;
+      self->eqPreviewGainDb_[bandIndex] = self->sliderValueToEqGainDb(lv_slider_get_value(slider));
+      self->refreshEqLabels(self->lastState_);
+
+    const bool gainChanged = !floatEquals(self->eqPreviewGainDb_[bandIndex], self->lastEqBandCommandDb_[bandIndex]);
+    const uint32_t nowMs = esp_log_timestamp();
+    const bool liveIntervalElapsed = self->lastEqBandCommandMs_[bandIndex] == 0 ||
+                                     (nowMs - self->lastEqBandCommandMs_[bandIndex]) >=
+                                         kLiveVolumeUpdateIntervalMs;
+
+    if (code == LV_EVENT_VALUE_CHANGED && gainChanged && liveIntervalElapsed && self->commandBus_ != nullptr) {
+        Command command {};
+        command.type = CommandType::SetEqBandGain;
+        command.eqBandIndex = static_cast<uint8_t>(bandIndex);
+        command.eqBandGainDb = self->eqPreviewGainDb_[bandIndex];
+        if (self->commandBus_->post(command, 0)) {
+            self->lastEqBandCommandDb_[bandIndex] = self->eqPreviewGainDb_[bandIndex];
+            self->lastEqBandCommandMs_[bandIndex] = nowMs;
+        }
+    }
+
+    if (code == LV_EVENT_RELEASED) {
+        if (gainChanged) {
+            Command command {};
+            command.type = CommandType::SetEqBandGain;
+            command.eqBandIndex = static_cast<uint8_t>(bandIndex);
+            command.eqBandGainDb = self->eqPreviewGainDb_[bandIndex];
+            self->postCommand(command);
+            self->lastEqBandCommandDb_[bandIndex] = self->eqPreviewGainDb_[bandIndex];
+            self->lastEqBandCommandMs_[bandIndex] = nowMs;
+        }
+        self->recordUiAction(kEqBandNames[bandIndex]);
+    }
+}
+
 void LvglUi::onDebugButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -485,8 +881,8 @@ bool LvglUi::createWidgets() {
     const int mainVolumeLabelTop = 156;
     const int mainVolumeSliderTop = 176;
     const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
-    const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
-    const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
+      const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
+      const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
     const int debugStatusLabelWidth = debugCardWidth - (kCardPadding * 2);
     const int buttonStackHeight = (kButtonHeight * kDebugButtonCount) + (kButtonGap * (kDebugButtonCount - 1));
     const int buttonTop = kCardTop + kButtonTopOffset;
@@ -520,6 +916,17 @@ bool LvglUi::createWidgets() {
     lv_label_set_text_static(subtitle, "Main controls");
     lv_obj_set_style_text_color(subtitle, lv_color_hex(0x9BA7B4), 0);
     lv_obj_align_to(subtitle, title, LV_ALIGN_OUT_RIGHT_MID, kHeaderGap, 0);
+
+    mainEqButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainEqButton_, 64, 30);
+    lv_obj_align(mainEqButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, 6);
+    lv_obj_set_style_radius(mainEqButton_, 16, 0);
+    lv_obj_set_style_shadow_width(mainEqButton_, 0, 0);
+    lv_obj_add_event_cb(mainEqButton_, &LvglUi::onEqButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* mainEqButtonLabel = lv_label_create(mainEqButton_);
+    lv_label_set_text_static(mainEqButtonLabel, "EQ");
+    lv_obj_center(mainEqButtonLabel);
 
     lv_obj_t* mainCard = lv_obj_create(mainPanel_);
     lv_obj_set_size(mainCard, cardWidth, cardHeight);
@@ -629,6 +1036,204 @@ bool LvglUi::createWidgets() {
     lv_slider_set_range(mainVolumeSlider_, 0, 100);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_VALUE_CHANGED, this);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_RELEASED, this);
+
+    eqPanel_ = lv_obj_create(screen);
+    lv_obj_set_size(eqPanel_, screenWidth, screenHeight);
+    lv_obj_align(eqPanel_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_opa(eqPanel_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(eqPanel_, 0, 0);
+    lv_obj_set_style_radius(eqPanel_, 0, 0);
+    lv_obj_set_style_pad_all(eqPanel_, 0, 0);
+    lv_obj_set_scrollbar_mode(eqPanel_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(eqPanel_, LV_OBJ_FLAG_SCROLLABLE);
+
+    eqToggleSwitch_ = lv_switch_create(eqPanel_);
+    lv_obj_set_size(eqToggleSwitch_, 56, 30);
+    lv_obj_align(eqToggleSwitch_, LV_ALIGN_TOP_LEFT, kScreenMargin, kEqHeaderButtonY);
+    lv_obj_add_event_cb(eqToggleSwitch_, &LvglUi::onEqToggleSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+    const lv_style_selector_t eqSwitchOnIndicatorSelector =
+        static_cast<lv_style_selector_t>(static_cast<uint32_t>(LV_PART_INDICATOR) |
+                                         static_cast<uint32_t>(LV_STATE_CHECKED));
+    lv_obj_set_style_bg_color(eqToggleSwitch_, lv_color_hex(0xA63B2E), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(eqToggleSwitch_, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(eqToggleSwitch_, lv_color_hex(0x4E8F45), eqSwitchOnIndicatorSelector);
+    lv_obj_set_style_bg_opa(eqToggleSwitch_, LV_OPA_COVER, eqSwitchOnIndicatorSelector);
+    lv_obj_set_style_bg_color(eqToggleSwitch_, lv_color_hex(0xE6EEF5), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(eqToggleSwitch_, LV_OPA_COVER, LV_PART_KNOB);
+
+    eqPresetDropdown_ = lv_dropdown_create(eqPanel_);
+    lv_obj_set_size(eqPresetDropdown_, kEqPresetWidth, 30);
+    lv_obj_align(eqPresetDropdown_, LV_ALIGN_TOP_LEFT, kEqPresetX, kEqHeaderButtonY);
+    lv_dropdown_set_options_static(eqPresetDropdown_, kEqPresetOptions);
+    lv_dropdown_set_selected(eqPresetDropdown_, 0);
+    lv_obj_add_event_cb(eqPresetDropdown_, &LvglUi::onEqPresetDropdownChanged, LV_EVENT_VALUE_CHANGED, this);
+
+    eqSaveButton_ = lv_button_create(eqPanel_);
+    lv_obj_set_size(eqSaveButton_, kEqSaveButtonWidth, 32);
+    lv_obj_align(eqSaveButton_, LV_ALIGN_TOP_LEFT, kEqSaveButtonX, kEqHeaderButtonY);
+    lv_obj_set_style_radius(eqSaveButton_, 16, 0);
+    lv_obj_set_style_shadow_width(eqSaveButton_, 0, 0);
+    lv_obj_set_style_bg_color(eqSaveButton_, lv_color_hex(0x1A2A3A), 0);
+    lv_obj_set_style_bg_opa(eqSaveButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqSaveButton_, 1, 0);
+    lv_obj_set_style_border_color(eqSaveButton_, lv_color_hex(0x35526F), 0);
+    lv_obj_set_style_text_color(eqSaveButton_, lv_color_hex(0xE8EEF5), 0);
+    lv_obj_add_event_cb(eqSaveButton_, &LvglUi::onEqSaveButtonClicked, LV_EVENT_CLICKED, this);
+
+    lv_obj_t* eqSaveButtonLabel = lv_label_create(eqSaveButton_);
+    lv_label_set_text_static(eqSaveButtonLabel, "Save");
+    lv_obj_center(eqSaveButtonLabel);
+
+    eqBackArrowLabel_ = lv_label_create(eqPanel_);
+    lv_label_set_text_static(eqBackArrowLabel_, LV_SYMBOL_LEFT);
+    lv_obj_align(eqBackArrowLabel_, LV_ALIGN_TOP_LEFT, kEqBackArrowX, 9);
+    lv_obj_set_style_text_color(eqBackArrowLabel_, lv_color_hex(0x2F7CFF), 0);
+    lv_obj_set_style_text_opa(eqBackArrowLabel_, LV_OPA_COVER, 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(eqBackArrowLabel_, &lv_font_montserrat_20, 0);
+#endif
+
+    eqAdjustMinusButton_ = lv_button_create(eqPanel_);
+    lv_obj_set_size(eqAdjustMinusButton_, kEqControlButtonWidth, kEqControlButtonHeight);
+    lv_obj_align(eqAdjustMinusButton_, LV_ALIGN_TOP_LEFT, kEqControlButtonX, kEqControlMinusY);
+    lv_obj_set_style_radius(eqAdjustMinusButton_, 16, 0);
+    lv_obj_set_style_shadow_width(eqAdjustMinusButton_, 0, 0);
+    lv_obj_set_style_bg_color(eqAdjustMinusButton_, lv_color_hex(0x1A2530), 0);
+    lv_obj_set_style_bg_opa(eqAdjustMinusButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqAdjustMinusButton_, 1, 0);
+    lv_obj_set_style_border_color(eqAdjustMinusButton_, lv_color_hex(0x314252), 0);
+    lv_obj_set_style_text_color(eqAdjustMinusButton_, lv_color_hex(0xE8EEF5), 0);
+    lv_obj_add_event_cb(eqAdjustMinusButton_, &LvglUi::onEqBandNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(eqAdjustMinusButton_, &LvglUi::onEqBandNudgeButtonClicked, LV_EVENT_LONG_PRESSED_REPEAT, this);
+
+    lv_obj_t* eqAdjustMinusLabel = lv_label_create(eqAdjustMinusButton_);
+    lv_label_set_text_static(eqAdjustMinusLabel, "-");
+    lv_obj_center(eqAdjustMinusLabel);
+
+    eqAdjustPlusButton_ = lv_button_create(eqPanel_);
+    lv_obj_set_size(eqAdjustPlusButton_, kEqControlButtonWidth, kEqControlButtonHeight);
+    lv_obj_align(eqAdjustPlusButton_, LV_ALIGN_TOP_LEFT, kEqControlButtonX, kEqControlPlusY);
+    lv_obj_set_style_radius(eqAdjustPlusButton_, 16, 0);
+    lv_obj_set_style_shadow_width(eqAdjustPlusButton_, 0, 0);
+    lv_obj_set_style_bg_color(eqAdjustPlusButton_, lv_color_hex(0x1A2530), 0);
+    lv_obj_set_style_bg_opa(eqAdjustPlusButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqAdjustPlusButton_, 1, 0);
+    lv_obj_set_style_border_color(eqAdjustPlusButton_, lv_color_hex(0x314252), 0);
+    lv_obj_set_style_text_color(eqAdjustPlusButton_, lv_color_hex(0xE8EEF5), 0);
+    lv_obj_add_event_cb(eqAdjustPlusButton_, &LvglUi::onEqBandNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(eqAdjustPlusButton_, &LvglUi::onEqBandNudgeButtonClicked, LV_EVENT_LONG_PRESSED_REPEAT, this);
+
+    lv_obj_t* eqAdjustPlusLabel = lv_label_create(eqAdjustPlusButton_);
+    lv_label_set_text_static(eqAdjustPlusLabel, "+");
+    lv_obj_center(eqAdjustPlusLabel);
+
+    const std::array<float, 3> axisMarksDb = {12.0f, 0.0f, -12.0f};
+    for (const float markDb : axisMarksDb) {
+        lv_obj_t* axisLabel = lv_label_create(eqPanel_);
+        char axisText[16] = {};
+        if (markDb > 0.0f) {
+            std::snprintf(axisText, sizeof(axisText), "+%.0f", static_cast<double>(markDb));
+        } else {
+            std::snprintf(axisText, sizeof(axisText), "%.0f", static_cast<double>(markDb));
+        }
+        lv_label_set_text(axisLabel, axisText);
+        lv_obj_set_width(axisLabel, kEqAxisLabelWidth);
+        lv_obj_align(axisLabel, LV_ALIGN_TOP_LEFT, kEqAxisLabelX, eqAxisYForDb(markDb) - 8);
+        lv_obj_set_style_text_align(axisLabel, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_color(axisLabel, lv_color_hex(0x8FA0B2), 0);
+        lv_obj_set_style_text_letter_space(axisLabel, -1, 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+        lv_obj_set_style_text_font(axisLabel, &lv_font_montserrat_12, 0);
+#endif
+    }
+
+    for (std::size_t index = 0; index < config::kEqBandCount; ++index) {
+        const int barX = eqBarX(index);
+
+        eqBandSliders_[index] = lv_slider_create(eqPanel_);
+        lv_obj_set_size(eqBandSliders_[index], kEqBarWidth, kEqChartHeight);
+        lv_obj_align(eqBandSliders_[index], LV_ALIGN_TOP_LEFT, barX, kEqChartTop);
+        lv_slider_set_range(eqBandSliders_[index], kEqSliderMin, kEqSliderMax);
+        lv_slider_set_mode(eqBandSliders_[index], LV_SLIDER_MODE_SYMMETRICAL);
+        lv_obj_set_style_radius(eqBandSliders_[index], 8, 0);
+        lv_obj_set_style_bg_color(eqBandSliders_[index], lv_color_hex(0x202B36), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(eqBandSliders_[index], LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(eqBandSliders_[index], LV_OPA_TRANSP, LV_PART_KNOB);
+        lv_obj_set_style_border_width(eqBandSliders_[index], 0, LV_PART_KNOB);
+        lv_obj_set_style_pad_all(eqBandSliders_[index], 0, LV_PART_KNOB);
+        lv_obj_add_event_cb(eqBandSliders_[index], &LvglUi::onEqBandSliderEvent, LV_EVENT_VALUE_CHANGED, this);
+        lv_obj_add_event_cb(eqBandSliders_[index], &LvglUi::onEqBandSliderEvent, LV_EVENT_RELEASED, this);
+
+        eqBandTitleButtons_[index] = lv_button_create(eqPanel_);
+        lv_obj_set_size(eqBandTitleButtons_[index], kEqTitleButtonWidth, kEqTitleButtonHeight);
+        lv_obj_align(eqBandTitleButtons_[index], LV_ALIGN_TOP_LEFT, barX - 5, kEqTitleTop);
+        lv_obj_set_style_radius(eqBandTitleButtons_[index], 10, 0);
+        lv_obj_set_style_shadow_width(eqBandTitleButtons_[index], 0, 0);
+        lv_obj_add_event_cb(eqBandTitleButtons_[index], &LvglUi::onEqBandTitleClicked, LV_EVENT_CLICKED, this);
+
+        eqBandTitleLabels_[index] = lv_label_create(eqBandTitleButtons_[index]);
+        lv_label_set_text_static(eqBandTitleLabels_[index], kEqBandNames[index]);
+        lv_obj_set_style_text_letter_space(eqBandTitleLabels_[index], -1, 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+        lv_obj_set_style_text_font(eqBandTitleLabels_[index], &lv_font_montserrat_12, 0);
+#endif
+        lv_obj_center(eqBandTitleLabels_[index]);
+    }
+
+    eqSaveConfirmOverlay_ = lv_obj_create(eqPanel_);
+    lv_obj_set_size(eqSaveConfirmOverlay_, screenWidth, screenHeight);
+    lv_obj_align(eqSaveConfirmOverlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(eqSaveConfirmOverlay_, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(eqSaveConfirmOverlay_, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(eqSaveConfirmOverlay_, 0, 0);
+    lv_obj_set_style_radius(eqSaveConfirmOverlay_, 0, 0);
+    lv_obj_set_style_pad_all(eqSaveConfirmOverlay_, 0, 0);
+    lv_obj_clear_flag(eqSaveConfirmOverlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(eqSaveConfirmOverlay_, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t* eqSaveConfirmCard = lv_obj_create(eqSaveConfirmOverlay_);
+    lv_obj_set_size(eqSaveConfirmCard, 224, 94);
+    lv_obj_center(eqSaveConfirmCard);
+    lv_obj_set_style_bg_color(eqSaveConfirmCard, lv_color_hex(0x141D26), 0);
+    lv_obj_set_style_bg_opa(eqSaveConfirmCard, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqSaveConfirmCard, 1, 0);
+    lv_obj_set_style_border_color(eqSaveConfirmCard, lv_color_hex(0x2B3947), 0);
+    lv_obj_set_style_radius(eqSaveConfirmCard, 18, 0);
+    lv_obj_set_style_pad_all(eqSaveConfirmCard, 12, 0);
+    lv_obj_clear_flag(eqSaveConfirmCard, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* eqSaveConfirmTitle = lv_label_create(eqSaveConfirmCard);
+    lv_label_set_text_static(eqSaveConfirmTitle, "Save Custom preset?");
+    lv_obj_set_style_text_color(eqSaveConfirmTitle, lv_color_hex(0xF2F6FA), 0);
+    lv_obj_align(eqSaveConfirmTitle, LV_ALIGN_TOP_MID, 0, 2);
+
+    lv_obj_t* eqSaveCancelButton = lv_button_create(eqSaveConfirmCard);
+    lv_obj_set_size(eqSaveCancelButton, 84, 32);
+    lv_obj_align(eqSaveCancelButton, LV_ALIGN_BOTTOM_LEFT, 10, -6);
+    lv_obj_set_style_radius(eqSaveCancelButton, 16, 0);
+    lv_obj_set_style_shadow_width(eqSaveCancelButton, 0, 0);
+    lv_obj_set_style_bg_color(eqSaveCancelButton, lv_color_hex(0x1A2530), 0);
+    lv_obj_set_style_bg_opa(eqSaveCancelButton, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqSaveCancelButton, 1, 0);
+    lv_obj_set_style_border_color(eqSaveCancelButton, lv_color_hex(0x314252), 0);
+    lv_obj_add_event_cb(eqSaveCancelButton, &LvglUi::onEqSaveCancelClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* eqSaveCancelLabel = lv_label_create(eqSaveCancelButton);
+    lv_label_set_text_static(eqSaveCancelLabel, "Cancel");
+    lv_obj_center(eqSaveCancelLabel);
+
+    lv_obj_t* eqSaveConfirmButton = lv_button_create(eqSaveConfirmCard);
+    lv_obj_set_size(eqSaveConfirmButton, 84, 32);
+    lv_obj_align(eqSaveConfirmButton, LV_ALIGN_BOTTOM_RIGHT, -10, -6);
+    lv_obj_set_style_radius(eqSaveConfirmButton, 16, 0);
+    lv_obj_set_style_shadow_width(eqSaveConfirmButton, 0, 0);
+    lv_obj_set_style_bg_color(eqSaveConfirmButton, lv_color_hex(0x1A2A3A), 0);
+    lv_obj_set_style_bg_opa(eqSaveConfirmButton, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eqSaveConfirmButton, 1, 0);
+    lv_obj_set_style_border_color(eqSaveConfirmButton, lv_color_hex(0x3A5F84), 0);
+    lv_obj_add_event_cb(eqSaveConfirmButton, &LvglUi::onEqSaveConfirmClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* eqSaveConfirmLabel = lv_label_create(eqSaveConfirmButton);
+    lv_label_set_text_static(eqSaveConfirmLabel, "Save");
+    lv_obj_center(eqSaveConfirmLabel);
 
     debugPanel_ = lv_obj_create(screen);
     lv_obj_set_size(debugPanel_, screenWidth, screenHeight);
@@ -776,7 +1381,12 @@ bool LvglUi::createWidgets() {
 }
 
 void LvglUi::setActiveView(const View view) {
+    const View previousView = activeView_;
     activeView_ = view;
+
+    if (view == View::Eq) {
+        noteEqInteraction();
+    }
 
     if (mainPanel_ != nullptr) {
         if (view == View::Main) {
@@ -786,11 +1396,31 @@ void LvglUi::setActiveView(const View view) {
         }
     }
 
+    if (eqPanel_ != nullptr) {
+        if (view == View::Eq) {
+            lv_obj_clear_flag(eqPanel_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(eqPanel_, LV_OBJ_FLAG_HIDDEN);
+            setEqSaveConfirmVisible(false);
+        }
+    }
+
     if (debugPanel_ != nullptr) {
         if (view == View::Debug) {
             lv_obj_clear_flag(debugPanel_, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(debugPanel_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (initialized_ && commandBus_ != nullptr) {
+        const bool eqWasActive = previousView == View::Eq;
+        const bool eqIsActive = view == View::Eq;
+        if (eqWasActive != eqIsActive) {
+            Command command {};
+            command.type = CommandType::SetUiEqScreenActive;
+            command.enabled = eqIsActive;
+            postCommand(command);
         }
     }
 }
@@ -806,6 +1436,140 @@ void LvglUi::syncVolumeSliderFromState(const AppState& state) {
     }
 }
 
+void LvglUi::syncEqSlidersFromState(const AppState& state) {
+    for (std::size_t index = 0; index < eqBandSliders_.size(); ++index) {
+        if (eqBandSliders_[index] == nullptr) {
+            continue;
+        }
+
+        const float gainDb = eqBandPreviewActive_[index] ? eqPreviewGainDb_[index] : state.eqBandGainDb[index];
+        if (!eqBandPreviewActive_[index]) {
+            const int sliderValue = eqGainDbToSliderValue(gainDb);
+            if (lv_slider_get_value(eqBandSliders_[index]) != sliderValue) {
+                lv_slider_set_value(eqBandSliders_[index], sliderValue, LV_ANIM_OFF);
+            }
+        }
+        applyEqSliderVisual(index, gainDb);
+    }
+}
+
+void LvglUi::syncEqPresetDropdown(const AppState& state) {
+    if (eqPresetDropdown_ == nullptr) {
+        return;
+    }
+
+    bool anyPreviewActive = false;
+    for (const bool previewActive : eqBandPreviewActive_) {
+        if (previewActive) {
+            anyPreviewActive = true;
+            break;
+        }
+    }
+    if (anyPreviewActive) {
+        return;
+    }
+
+    const uint16_t presetIndex =
+        matchingEqPresetIndex(state.eqBandGainDb, state.settings.customEqBandGainDb, state.settings.customEqPresetSaved);
+    if (lv_dropdown_get_selected(eqPresetDropdown_) == presetIndex) {
+        return;
+    }
+
+    eqPresetDropdownSyncing_ = true;
+    lv_dropdown_set_selected(eqPresetDropdown_, presetIndex);
+    eqPresetDropdownSyncing_ = false;
+}
+
+void LvglUi::setEqSaveConfirmVisible(const bool visible) {
+    if (eqSaveConfirmOverlay_ == nullptr) {
+        return;
+    }
+
+    if (visible) {
+        lv_obj_clear_flag(eqSaveConfirmOverlay_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(eqSaveConfirmOverlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void LvglUi::updateEqSaveButtonVisibility(const AppState& state) {
+    if (eqSaveButton_ == nullptr) {
+        return;
+    }
+
+    if (eqCustomPresetDirty(state)) {
+        lv_obj_clear_flag(eqSaveButton_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(eqSaveButton_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+bool LvglUi::eqCustomPresetDirty(const AppState& state) const {
+    const auto currentGainsDb = currentEqGainsForUi();
+
+    if (state.settings.customEqPresetSaved && eqBandGainsEqual(currentGainsDb, state.settings.customEqBandGainDb)) {
+        return false;
+    }
+
+    for (const EqPreset& preset : kEqPresets) {
+        if (eqBandGainsEqual(currentGainsDb, preset.gainsDb)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void LvglUi::noteEqInteraction() {
+    lastEqInteractionMs_ = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+void LvglUi::updateEqNavigationCueAnimation() {
+    if (eqBackArrowLabel_ == nullptr || activeView_ != View::Eq) {
+        return;
+    }
+
+    const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    const uint8_t mix = navigationPulseMix(nowMs);
+    const lv_color_t arrowColor = lv_color_mix(lv_color_hex(0x8EC6FF), lv_color_hex(0x1E5CFF), mix);
+    lv_obj_set_style_text_color(eqBackArrowLabel_, arrowColor, 0);
+    lv_obj_set_style_text_opa(eqBackArrowLabel_, mix, 0);
+}
+
+void LvglUi::navigateBackFromEq(const char* const actionName) {
+    if (activeView_ != View::Eq) {
+        return;
+    }
+
+    setEqSaveConfirmVisible(false);
+    setActiveView(View::Main);
+    recordUiAction(actionName == nullptr ? "Back" : actionName);
+}
+
+void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* const actionName) {
+    eqBandPreviewActive_.fill(false);
+    eqPreviewGainDb_ = gainsDb;
+    lastEqBandCommandDb_ = gainsDb;
+    syncEqSlidersFromState(lastState_);
+    refreshEqLabels(lastState_);
+
+    Command command {};
+    command.type = CommandType::SetEqBandGains;
+    command.eqBandGainsDb = gainsDb;
+    postCommand(command);
+    recordUiAction(actionName);
+}
+
+std::array<float, config::kEqBandCount> LvglUi::currentEqGainsForUi() const {
+    std::array<float, config::kEqBandCount> gainsDb = lastState_.eqBandGainDb;
+    for (std::size_t index = 0; index < gainsDb.size(); ++index) {
+        if (eqBandPreviewActive_[index]) {
+            gainsDb[index] = eqPreviewGainDb_[index];
+        }
+    }
+    return gainsDb;
+}
+
 void LvglUi::refreshMainVolumeLabel() {
     if (mainVolumeLabel_ == nullptr) {
         return;
@@ -819,6 +1583,56 @@ void LvglUi::refreshMainVolumeLabel() {
                   volumePreviewActive_ ? "  (UI)" : "",
                   lastState_.audioClipWarning ? "   CLIP!" : "");
     setLabelTextIfChanged(mainVolumeLabel_, text);
+}
+
+void LvglUi::refreshEqLabels(const AppState& state) {
+    if (eqToggleSwitch_ == nullptr) {
+        return;
+    }
+
+    if (state.eqEnabled) {
+        lv_obj_add_state(eqToggleSwitch_, LV_STATE_CHECKED);
+    } else {
+        lv_obj_remove_state(eqToggleSwitch_, LV_STATE_CHECKED);
+    }
+
+    for (std::size_t index = 0; index < eqBandSliders_.size(); ++index) {
+        const float gainDb = eqBandPreviewActive_[index] ? eqPreviewGainDb_[index] : state.eqBandGainDb[index];
+        applyEqSliderVisual(index, gainDb);
+
+        if (index < eqBandTitleButtons_.size() && eqBandTitleButtons_[index] != nullptr) {
+            const bool selected = index == selectedEqBandIndex_;
+            lv_obj_set_style_bg_color(eqBandTitleButtons_[index],
+                                      selected ? eqSliderColorForGainDb(gainDb) : lv_color_hex(0x1A2530),
+                                      0);
+            lv_obj_set_style_bg_opa(eqBandTitleButtons_[index], LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(eqBandTitleButtons_[index], selected ? 2 : 1, 0);
+            lv_obj_set_style_border_color(eqBandTitleButtons_[index],
+                                          selected ? lv_color_hex(0xE8EEF5) : lv_color_hex(0x2D3A46),
+                                          0);
+        }
+        if (index < eqBandTitleLabels_.size() && eqBandTitleLabels_[index] != nullptr) {
+            lv_obj_set_style_text_color(eqBandTitleLabels_[index],
+                                        index == selectedEqBandIndex_ ? lv_color_hex(0xF7FAFD)
+                                                                      : lv_color_hex(0xB7C4D1),
+                                        0);
+        }
+    }
+
+    updateEqSaveButtonVisibility(state);
+}
+
+void LvglUi::applyEqSliderVisual(const std::size_t bandIndex, const float gainDb) {
+    if (bandIndex >= eqBandSliders_.size() || eqBandSliders_[bandIndex] == nullptr) {
+        return;
+    }
+
+    const lv_color_t accentColor = eqSliderColorForGainDb(gainDb);
+    lv_obj_set_style_bg_color(eqBandSliders_[bandIndex], accentColor, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(eqBandSliders_[bandIndex], LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(eqBandSliders_[bandIndex], accentColor, LV_PART_KNOB);
+    lv_obj_set_style_border_width(eqBandSliders_[bandIndex], bandIndex == selectedEqBandIndex_ ? 2 : 0, LV_PART_MAIN);
+    lv_obj_set_style_border_color(eqBandSliders_[bandIndex], lv_color_hex(0xE8EEF5), LV_PART_MAIN);
 }
 
 void LvglUi::refreshBtModeButton() {
@@ -845,6 +1659,16 @@ float LvglUi::sliderValueToVolumeDb(const int sliderValue) const {
     return config::kVolumeMinDb + (normalized * (config::kVolumeMaxDb - config::kVolumeMinDb));
 }
 
+int LvglUi::eqGainDbToSliderValue(const float gainDb) const {
+    const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    return static_cast<int>(std::lround(clampedGainDb * 10.0f));
+}
+
+float LvglUi::sliderValueToEqGainDb(const int sliderValue) const {
+    const int clampedValue = std::clamp(sliderValue, kEqSliderMin, kEqSliderMax);
+    return static_cast<float>(clampedValue) / 10.0f;
+}
+
 void LvglUi::updateStateLabels(const AppState& state) {
     if (powerLabel_ == nullptr || sourceLabel_ == nullptr || audioLabel_ == nullptr || volumeLabel_ == nullptr ||
         temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
@@ -852,8 +1676,9 @@ void LvglUi::updateStateLabels(const AppState& state) {
         mainStatusLabel_ == nullptr || mainAudioLabel_ == nullptr || mainBtLabel_ == nullptr ||
         mainArtistLabel_ == nullptr || mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr ||
         mainMuteButtonLabel_ == nullptr || mainBtPrevButton_ == nullptr || mainBtPlayPauseButton_ == nullptr ||
-        mainBtPlayPauseButtonLabel_ == nullptr || mainBtNextButton_ == nullptr || btModeButton_ == nullptr ||
-        btModeButtonLabel_ == nullptr) {
+        mainBtPlayPauseButtonLabel_ == nullptr || mainBtNextButton_ == nullptr || mainEqButton_ == nullptr ||
+        eqPanel_ == nullptr || eqToggleSwitch_ == nullptr || eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr ||
+        btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
         return;
     }
 
@@ -886,6 +1711,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
     setLabelTextIfChanged(mainMuteButtonLabel_, manualMuted ? "Unmute" : "Mute");
     lv_obj_set_style_bg_color(mainMuteButton_, manualMuted ? lv_color_hex(0xA63B2E) : lv_color_hex(0x3AA7D8), 0);
     lv_obj_set_style_bg_opa(mainMuteButton_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(mainEqButton_, state.eqEnabled ? lv_color_hex(0x4E8F45) : lv_color_hex(0x3AA7D8), 0);
+    lv_obj_set_style_bg_opa(mainEqButton_, LV_OPA_COVER, 0);
 
     const bool playbackControlsAvailable = bluetoothPlaybackControlsAvailable(state);
     const lv_color_t playbackButtonColor =
@@ -1015,6 +1842,7 @@ void LvglUi::updateStateLabels(const AppState& state) {
     lv_obj_set_style_bg_color(btModeButton_, btModeAvailable ? lv_color_hex(0x4E8F45) : lv_color_hex(0x55606A), 0);
     lv_obj_set_style_bg_opa(btModeButton_, LV_OPA_COVER, 0);
     refreshBtModeButton();
+    refreshEqLabels(state);
 }
 
 void LvglUi::postCommand(const Command& command) {

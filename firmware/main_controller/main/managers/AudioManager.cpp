@@ -62,6 +62,14 @@ void packTransportSample24(std::uint8_t* const bytes, const std::int32_t sample2
     bytes[3] = static_cast<std::uint8_t>((rawWord >> 24U) & 0xFFU);
 }
 
+std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
+    const std::uint32_t rawWord = static_cast<std::uint32_t>(bytes[0]) |
+                                  (static_cast<std::uint32_t>(bytes[1]) << 8U) |
+                                  (static_cast<std::uint32_t>(bytes[2]) << 16U) |
+                                  (static_cast<std::uint32_t>(bytes[3]) << 24U);
+    return static_cast<std::int32_t>(rawWord) >> 8;
+}
+
 bool clipAtLowInputLooksCorrupt(const uint16_t blockPeakPermille, const std::uint32_t txGainQ16) {
     if (txGainQ16 <= kUnityGainQ16) {
         return true;
@@ -107,6 +115,7 @@ void AudioManager::clearRuntimeStateLocked() {
     startupPersistentIssueLogged_ = false;
     clearInputMeter();
     clearTestTone();
+    eqProcessor_.reset();
 }
 
 bool AudioManager::configureActiveRouteLocked() {
@@ -163,6 +172,10 @@ bool AudioManager::init() {
     startupMandatoryRestartPassesRemaining_ = 0;
     livePassthroughStarted_ = false;
     btSampleRateHz_ = 0;
+    eqBandGainDb_ = makeDefaultEqBandGains();
+    eqProcessor_.setSampleRateHz(config::kAudioSampleRateHz);
+    eqProcessor_.setEnabled(eqEnabled_);
+    eqProcessor_.setBandGainsDb(eqBandGainDb_);
     clearInputMeter();
     clearTestTone();
     silentBuffer_.fill(0);
@@ -280,6 +293,32 @@ void AudioManager::setEqEnabled(const bool enabled) {
         return;
     }
     eqEnabled_ = enabled;
+    eqProcessor_.setEnabled(enabled);
+    eqProcessor_.reset();
+    unlock();
+}
+
+void AudioManager::setEqBandGain(const uint8_t bandIndex, const float gainDb) {
+    if (!lock()) {
+        return;
+    }
+
+    if (bandIndex < eqBandGainDb_.size()) {
+        eqBandGainDb_[bandIndex] = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+        eqProcessor_.setBandGainDb(bandIndex, eqBandGainDb_[bandIndex]);
+    }
+    unlock();
+}
+
+void AudioManager::setEqBandGains(const std::array<float, config::kEqBandCount>& gainsDb) {
+    if (!lock()) {
+        return;
+    }
+
+    for (std::size_t index = 0; index < eqBandGainDb_.size(); ++index) {
+        eqBandGainDb_[index] = std::clamp(gainsDb[index], config::kEqBandMinDb, config::kEqBandMaxDb);
+    }
+    eqProcessor_.setBandGainsDb(eqBandGainDb_);
     unlock();
 }
 
@@ -358,8 +397,43 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     std::size_t bytesTransferred = 0;
     uint16_t blockPeakPermille = 0;
     bool txClipped = false;
-    const esp_err_t transferErr =
-        lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideBytes, txGainQ16, &txClipped);
+    esp_err_t transferErr = ESP_OK;
+    const bool manualEqPath = shouldUseManualEqPath(shouldRunPassthrough, startupFailureLatched, softwareMuted);
+    if (manualEqPath) {
+        eqProcessor_.setSampleRateHz(lineI2s_.sampleRateHz());
+
+        std::size_t bytesRead = 0;
+        transferErr =
+            lineI2s_.readRxBlock(rxBuffer_.data(), rxBuffer_.size(), &bytesRead, &blockPeakPermille);
+        if (transferErr == ESP_OK) {
+            bytesTransferred = bytesRead;
+            const std::size_t frameCount = bytesRead / kTransportFrameBytes;
+            const uint8_t rxShiftRightBits = lineI2s_.rxShiftRightBits();
+            const std::size_t sampleCount = frameCount * config::kAudioChannelCount;
+
+            for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+                std::int32_t sample24 =
+                    unpackTransportSample24(rxBuffer_.data() + (sampleIndex * kTransportSampleBytes));
+                if (rxShiftRightBits != 0) {
+                    sample24 >>= rxShiftRightBits;
+                }
+                eqSampleBuffer_[sampleIndex] = sample24;
+            }
+
+            eqProcessor_.processInterleaved(eqSampleBuffer_.data(), frameCount);
+
+            for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+                packTransportSample24(processedBuffer_.data() + (sampleIndex * kTransportSampleBytes),
+                                      eqSampleBuffer_[sampleIndex]);
+            }
+
+            transferErr =
+                lineI2s_.writeTxBlock(processedBuffer_.data(), bytesRead, nullptr, txGainQ16, &txClipped);
+        }
+    } else {
+        transferErr =
+            lineI2s_.passthroughBlock(&bytesTransferred, &blockPeakPermille, txOverrideBytes, txGainQ16, &txClipped);
+    }
     if (transferErr != ESP_OK) {
         actualClipActive_ = false;
         if (transferErr == ESP_ERR_TIMEOUT) {
@@ -680,6 +754,13 @@ void AudioManager::fillTestToneBuffer(const std::size_t bytesToWrite) {
 
 void AudioManager::fillSilentBuffer(const std::size_t bytesToWrite) {
     std::fill_n(silentBuffer_.begin(), bytesToWrite, 0U);
+}
+
+bool AudioManager::shouldUseManualEqPath(const bool shouldRunPassthrough,
+                                         const bool startupFailureLatched,
+                                         const bool softwareMuted) const {
+    return shouldRunPassthrough && eqEnabled_ && !startupFailureLatched && !softwareMuted &&
+           testToneFramesRemaining_ == 0 && startupPrimeBlocksRemaining_ == 0;
 }
 
 void AudioManager::consumeTestToneFrames(const std::size_t bytesWritten) {

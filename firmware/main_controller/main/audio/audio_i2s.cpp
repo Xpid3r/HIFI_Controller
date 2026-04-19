@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cstring>
 #include <cstdio>
 #include <limits>
 
@@ -667,6 +668,10 @@ bool AudioI2s::startupSlotMisaligned() const {
     return startupSlotMisaligned_;
 }
 
+uint8_t AudioI2s::rxShiftRightBits() const {
+    return rxShiftRightBits_;
+}
+
 void AudioI2s::clearStartupSlipDetected() {
     startupSlipDetected_ = false;
 }
@@ -699,6 +704,76 @@ void AudioI2s::logCurrentRxDiagnostic(const char* const label) const {
 
 StereoPeakSnapshot AudioI2s::lastStereoPeakSnapshot() const {
     return lastStereoPeakSnapshot_;
+}
+
+esp_err_t AudioI2s::readRxBlock(std::uint8_t* const dstBytes,
+                                const std::size_t capacity,
+                                std::size_t* const bytesReadOut,
+                                std::uint16_t* const rxPeakPermille) {
+    if (bytesReadOut != nullptr) {
+        *bytesReadOut = 0;
+    }
+    if (rxPeakPermille != nullptr) {
+        *rxPeakPermille = 0;
+    }
+
+    if (!running_ || rxHandle_ == nullptr || dstBytes == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const std::size_t rxBlockBytes = rxTransferBlockBytes();
+    if (capacity < rxBlockBytes) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    std::size_t bytesRead = 0;
+    const std::size_t rxSampleBytes = transportSampleBytes(rxWireFormat_);
+    const esp_err_t readErr = i2s_channel_read(rxHandle_,
+                                               transferBuffer_.data(),
+                                               rxBlockBytes,
+                                               &bytesRead,
+                                               config::kAudioTransferTimeoutMs);
+    if (readErr != ESP_OK) {
+        if (readErr == ESP_ERR_TIMEOUT) {
+            rxReadTimeoutsSinceLastLog_ += 1;
+        }
+        maybeLogTransferDiagnostics();
+        return readErr;
+    }
+    if (bytesRead == 0) {
+        rxZeroByteReadsSinceLastLog_ += 1;
+        maybeLogTransferDiagnostics();
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (alignmentProbeBlocksRemaining_ > 0) {
+        maybeLogStartupSlotDiagnostic(transferBuffer_.data(), bytesRead, rxSampleBytes, &startupSlotDiagLogged_);
+        alignmentProbeBlocksRemaining_ -= 1;
+        if (!startupSlotMisaligned_ &&
+            hasStartupSlotMisalignment(transferBuffer_.data(), bytesRead, rxSampleBytes)) {
+            startupSlotMisaligned_ = true;
+            ESP_LOGW(TAG, "Detected startup RX slot misalignment; requesting muted re-sync");
+        }
+        if (rxShiftRightBits_ == 0 && !startupSlipDetected_ &&
+            shouldApplyStartupRxShift(transferBuffer_.data(), bytesRead, rxSampleBytes)) {
+            startupSlipDetected_ = true;
+            ESP_LOGW(TAG, "Detected startup RX 1-bit framing slip; requesting muted re-sync");
+        }
+    }
+
+    const std::size_t frameCount = bytesRead / (config::kAudioChannelCount * rxSampleBytes);
+    lastStereoPeakSnapshot_.rxPeakPermille =
+        measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
+
+    if (rxPeakPermille != nullptr) {
+        *rxPeakPermille = measureRxPeakPermille(transferBuffer_.data(), bytesRead, rxSampleBytes);
+    }
+
+    std::memcpy(dstBytes, transferBuffer_.data(), bytesRead);
+    if (bytesReadOut != nullptr) {
+        *bytesReadOut = bytesRead;
+    }
+    return ESP_OK;
 }
 
 esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,

@@ -119,6 +119,7 @@ bool App::initializeModules() {
     audioManager_.setSource(AudioSource::None);
     audioManager_.setVolumeDb(settings.volumeDb);
     audioManager_.setEqEnabled(settings.eqEnabled);
+    audioManager_.setEqBandGains(settings.eqBandGainDb);
 
     if (!thermalManager_.init()) {
         return false;
@@ -163,6 +164,9 @@ bool App::initializeModules() {
         state_.audioClipWarning = false;
         state_.audioTestToneActive = false;
         state_.eqEnabled = settings.eqEnabled;
+        state_.eqBandGainDb = settings.eqBandGainDb;
+        state_.uiEqScreenActive = false;
+        state_.uiBackRequestCount = 0;
         state_.volumeDb = settings.volumeDb;
         state_.settings = settings;
         updateMuteStateLocked();
@@ -262,6 +266,10 @@ FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
         return FrontPanelLedMode::FaultBlink;
     }
 
+    if (state_.powerState == PowerState::Run && state_.uiEqScreenActive) {
+        return FrontPanelLedMode::UiNavigatePulse;
+    }
+
     if (!state_.settings.lightsEnabled) {
         return FrontPanelLedMode::Off;
     }
@@ -270,6 +278,7 @@ FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
         case PowerState::Standby:
             return FrontPanelLedMode::Breathing;
         case PowerState::Starting:
+            return FrontPanelLedMode::SolidOn;
         case PowerState::Run:
             return FrontPanelLedMode::SolidOn;
         case PowerState::Off:
@@ -312,6 +321,13 @@ void App::resetFrontPanelPressSequenceLocked() {
 void App::registerFrontPanelShortPressLocked(const TickType_t nowTicks,
                                              PersistentSettings* const settingsToSave,
                                              bool* const shouldSave) {
+    if (state_.uiEqScreenActive) {
+        state_.uiBackRequestCount += 1U;
+        resetFrontPanelPressSequenceLocked();
+        ESP_LOGI(TAG, "Front-panel short press -> EQ back request");
+        return;
+    }
+
     const TickType_t windowTicks = pdMS_TO_TICKS(config::kFrontPanelLedToggleWindowMs);
 
     if (frontPanelLedShortPressCount_ == 0 || (nowTicks - frontPanelLedWindowStartTicks_) > windowTicks) {
@@ -823,6 +839,22 @@ void App::handleCommand(const Command& command) {
             setEqEnabled(command.enabled);
             break;
 
+        case CommandType::SetEqBandGain:
+            setEqBandGain(command.eqBandIndex, command.eqBandGainDb);
+            break;
+
+        case CommandType::SetEqBandGains:
+            setEqBandGains(command.eqBandGainsDb);
+            break;
+
+        case CommandType::SaveEqCustomPreset:
+            saveEqCustomPreset(command.eqBandGainsDb);
+            break;
+
+        case CommandType::SetUiEqScreenActive:
+            setUiEqScreenActive(command.enabled);
+            break;
+
         case CommandType::BtLinkReport: {
             bool relayMuteRequired = true;
             const uint16_t btSampleRateHz = command.btSampleRateHz;
@@ -1023,7 +1055,8 @@ void App::applyClipVolumeBackoff(const uint32_t backoffSteps) {
         xSemaphoreGive(stateMutex_);
     }
 
-    if (selectedSource != AudioSource::LineIn1 || currentVolumeDb <= config::kVolumeMinDb) {
+    if ((selectedSource != AudioSource::LineIn1 && selectedSource != AudioSource::Bluetooth) ||
+        currentVolumeDb <= config::kVolumeMinDb) {
         return;
     }
 
@@ -1034,7 +1067,8 @@ void App::applyClipVolumeBackoff(const uint32_t backoffSteps) {
     }
 
     ESP_LOGW(TAG,
-             "Line input clipping detected, reducing persistent volume from %.1f dB to %.1f dB (%u event%s)",
+             "%s clipping detected, reducing persistent volume from %.1f dB to %.1f dB (%u event%s)",
+             selectedSource == AudioSource::Bluetooth ? "Bluetooth" : "Line input",
              static_cast<double>(currentVolumeDb),
              static_cast<double>(nextVolumeDb),
              static_cast<unsigned>(backoffSteps),
@@ -1056,6 +1090,76 @@ void App::setEqEnabled(const bool enabled) {
     }
 
     markSettingsDirty(settings);
+}
+
+void App::setEqBandGain(const uint8_t bandIndex, const float gainDb) {
+    assertSupervisorOwnsPersistence("setEqBandGain");
+
+    if (bandIndex >= config::kEqBandCount) {
+        return;
+    }
+
+    const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    audioManager_.setEqBandGain(bandIndex, clampedGainDb);
+
+    PersistentSettings settings {};
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.eqBandGainDb[bandIndex] = clampedGainDb;
+        state_.settings.eqBandGainDb[bandIndex] = clampedGainDb;
+        settings = state_.settings;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    markSettingsDirty(settings);
+}
+
+void App::setEqBandGains(const std::array<float, config::kEqBandCount>& gainsDb) {
+    assertSupervisorOwnsPersistence("setEqBandGains");
+
+    std::array<float, config::kEqBandCount> clampedGains = gainsDb;
+    for (float& gainDb : clampedGains) {
+        gainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    }
+
+    audioManager_.setEqBandGains(clampedGains);
+
+    PersistentSettings settings {};
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.eqBandGainDb = clampedGains;
+        state_.settings.eqBandGainDb = clampedGains;
+        settings = state_.settings;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    markSettingsDirty(settings);
+}
+
+void App::saveEqCustomPreset(const std::array<float, config::kEqBandCount>& gainsDb) {
+    assertSupervisorOwnsPersistence("saveEqCustomPreset");
+
+    std::array<float, config::kEqBandCount> clampedGains = gainsDb;
+    for (float& gainDb : clampedGains) {
+        gainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
+    }
+
+    PersistentSettings settings {};
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.settings.customEqBandGainDb = clampedGains;
+        state_.settings.customEqPresetSaved = true;
+        settings = state_.settings;
+        xSemaphoreGive(stateMutex_);
+    }
+
+    markSettingsDirty(settings);
+    ESP_LOGI(TAG, "Saved EQ custom preset");
+}
+
+void App::setUiEqScreenActive(const bool active) {
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.uiEqScreenActive = active;
+        state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
+        xSemaphoreGive(stateMutex_);
+    }
 }
 
 void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC) {

@@ -17,6 +17,10 @@ enum class CommandType : uint8_t {
     SetVolume,
     ApplyClipVolumeBackoff,
     SetEqEnabled,
+    SetEqBandGain,
+    SetEqBandGains,
+    SaveEqCustomPreset,
+    SetUiEqScreenActive,
     BtLinkReport,
     BtMediaControl,
     AudioReady,
@@ -38,6 +42,9 @@ struct Command {
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
+    uint8_t eqBandIndex {0};
+    float eqBandGainDb {0.0f};
+    std::array<float, config::kEqBandCount> eqBandGainsDb {makeDefaultEqBandGains()};
     bool enabled {false};
     bool linkOnline {false};
     uint8_t sensorIndex {0};

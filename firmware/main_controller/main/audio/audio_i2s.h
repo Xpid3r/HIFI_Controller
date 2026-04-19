@@ -39,11 +39,16 @@ public:
     [[nodiscard]] bool isRunning() const;
     [[nodiscard]] bool startupSlipDetected() const;
     [[nodiscard]] bool startupSlotMisaligned() const;
+    [[nodiscard]] uint8_t rxShiftRightBits() const;
     void clearStartupSlipDetected();
     void clearStartupSlotMisaligned();
     void applyStartupShiftFallback();
     void logCurrentRxDiagnostic(const char* label) const;
     [[nodiscard]] StereoPeakSnapshot lastStereoPeakSnapshot() const;
+    esp_err_t readRxBlock(std::uint8_t* dstBytes,
+                          std::size_t capacity,
+                          std::size_t* bytesRead = nullptr,
+                          std::uint16_t* rxPeakPermille = nullptr);
     esp_err_t writeTxBlock(const std::uint8_t* txBytes,
                            std::size_t bytesToWrite,
                            std::uint16_t* sourcePeakPermille = nullptr,
