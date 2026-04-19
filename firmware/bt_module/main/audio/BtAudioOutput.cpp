@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -40,6 +41,40 @@ constexpr std::uint32_t kTxCaptureDeltaFloor24 = ((kAudioFullScale24 * 70U) + 50
 constexpr std::uint32_t kTxCaptureErrorEnvelopeFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
 constexpr std::uint32_t kTxCaptureErrorEnvelopeRatio = 4U;
 constexpr std::uint32_t kTxCaptureGapAnomalyMs = 15U;
+constexpr std::uint32_t kDiagnosticToneSegmentMs = 30000U;
+constexpr std::int16_t kDiagnosticToneAmplitude16 = 14000;
+constexpr double kPi = 3.14159265358979323846;
+
+const char* diagnosticToneModeText(const BtAudioOutput::DiagnosticToneMode mode) {
+    switch (mode) {
+        case BtAudioOutput::DiagnosticToneMode::Off:
+            return "off";
+        case BtAudioOutput::DiagnosticToneMode::Sine20Hz:
+            return "sine-20Hz";
+        case BtAudioOutput::DiagnosticToneMode::Sine528Hz:
+            return "sine-528Hz";
+        case BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz:
+            return "alternating-sine-20Hz-528Hz";
+        default:
+            return "unknown";
+    }
+}
+
+std::uint32_t diagnosticToneHzForMode(const BtAudioOutput::DiagnosticToneMode mode, const std::uint32_t streamElapsedMs) {
+    switch (mode) {
+        case BtAudioOutput::DiagnosticToneMode::Sine20Hz:
+            return 20U;
+        case BtAudioOutput::DiagnosticToneMode::Sine528Hz:
+            return 528U;
+        case BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz: {
+            const std::uint32_t segmentIndex = streamElapsedMs / kDiagnosticToneSegmentMs;
+            return (segmentIndex % 2U) == 0U ? 20U : 528U;
+        }
+        case BtAudioOutput::DiagnosticToneMode::Off:
+        default:
+            return 0U;
+    }
+}
 
 std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
     const std::uint32_t rawWord = static_cast<std::uint32_t>(bytes[0]) |
@@ -281,6 +316,9 @@ void BtAudioOutput::setEnabled(const bool enabled) {
         bufferMode_ = BufferMode::Prefetching;
         portEXIT_CRITICAL(&lock_);
         ESP_LOGI(TAG, "BT audio output enabled");
+        if (diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_) {
+            (void)xSemaphoreGive(writerWakeSemaphore_);
+        }
         return;
     }
 
@@ -305,6 +343,50 @@ void BtAudioOutput::setSampleRateHz(const std::uint32_t sampleRateHz) {
         return;
     }
     ESP_LOGI(TAG, "BT audio stream sample rate -> %lu Hz", static_cast<unsigned long>(sampleRateHz_));
+}
+
+void BtAudioOutput::setDiagnosticToneMode(const DiagnosticToneMode mode) {
+    bool changed = false;
+    portENTER_CRITICAL(&lock_);
+    changed = diagnosticToneMode_ != mode;
+    diagnosticToneMode_ = mode;
+    diagnosticToneLastToneHz_ = 0;
+    diagnosticTonePhaseRad_ = 0.0;
+    portEXIT_CRITICAL(&lock_);
+
+    if (changed) {
+        ESP_LOGW(TAG, "BT direct diagnostic tone mode -> %s", diagnosticToneModeText(mode));
+    }
+    if (enabled_ && diagnosticToneStreaming_ && mode != DiagnosticToneMode::Off) {
+        (void)xSemaphoreGive(writerWakeSemaphore_);
+    }
+}
+
+void BtAudioOutput::setDiagnosticToneStreaming(const bool streaming) {
+    bool changed = false;
+    std::uint32_t startMs = 0;
+    portENTER_CRITICAL(&lock_);
+    changed = diagnosticToneStreaming_ != streaming;
+    diagnosticToneStreaming_ = streaming;
+    diagnosticToneLastToneHz_ = 0;
+    diagnosticTonePhaseRad_ = 0.0;
+    diagnosticToneStreamStartMs_ = streaming ? esp_log_timestamp() : 0U;
+    startMs = diagnosticToneStreamStartMs_;
+    portEXIT_CRITICAL(&lock_);
+
+    if (changed) {
+        ESP_LOGW(TAG,
+                 "BT direct diagnostic tone streaming -> %s%s",
+                 streaming ? "on" : "off",
+                 streaming ? "" : "");
+    }
+    if (streaming && diagnosticToneMode_ != DiagnosticToneMode::Off && enabled_) {
+        ESP_LOGW(TAG,
+                 "BT direct diagnostic tone stream armed at %u ms (%s)",
+                 static_cast<unsigned>(startMs),
+                 diagnosticToneModeText(diagnosticToneMode_));
+        (void)xSemaphoreGive(writerWakeSemaphore_);
+    }
 }
 
 std::uint32_t BtAudioOutput::sampleRateHz() const {
@@ -518,6 +600,62 @@ void BtAudioOutput::writerTask() {
         for (;;) {
             if (!enabled_) {
                 break;
+            }
+
+            if (diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_) {
+                if (writeChunk_ == nullptr || writeChunkCapacity_ == 0) {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                    break;
+                }
+
+                const std::size_t pendingBytes = fillDiagnosticToneBytes(writeChunk_, writeChunkCapacity_);
+                if (pendingBytes == 0) {
+                    break;
+                }
+                inspectTransportFrames(writeChunk_, pendingBytes);
+
+                std::size_t pendingOffset = 0;
+                std::size_t remainingBytes = pendingBytes;
+                while (enabled_ && diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_ &&
+                       remainingBytes > 0U) {
+                    std::size_t bytesWritten = 0;
+                    const esp_err_t writeErr = i2s_channel_write(txHandle_,
+                                                                 writeChunk_ + pendingOffset,
+                                                                 remainingBytes,
+                                                                 &bytesWritten,
+                                                                 kI2sWriteTimeoutMs);
+                    if (bytesWritten > 0U) {
+                        std::size_t alignedBytesWritten = bytesWritten;
+                        const std::size_t misalignedBytes = bytesWritten % kTransportFrameBytes;
+                        if (misalignedBytes != 0U) {
+                            alignedBytesWritten =
+                                std::min(remainingBytes, bytesWritten + (kTransportFrameBytes - misalignedBytes));
+                            ESP_LOGW(TAG,
+                                     "BT direct diagnostic tone write advanced %u bytes off the stereo-frame boundary; discarding %u bytes to realign",
+                                     static_cast<unsigned>(bytesWritten),
+                                     static_cast<unsigned>(alignedBytesWritten - bytesWritten));
+                        }
+                        pendingOffset += alignedBytesWritten;
+                        remainingBytes -= alignedBytesWritten;
+                    }
+                    if (remainingBytes == 0U) {
+                        continue;
+                    }
+                    if (writeErr == ESP_ERR_TIMEOUT) {
+                        if (bytesWritten > 0U) {
+                            noteRecoveredTxTimeout(true);
+                            continue;
+                        }
+                        noteRecoveredTxTimeout(false);
+                        vTaskDelay(pdMS_TO_TICKS(5));
+                        break;
+                    }
+                    if (writeErr != ESP_OK) {
+                        ESP_LOGW(TAG, "I2S direct diagnostic tone write failed: %s", esp_err_to_name(writeErr));
+                    }
+                    break;
+                }
+                continue;
             }
 
             if (txStallRecoveryPending()) {
@@ -840,6 +978,75 @@ void BtAudioOutput::noteRecoveredTxTimeout(const bool madeProgress) {
     }
 }
 
+std::size_t BtAudioOutput::fillDiagnosticToneBytes(std::uint8_t* const out, const std::size_t maxBytes) {
+    if (out == nullptr || maxBytes < kTransportFrameBytes || sampleRateHz_ == 0U) {
+        return 0;
+    }
+
+    const std::size_t frameCount = maxBytes / kTransportFrameBytes;
+    if (frameCount == 0U) {
+        return 0;
+    }
+
+    DiagnosticToneMode mode = DiagnosticToneMode::Off;
+    std::uint32_t streamStartMs = 0;
+    std::uint32_t lastToneHz = 0;
+    double phaseRad = 0.0;
+    portENTER_CRITICAL(&lock_);
+    mode = diagnosticToneMode_;
+    streamStartMs = diagnosticToneStreamStartMs_;
+    lastToneHz = diagnosticToneLastToneHz_;
+    phaseRad = diagnosticTonePhaseRad_;
+    portEXIT_CRITICAL(&lock_);
+
+    if (mode == DiagnosticToneMode::Off || streamStartMs == 0U) {
+        return 0;
+    }
+
+    const std::uint32_t streamElapsedMs = esp_log_timestamp() - streamStartMs;
+    const std::uint32_t toneHz = diagnosticToneHzForMode(mode, streamElapsedMs);
+    if (toneHz == 0U) {
+        return 0;
+    }
+
+    if (lastToneHz != toneHz) {
+        phaseRad = 0.0;
+        ESP_LOGW(TAG,
+                 "BT direct diagnostic tone -> %u Hz (sampleRate=%lu Hz elapsed=%u ms)",
+                 static_cast<unsigned>(toneHz),
+                 static_cast<unsigned long>(sampleRateHz_),
+                 static_cast<unsigned>(streamElapsedMs));
+    }
+
+    const double phaseStep = (2.0 * kPi * static_cast<double>(toneHz)) / static_cast<double>(sampleRateHz_);
+    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        const std::int16_t sample16 =
+            static_cast<std::int16_t>(std::lround(std::sin(phaseRad) * static_cast<double>(kDiagnosticToneAmplitude16)));
+        const std::int32_t sample24 = static_cast<std::int32_t>(sample16) << 8;
+        const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
+
+        phaseRad += phaseStep;
+        if (phaseRad >= (2.0 * kPi)) {
+            phaseRad = std::fmod(phaseRad, 2.0 * kPi);
+        }
+
+        const std::size_t frameOffset = frameIndex * kTransportFrameBytes;
+        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
+            const std::size_t sampleOffset = frameOffset + (channelIndex * kTransportSampleBytes);
+            out[sampleOffset] = static_cast<std::uint8_t>(packed32 & 0xFFU);
+            out[sampleOffset + 1U] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
+            out[sampleOffset + 2U] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
+            out[sampleOffset + 3U] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
+        }
+    }
+
+    portENTER_CRITICAL(&lock_);
+    diagnosticToneLastToneHz_ = toneHz;
+    diagnosticTonePhaseRad_ = phaseRad;
+    portEXIT_CRITICAL(&lock_);
+    return frameCount * kTransportFrameBytes;
+}
+
 void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const std::size_t sizeBytes) {
     if (data == nullptr || sizeBytes < kTransportFrameBytes) {
         return;
@@ -1024,14 +1231,21 @@ std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t m
     }
 
     portENTER_CRITICAL(&lock_);
-    if (bufferMode_ != BufferMode::Processing || bufferedBytes_ <= kBufferedReserveBytes) {
+    if (bufferMode_ != BufferMode::Processing || bufferedBytes_ == 0) {
         portEXIT_CRITICAL(&lock_);
         return 0;
     }
 
-    const std::size_t bytesAvailableAboveReserve = bufferedBytes_ - kBufferedReserveBytes;
+    // Once startup or stall-recovery prefetch has completed and the writer is in
+    // Processing mode, drain continuously. Holding a permanent reserve here turns
+    // the output into a bursty fill-drain-fill cycle, which is exactly what the
+    // local bypass tone test exposed.
+    std::size_t bytesAvailableToCopy = bufferedBytes_;
+    if (txStallRecoveryPending_ && bytesAvailableToCopy > kBufferedReserveBytes) {
+        bytesAvailableToCopy -= kBufferedReserveBytes;
+    }
     const std::size_t bytesToCopy =
-        (std::min(bytesAvailableAboveReserve, maxBytes) / kTransportFrameBytes) * kTransportFrameBytes;
+        (std::min(bytesAvailableToCopy, maxBytes) / kTransportFrameBytes) * kTransportFrameBytes;
     if (bytesToCopy > 0) {
         const std::size_t firstChunkBytes = std::min(bytesToCopy, ringBufferCapacity_ - tail_);
         std::memcpy(out, ringBuffer_ + tail_, firstChunkBytes);
@@ -1041,7 +1255,7 @@ std::size_t BtAudioOutput::popBytes(std::uint8_t* const out, const std::size_t m
         tail_ = (tail_ + bytesToCopy) % ringBufferCapacity_;
     }
     bufferedBytes_ -= bytesToCopy;
-    if (bufferedBytes_ <= kBufferedReserveBytes) {
+    if (txStallRecoveryPending_ && bufferedBytes_ <= kBufferedReserveBytes) {
         bufferMode_ = BufferMode::Prefetching;
     }
     portEXIT_CRITICAL(&lock_);

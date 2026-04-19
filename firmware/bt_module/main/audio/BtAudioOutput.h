@@ -12,6 +12,13 @@
 
 class BtAudioOutput {
 public:
+    enum class DiagnosticToneMode : std::uint8_t {
+        Off = 0,
+        Sine20Hz,
+        Sine528Hz,
+        Alternating20Hz528Hz,
+    };
+
     bool init();
     void setEnabled(bool enabled);
     void setSampleRateHz(std::uint32_t sampleRateHz);
@@ -19,6 +26,8 @@ public:
     void clearBufferedAudio();
     void restartStream();
     void queuePcmFrames(const std::uint8_t* data, std::size_t sizeBytes);
+    void setDiagnosticToneMode(DiagnosticToneMode mode);
+    void setDiagnosticToneStreaming(bool streaming);
 
 private:
     static constexpr std::size_t kTxCaptureWindowFrames = 8U;
@@ -47,6 +56,7 @@ private:
     bool requeueFront(const std::uint8_t* data, std::size_t sizeBytes, std::size_t* bufferedBytesAfter = nullptr);
     bool txStallRecoveryPending() const;
     std::size_t popBytes(std::uint8_t* out, std::size_t maxBytes);
+    std::size_t fillDiagnosticToneBytes(std::uint8_t* out, std::size_t maxBytes);
 
     mutable portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     i2s_chan_handle_t txHandle_ {nullptr};
@@ -86,4 +96,9 @@ private:
     std::size_t writeChunkCapacity_ {0};
     std::array<std::uint8_t, 4> sourceFrameCarry_ {};
     std::size_t sourceFrameCarryBytes_ {0};
+    DiagnosticToneMode diagnosticToneMode_ {DiagnosticToneMode::Off};
+    bool diagnosticToneStreaming_ {false};
+    std::uint32_t diagnosticToneStreamStartMs_ {0};
+    std::uint32_t diagnosticToneLastToneHz_ {0};
+    double diagnosticTonePhaseRad_ {0.0};
 };

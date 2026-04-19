@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -11,6 +12,7 @@
 #include "esp_bt_main.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs_flash.h"
 
 namespace {
@@ -28,6 +30,44 @@ constexpr std::uint32_t kPcmCaptureDeltaFloor16 = ((kPcmFullScale16 * 70U) + 500
 constexpr std::uint32_t kPcmCaptureErrorEnvelopeFloor16 = ((kPcmFullScale16 * 20U) + 500U) / 1000U;
 constexpr std::uint32_t kPcmCaptureErrorEnvelopeRatio = 4U;
 constexpr std::uint32_t kPcmCaptureGapAnomalyMs = 25U;
+
+enum class DiagnosticBypassMode : std::uint8_t {
+    Off = 0,
+    Sine20Hz,
+    Sine528Hz,
+    Alternating20Hz528Hz,
+};
+
+constexpr DiagnosticBypassMode kDiagnosticBypassMode = DiagnosticBypassMode::Alternating20Hz528Hz;
+
+const char* diagnosticBypassModeText(const DiagnosticBypassMode mode) {
+    switch (mode) {
+        case DiagnosticBypassMode::Off:
+            return "off";
+        case DiagnosticBypassMode::Sine20Hz:
+            return "sine-20Hz";
+        case DiagnosticBypassMode::Sine528Hz:
+            return "sine-528Hz";
+        case DiagnosticBypassMode::Alternating20Hz528Hz:
+            return "alternating-sine-20Hz-528Hz";
+        default:
+            return "unknown";
+    }
+}
+
+BtAudioOutput::DiagnosticToneMode outputDiagnosticToneMode(const DiagnosticBypassMode mode) {
+    switch (mode) {
+        case DiagnosticBypassMode::Sine20Hz:
+            return BtAudioOutput::DiagnosticToneMode::Sine20Hz;
+        case DiagnosticBypassMode::Sine528Hz:
+            return BtAudioOutput::DiagnosticToneMode::Sine528Hz;
+        case DiagnosticBypassMode::Alternating20Hz528Hz:
+            return BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz;
+        case DiagnosticBypassMode::Off:
+        default:
+            return BtAudioOutput::DiagnosticToneMode::Off;
+    }
+}
 
 const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::size_t bufferBytes) {
     if (address == nullptr || buffer == nullptr || bufferBytes < 18U) {
@@ -244,6 +284,7 @@ bool ClassicBtService::init() {
         pcmSeamEventPending_ = false;
         pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
         resetPcmDiagnosticsLocked();
+        resetDiagnosticBypassLocked();
         portEXIT_CRITICAL(&lock_);
     }
 
@@ -253,11 +294,23 @@ bool ClassicBtService::init() {
 #else
     ESP_LOGW(TAG, "BT controller modem sleep is DISABLED for root-cause hunting");
 #endif
+    if constexpr (kDiagnosticBypassMode != DiagnosticBypassMode::Off) {
+        ESP_LOGW(TAG,
+                 "BT diagnostic bypass mode is %s; local generated PCM will replace decoded A2DP PCM while streaming",
+                 diagnosticBypassModeText(kDiagnosticBypassMode));
+    }
     return initializeStack();
 }
 
 void ClassicBtService::poll() {
     applyPendingMode();
+    pumpDiagnosticBypass();
+}
+
+void ClassicBtService::pumpDiagnosticBypass() {
+    if constexpr (kDiagnosticBypassMode == DiagnosticBypassMode::Off) {
+        return;
+    }
 }
 
 void ClassicBtService::setRequestedMode(const bt_protocol::BtMode mode) {
@@ -501,6 +554,8 @@ bool ClassicBtService::initializeStack() {
         return false;
     }
     audioOutput_.setEnabled(false);
+    audioOutput_.setDiagnosticToneMode(outputDiagnosticToneMode(kDiagnosticBypassMode));
+    audioOutput_.setDiagnosticToneStreaming(false);
 
     err = esp_a2d_sink_register_data_callback(&ClassicBtService::a2dpDataCallback);
     if (err != ESP_OK) {
@@ -664,6 +719,7 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                 requestMetadata();
                 requestPlayStatus();
             } else if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+                audioOutput_.setDiagnosticToneStreaming(false);
                 audioOutput_.clearBufferedAudio();
             }
             break;
@@ -691,6 +747,7 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      "A2DP audio -> %u from %s",
                      static_cast<unsigned>(param->audio_stat.state),
                      formatBdAddr(param->audio_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
+            audioOutput_.setDiagnosticToneStreaming(param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
             if (restartingStream) {
                 audioOutput_.restartStream();
             }
@@ -920,9 +977,21 @@ void ClassicBtService::resetPcmDiagnosticsLocked() {
     pcmLastCallbackMs_ = 0;
     pcmSeamEventPending_ = false;
     pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
+    resetDiagnosticBypassLocked();
+}
+
+void ClassicBtService::resetDiagnosticBypassLocked() {
+    diagnosticBypassLastPumpUs_ = 0;
+    diagnosticBypassFrameRemainder_ = 0;
+    diagnosticBypassStreamStartMs_ = 0;
+    diagnosticBypassLastToneHz_ = 0;
+    diagnosticBypassPhaseRad_ = 0.0;
 }
 
 void ClassicBtService::handlePcmData(const std::uint8_t* const data, const std::uint32_t len) {
+    if constexpr (kDiagnosticBypassMode != DiagnosticBypassMode::Off) {
+        return;
+    }
     if (data == nullptr || len == 0) {
         return;
     }

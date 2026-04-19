@@ -225,6 +225,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
   - BT-module seam captures at the decoded PCM callback and just before BT-side I2S TX
   - controller-side `Bluetooth seam event` logs using controller-local arrival time
   - controller-side `BT RX suppress capture` logs when the suppressor fires without any recent BT seam-event match
+  - a BT-module direct-writer diagnostic tone mode that bypasses decoded A2DP PCM and injects known-good transport data from inside `BtAudioOutput`
 - The controller BT suppressor remains useful for listening-level stability, but it is still only a band-aid mitigation rather than the final root-cause solution.
 - The debug screen includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
@@ -329,6 +330,12 @@ The front-panel LED policy is controller-owned:
 - the old controller heartbeat-timeout regression that could falsely mark the sidecar offline during valid stream transitions has been fixed in the current investigation branch, which removed a major source of reconnect / overflow noise from testing
 - the current root-cause work suggests the main remaining music-pop family is still upstream of BT-side transport packing, while some lower-frequency stress-test crackles may be a second smaller class that only appears at or after controller RX
 - the clearest current split is that music glitches still correlate with BT-side seam events, while the remaining tone-heavy `20 Hz` / `528 Hz` crackles do not yet correlate reliably with those BT seam taps
+- the later direct-writer BT diagnostic tone test largely exonerated the lower steady-state path:
+  - `BtAudioOutput` steady-state writer
+  - inter-board I2S transport
+  - controller RX path
+  - controller DAC/output side
+- that same result also showed the older software-pumped bypass was a misleading test artifact rather than evidence of a real downstream defect
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset
@@ -356,8 +363,8 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware, but residual listening-level polish is still open:
   - the original large BT pops have been reduced far enough that normal music listening is now effectively clean in the current controller-suppressor baseline
   - the remaining audible issue is mainly sub-bass or fixed-tone stress testing, especially around `20 Hz`, rather than everyday music playback
-  - deeper investigation now focuses on distinguishing BT decoded-PCM seam events from smaller unmatched controller-RX suppress captures
-  - the next discriminator is a BT-module local sine bypass test that keeps the downstream path unchanged while removing A2DP decode from the equation
+  - deeper investigation now focuses back upstream on decoded PCM delivery and A2DP callback behavior, because the direct-writer bypass test was clean enough to clear the lower steady-state transport/output chain
+  - the old software-pumped bypass should no longer be treated as evidence against the downstream path; it was itself a misleading test harness artifact
   - the current BT suppressor should still be documented and treated as a band-aid mitigation, not as the final fix
   - the path should still be rechecked after longer listening runs, after any final hardware/layout changes, and before deciding whether BT should also use automatic clip backoff like the wired path
 - Final source routing beyond the current wired path, per-source calibration, and later DSP/EQ work still need to be layered onto the now-working wired-audio foundation.

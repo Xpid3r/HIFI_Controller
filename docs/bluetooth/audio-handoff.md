@@ -20,6 +20,9 @@ It exists for traceability. The final code now works well enough for real listen
   - the remaining residual issue is now mainly visible on stress-style low-frequency fixed-tone tests such as `20 Hz`, where a few rare pops can still be provoked
   - newer BT-side seam captures now correlate well with the remaining music-side glitches
   - some lower-frequency stress-test crackles still appear without a matching BT-side seam capture, so a second smaller residual artifact class is still under investigation
+  - a later BT-module direct-writer tone bypass proved that the lower steady-state path can pass a clean local `20 Hz` tone and a nearly clean local `528 Hz` tone with the controller suppressor disabled
+  - that same result showed the earlier software-pumped BT bypass was itself a misleading burst/crackle generator and should not be treated as evidence against the downstream path
+  - the strongest current root-cause box is therefore back upstream of steady-state BT output pacing: near decoded A2DP PCM, callback delivery, or the Bluetooth stack/decoder boundary itself
 
 ## Traceable branch history
 - `bt-module-uart-bringup`
@@ -284,14 +287,26 @@ The present working model is therefore:
   - still not fully localized
   - now being tested with controller-local RX suppress captures when no BT seam event matches
 
-The current next discriminator is intentionally simpler than the earlier seam work:
-- feed a known local sine directly through the BT module output path
-- keep the downstream transport, controller RX path, and suppressor path the same
-- compare that local-bypass result against the normal A2DP-decoded result
+That direct local-tone discriminator has now been run in two forms:
+- first, an older software-pumped bypass generated tone data in `ClassicBtService` and fed it through the normal PCM queue path
+- later, a cleaner direct-writer bypass generated transport words inside `BtAudioOutput` itself and fed them straight into the steady-state BT writer task
 
-Interpretation target:
-- if the bypass tone is clean while A2DP-decoded tones are still pop-prone, the unresolved tone artifact still lives upstream in or near the Bluetooth decode path
-- if the bypass tone still shows the same crackle family, the second residual class is downstream of A2DP decode
+The result of that comparison matters:
+- the older software-pumped bypass produced misleading bursty crackle and buzz of its own
+- once the tone was generated directly in the BT writer, `20 Hz` became clean and `528 Hz` became essentially clean with only very subtle occasional residual crackle
+- the controller suppressor was disabled during that direct-writer test, so the clean result cannot be explained away as suppressor masking
+
+Interpretation:
+- the downstream steady-state path is now largely exonerated:
+  - `BtAudioOutput` steady-state writer
+  - inter-board I2S transport
+  - controller RX path
+  - controller DAC/output side
+- the old noisy software-pumped bypass should be remembered as a test artifact, not as evidence of a real downstream transport defect
+- the most valuable remaining investigation time should now move back upstream, toward:
+  - decoded PCM as delivered into `ClassicBtService::handlePcmData()`
+  - callback-boundary or callback-midstream irregularity
+  - ESP-IDF / classic-BT / A2DP decode behavior on the BT sidecar
 
 The practical status remains unchanged:
 - the controller suppressor is still only a band-aid mitigation
@@ -315,9 +330,10 @@ The practical status remains unchanged:
 - deeper current investigation is focused on separating:
   - BT-side decoded-PCM seam events that already exist before transport packing
   - smaller controller-RX-side suppressor hits that currently show no recent BT seam-event match
-- the immediate next test path is a BT-module local sine bypass so the unresolved tone artifact can be classified as:
-  - upstream of A2DP decode
-  - or downstream in the shared transport / controller receive side
+- the BT-module local sine bypass has now been used to answer that downstream/upstream question more cleanly:
+  - the older software-pumped bypass path was noisy and misleading
+  - the newer direct-writer bypass path is clean enough to clear the lower steady-state transport/output chain
+- the immediate next test path is therefore no longer another downstream bypass; it is an upstream decode/callback hunt centered on decoded PCM delivery into the BT sidecar audio path
 
 ## Why PSRAM helped
 PSRAM was not a magic fix, but it removed an important constraint:
