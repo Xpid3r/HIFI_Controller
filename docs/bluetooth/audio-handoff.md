@@ -295,6 +295,7 @@ The result of that comparison matters:
 - the older software-pumped bypass produced misleading bursty crackle and buzz of its own
 - once the tone was generated directly in the BT writer, `20 Hz` became clean and `528 Hz` became essentially clean with only very subtle occasional residual crackle
 - the controller suppressor was disabled during that direct-writer test, so the clean result cannot be explained away as suppressor masking
+- after that result, the obsolete software-pumped bypass path was removed from the active codepath; the cleaner direct-writer tone tool is retained only as an off-by-default diagnostic
 
 Interpretation:
 - the downstream steady-state path is now largely exonerated:

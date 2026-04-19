@@ -336,6 +336,7 @@ The front-panel LED policy is controller-owned:
   - controller RX path
   - controller DAC/output side
 - that same result also showed the older software-pumped bypass was a misleading test artifact rather than evidence of a real downstream defect
+- the obsolete software-pumped bypass has since been removed from the active investigation path; the direct-writer diagnostic tone remains as an off-by-default test hook
 - the intermittent persistent `Line In` bad-boot corruption state is now understood primarily as a Pmod startup/state-retention issue that is much more likely on warm restarts than on true cold boots
 - the current longer restart timing reduces the observed incidence substantially, but a full Pmod power-cycle is still the strongest recovery path found so far
 - for the intended final product, this looks more like a development / recovery edge case than a normal AC cold-start problem, but future hardware should ideally allow firmware-controlled Pmod power reset

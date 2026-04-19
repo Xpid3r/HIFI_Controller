@@ -19,6 +19,7 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 - The clearest current root-cause split is now that music glitches still correlate with BT-side decoded-PCM seam events, while the remaining low-frequency fixed-tone crackle family does not yet correlate reliably with those same BT seam taps.
 - Added a cleaner BT-module direct-writer diagnostic tone path for downstream A/B testing. That test showed the lower steady-state path is basically sound: once the tone was generated directly inside `BtAudioOutput`, `20 Hz` became clean and `528 Hz` became nearly clean with the controller suppressor disabled.
 - That same result showed the older software-pumped bypass was a misleading test artifact rather than a real downstream transport/output failure, so the root-cause hunt now moves back upstream toward decoded PCM delivery and BT stack / callback behavior.
+- Removed the obsolete software-pumped bypass from the active BT investigation path and restored the controller suppressor-on baseline for returning to normal A2DP root-cause work. The direct-writer diagnostic tone remains available as an off-by-default downstream A/B tool.
 
 ## 0.2c - 2026-04-13
 - Reintroduced startup audio instrumentation in a controlled form for the new debug pass.

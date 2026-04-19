@@ -39,13 +39,11 @@ private:
     void handleA2dpEvent(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     void handlePcmData(const std::uint8_t* data, std::uint32_t len);
     void handleAvrcEvent(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param);
-    void pumpDiagnosticBypass();
     void inspectPcmData(const std::uint8_t* data,
                         std::uint32_t len,
                         std::uint32_t callbackSequence,
                         std::uint32_t callbackGapMs);
     void resetPcmDiagnosticsLocked();
-    void resetDiagnosticBypassLocked();
     void applyPendingMode();
     bool applyScanMode(bt_protocol::BtMode mode);
     void requestDisconnectForIdle();
@@ -89,11 +87,6 @@ private:
     std::uint32_t nextPcmSeamEventId_ {1};
     bool pcmSeamEventPending_ {false};
     bt_protocol::SeamEventPayload pendingPcmSeamEvent_ {};
-    std::uint64_t diagnosticBypassLastPumpUs_ {0};
-    std::uint32_t diagnosticBypassFrameRemainder_ {0};
-    std::uint32_t diagnosticBypassStreamStartMs_ {0};
-    std::uint32_t diagnosticBypassLastToneHz_ {0};
-    double diagnosticBypassPhaseRad_ {0.0};
     BtAudioOutput audioOutput_ {};
 
     static ClassicBtService* instance_;

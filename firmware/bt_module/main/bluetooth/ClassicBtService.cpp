@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cinttypes>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -12,7 +11,6 @@
 #include "esp_bt_main.h"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "nvs_flash.h"
 
 namespace {
@@ -38,7 +36,7 @@ enum class DiagnosticBypassMode : std::uint8_t {
     Alternating20Hz528Hz,
 };
 
-constexpr DiagnosticBypassMode kDiagnosticBypassMode = DiagnosticBypassMode::Alternating20Hz528Hz;
+constexpr DiagnosticBypassMode kDiagnosticBypassMode = DiagnosticBypassMode::Off;
 
 const char* diagnosticBypassModeText(const DiagnosticBypassMode mode) {
     switch (mode) {
@@ -284,7 +282,6 @@ bool ClassicBtService::init() {
         pcmSeamEventPending_ = false;
         pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
         resetPcmDiagnosticsLocked();
-        resetDiagnosticBypassLocked();
         portEXIT_CRITICAL(&lock_);
     }
 
@@ -304,13 +301,6 @@ bool ClassicBtService::init() {
 
 void ClassicBtService::poll() {
     applyPendingMode();
-    pumpDiagnosticBypass();
-}
-
-void ClassicBtService::pumpDiagnosticBypass() {
-    if constexpr (kDiagnosticBypassMode == DiagnosticBypassMode::Off) {
-        return;
-    }
 }
 
 void ClassicBtService::setRequestedMode(const bt_protocol::BtMode mode) {
@@ -977,15 +967,6 @@ void ClassicBtService::resetPcmDiagnosticsLocked() {
     pcmLastCallbackMs_ = 0;
     pcmSeamEventPending_ = false;
     pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
-    resetDiagnosticBypassLocked();
-}
-
-void ClassicBtService::resetDiagnosticBypassLocked() {
-    diagnosticBypassLastPumpUs_ = 0;
-    diagnosticBypassFrameRemainder_ = 0;
-    diagnosticBypassStreamStartMs_ = 0;
-    diagnosticBypassLastToneHz_ = 0;
-    diagnosticBypassPhaseRad_ = 0.0;
 }
 
 void ClassicBtService::handlePcmData(const std::uint8_t* const data, const std::uint32_t len) {

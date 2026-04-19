@@ -38,10 +38,6 @@ constexpr uint32_t kBtSpikeSuppressDeltaPermille = 220;
 constexpr uint32_t kBtSpikeSuppressEnvelopeRatio = 4;
 constexpr uint32_t kBtSeamArrivalMatchWindowMs = 500U;
 constexpr uint32_t kBtRxUnmatchedCaptureCooldownMs = 5000U;
-// Research toggle: disable the controller-side BT suppressor so the BT-module bypass
-// tone can be evaluated without the band-aid muting or reshaping valid samples.
-constexpr bool kDisableBtSpikeSuppressorForBypassTest = true;
-
 constexpr std::uint32_t permilleToMagnitude24(const std::uint32_t permille) {
     return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(kAudioFullScale24) * permille) + 500ULL) / 1000ULL);
 }
@@ -678,10 +674,6 @@ bool AudioI2s::start() {
              config::kAudioDmaFrameCount,
              static_cast<unsigned>(rxTransferBlockBytes() * config::kAudioDmaDescriptorCount),
              static_cast<unsigned>(txTransferBlockBytes() * config::kAudioDmaDescriptorCount));
-    if constexpr (kDisableBtSpikeSuppressorForBypassTest) {
-        ESP_LOGW(TAG,
-                 "BT spike suppressor is DISABLED on this build for bypass A/B testing; BT RX will pass through untouched");
-    }
     return true;
 }
 
@@ -901,8 +893,7 @@ esp_err_t AudioI2s::passthroughBlock(std::size_t* const bytesTransferred,
     lastStereoPeakSnapshot_.rxPeakPermille =
         measureChannelPeaksPermille(transferBuffer_.data(), frameCount, rxSampleBytes);
     const std::uint8_t* txBytes = txOverrideBytes != nullptr ? txOverrideBytes : transferBuffer_.data();
-    const bool btSpikeSuppressorActive =
-        !kDisableBtSpikeSuppressorForBypassTest && txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
+    const bool btSpikeSuppressorActive = txOverrideBytes == nullptr && rxDinPin_ == board::kBtAudioDin;
     // The BT suppressor is a band-aid on top of the working transport, not the root-cause
     // solution. It only runs on the BT input path and tries to stay as narrow as possible.
     if (txOverrideBytes != nullptr || txGainQ16 != kUnityGainQ16 || rxShiftRightBits_ != 0 ||
