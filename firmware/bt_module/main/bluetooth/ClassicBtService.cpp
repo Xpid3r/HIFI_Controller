@@ -20,23 +20,7 @@ constexpr const char* kDeviceName = "HIFI Controller";
 constexpr char kFixedPinCode[] = "1234";
 constexpr std::uint8_t kFixedPinLength = 4;
 constexpr std::uint8_t kMetadataAttributeMask = ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST;
-// Root-cause tap: watch decoded PCM exactly as it arrives from the A2DP callback.
 constexpr std::uint32_t kPcmFullScale16 = 0x7FFFU;
-constexpr std::uint32_t kPcmCapturePrimeFrames = 480U;
-constexpr std::uint32_t kPcmCaptureCooldownMs = 15000U;
-constexpr std::uint32_t kPcmCapturePredictionError16 = ((kPcmFullScale16 * 100U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmCaptureDeltaFloor16 = ((kPcmFullScale16 * 70U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmCaptureErrorEnvelopeFloor16 = ((kPcmFullScale16 * 20U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmCaptureErrorEnvelopeRatio = 4U;
-constexpr std::uint32_t kPcmOutlierPredictionError16 = ((kPcmFullScale16 * 35U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmOutlierDeltaFloor16 = ((kPcmFullScale16 * 20U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmOutlierErrorEnvelopeFloor16 = ((kPcmFullScale16 * 10U) + 500U) / 1000U;
-constexpr std::uint32_t kPcmOutlierErrorEnvelopeRatio = 2U;
-constexpr std::uint32_t kPcmCaptureGapAnomalyMs = 25U;
-constexpr std::uint32_t kPcmSeamSummaryIntervalMs = 30000U;
-constexpr std::uint16_t kPcmOutlierCaptureErrorPermille = 250U;
-constexpr std::uint32_t kPcmWorkLogPeriodMs = 5000U;
-constexpr std::uint32_t kPcmIntegritySummaryPeriodMs = 60000U;
 constexpr bool kEnableBtIngressDeglitch = true;
 constexpr std::uint32_t kPcmDeglitchPrimeFrames = 480U;
 constexpr std::uint32_t kPcmDeglitchRecoveryFrames = 12U;
@@ -48,14 +32,8 @@ constexpr std::uint32_t kPcmDeglitchEnvelopeRatio = 4U;
 constexpr std::uint32_t kPcmDeglitchBurstMagnitudePermille = 180U;
 constexpr std::uint32_t kPcmDeglitchBurstDeltaPermille = 90U;
 constexpr std::uint32_t kPcmDeglitchBurstEnvelopeRatio = 2U;
-constexpr std::uint32_t kPcmDeglitchCaptureCooldownMs = 60000U;
-constexpr std::uint16_t kPcmDeglitchCaptureMagnitudePermille = 500U;
-constexpr bool kEnableUpstreamPcmDiagnostics = false;
-constexpr bool kEnableForcedSbc48kSinkSepTest = false;
 constexpr bool kEnableAvrcPlayStatusQuery = true;
-constexpr std::uint8_t kForcedSbc48kSinkSepId = 0U;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
-constexpr bool kSupportsCustomSinkSepRegistration = true;
 constexpr bool kSupportsAvrcPlayStatusQuery = true;
 constexpr std::uint8_t kSbcFreq16k = ESP_A2D_SBC_CIE_SF_16K;
 constexpr std::uint8_t kSbcFreq32k = ESP_A2D_SBC_CIE_SF_32K;
@@ -74,7 +52,6 @@ constexpr std::uint8_t kSbcSubbands8 = ESP_A2D_SBC_CIE_NUM_SUBBANDS_8;
 constexpr std::uint8_t kSbcAllocSnr = ESP_A2D_SBC_CIE_ALLOC_MTHD_SNR;
 constexpr std::uint8_t kSbcAllocLoudness = ESP_A2D_SBC_CIE_ALLOC_MTHD_LOUDNESS;
 #else
-constexpr bool kSupportsCustomSinkSepRegistration = false;
 constexpr bool kSupportsAvrcPlayStatusQuery = false;
 constexpr std::uint8_t kSbcIeSampleFreqMask = 0xF0U;
 constexpr std::uint8_t kSbcIeChannelModeMask = 0x0FU;
@@ -108,92 +85,6 @@ struct SbcCodecDetail {
     std::uint8_t minBitpool {0};
     std::uint8_t maxBitpool {0};
 };
-
-enum class DiagnosticMutePoint : std::uint8_t {
-    Off = 0,
-    AfterBtDecodedPcm,
-};
-
-enum class DiagnosticBypassMode : std::uint8_t {
-    Off = 0,
-    Sine20Hz,
-    Sine528Hz,
-    Alternating20Hz528Hz,
-};
-
-constexpr DiagnosticMutePoint kDiagnosticMutePoint = DiagnosticMutePoint::Off;
-constexpr DiagnosticBypassMode kDiagnosticBypassMode = DiagnosticBypassMode::Off;
-
-const char* diagnosticMutePointText(const DiagnosticMutePoint mode) {
-    switch (mode) {
-        case DiagnosticMutePoint::AfterBtDecodedPcm:
-            return "after-decoded-pcm";
-        case DiagnosticMutePoint::Off:
-        default:
-            return "off";
-    }
-}
-
-const char* diagnosticBypassModeText(const DiagnosticBypassMode mode) {
-    switch (mode) {
-        case DiagnosticBypassMode::Off:
-            return "off";
-        case DiagnosticBypassMode::Sine20Hz:
-            return "sine-20Hz";
-        case DiagnosticBypassMode::Sine528Hz:
-            return "sine-528Hz";
-        case DiagnosticBypassMode::Alternating20Hz528Hz:
-            return "alternating-sine-20Hz-528Hz";
-        default:
-            return "unknown";
-    }
-}
-
-const char* seamTriggerKindText(const bt_protocol::BtSeamTriggerKind kind) {
-    switch (kind) {
-        case bt_protocol::BtSeamTriggerKind::Seam:
-            return "seam";
-        case bt_protocol::BtSeamTriggerKind::Outlier:
-            return "outlier";
-        case bt_protocol::BtSeamTriggerKind::Unknown:
-        default:
-            return "unknown";
-    }
-}
-
-BtAudioOutput::DiagnosticToneMode outputDiagnosticToneMode(const DiagnosticBypassMode mode) {
-    switch (mode) {
-        case DiagnosticBypassMode::Sine20Hz:
-            return BtAudioOutput::DiagnosticToneMode::Sine20Hz;
-        case DiagnosticBypassMode::Sine528Hz:
-            return BtAudioOutput::DiagnosticToneMode::Sine528Hz;
-        case DiagnosticBypassMode::Alternating20Hz528Hz:
-            return BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz;
-        case DiagnosticBypassMode::Off:
-        default:
-            return BtAudioOutput::DiagnosticToneMode::Off;
-    }
-}
-
-[[maybe_unused]] esp_a2d_mcc_t forcedSbc48kSinkMcc() {
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
-    esp_a2d_mcc_t mcc {};
-    mcc.type = ESP_A2D_MCT_SBC;
-    mcc.cie.sbc_info.samp_freq = ESP_A2D_SBC_CIE_SF_48K;
-    mcc.cie.sbc_info.ch_mode = ESP_A2D_SBC_CIE_CH_MODE_MONO | ESP_A2D_SBC_CIE_CH_MODE_DUAL_CHANNEL |
-                               ESP_A2D_SBC_CIE_CH_MODE_STEREO | ESP_A2D_SBC_CIE_CH_MODE_JOINT_STEREO;
-    mcc.cie.sbc_info.alloc_mthd =
-        ESP_A2D_SBC_CIE_ALLOC_MTHD_SNR | ESP_A2D_SBC_CIE_ALLOC_MTHD_LOUDNESS;
-    mcc.cie.sbc_info.num_subbands = ESP_A2D_SBC_CIE_NUM_SUBBANDS_4 | ESP_A2D_SBC_CIE_NUM_SUBBANDS_8;
-    mcc.cie.sbc_info.block_len = ESP_A2D_SBC_CIE_BLOCK_LEN_4 | ESP_A2D_SBC_CIE_BLOCK_LEN_8 |
-                                 ESP_A2D_SBC_CIE_BLOCK_LEN_12 | ESP_A2D_SBC_CIE_BLOCK_LEN_16;
-    mcc.cie.sbc_info.min_bitpool = 2U;
-    mcc.cie.sbc_info.max_bitpool = 53U;
-    return mcc;
-#else
-    return esp_a2d_mcc_t {};
-#endif
-}
 
 const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::size_t bufferBytes) {
     if (address == nullptr || buffer == nullptr || bufferBytes < 18U) {
@@ -324,132 +215,9 @@ std::int32_t blendSampleToward(const std::int32_t anchor,
     return static_cast<std::int32_t>(rounded / denominator);
 }
 
-std::uint32_t fingerprintPcmBytes(const std::uint8_t* const data, const std::uint32_t len) {
-    if (data == nullptr || len == 0U) {
-        return 2166136261U;
-    }
-
-    std::uint32_t hash = 2166136261U;
-    std::uint32_t remaining = len;
-    const std::uint8_t* cursor = data;
-
-    while (remaining >= 4U) {
-        const std::uint32_t word = static_cast<std::uint32_t>(cursor[0]) |
-                                   (static_cast<std::uint32_t>(cursor[1]) << 8U) |
-                                   (static_cast<std::uint32_t>(cursor[2]) << 16U) |
-                                   (static_cast<std::uint32_t>(cursor[3]) << 24U);
-        hash ^= word;
-        hash *= 16777619U;
-        cursor += 4U;
-        remaining -= 4U;
-    }
-
-    while (remaining > 0U) {
-        hash ^= *cursor++;
-        hash *= 16777619U;
-        remaining -= 1U;
-    }
-
-    return hash;
-}
-
-std::uint16_t magnitude16ToPermille(std::uint32_t magnitude) {
-    if (magnitude > kPcmFullScale16) {
-        magnitude = kPcmFullScale16;
-    }
-    return static_cast<std::uint16_t>((magnitude * 1000U + (kPcmFullScale16 / 2U)) / kPcmFullScale16);
-}
-
 std::uint32_t permilleToMagnitude16(const std::uint32_t permille) {
     return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(kPcmFullScale16) * permille) + 500ULL) / 1000ULL);
 }
-
-std::size_t pcmGapBucketIndex(const std::uint32_t gapMs) {
-    if (gapMs <= 5U) {
-        return 0U;
-    }
-    if (gapMs <= 10U) {
-        return 1U;
-    }
-    if (gapMs <= 15U) {
-        return 2U;
-    }
-    if (gapMs <= kPcmCaptureGapAnomalyMs) {
-        return 3U;
-    }
-    return 4U;
-}
-
-std::size_t pcmLengthBucketIndex(const std::size_t frameCount) {
-    if (frameCount <= 64U) {
-        return 0U;
-    }
-    if (frameCount <= 128U) {
-        return 1U;
-    }
-    if (frameCount <= 256U) {
-        return 2U;
-    }
-    if (frameCount <= 384U) {
-        return 3U;
-    }
-    return 4U;
-}
-
-template <std::size_t N>
-std::size_t hottestBucketIndex(const std::array<std::uint32_t, N>& buckets, std::uint32_t* const outCount) {
-    std::size_t bestIndex = 0U;
-    std::uint32_t bestCount = 0U;
-    for (std::size_t index = 0; index < N; ++index) {
-        if (buckets[index] > bestCount) {
-            bestCount = buckets[index];
-            bestIndex = index;
-        }
-    }
-    if (outCount != nullptr) {
-        *outCount = bestCount;
-    }
-    return bestIndex;
-}
-
-template <std::size_t N>
-void formatCountArray(const std::array<std::uint32_t, N>& values, char* const buffer, const std::size_t bufferBytes) {
-    if (buffer == nullptr || bufferBytes == 0U) {
-        return;
-    }
-
-    buffer[0] = '\0';
-    std::size_t used = 0U;
-    for (std::size_t index = 0; index < N; ++index) {
-        const int written = std::snprintf(buffer + used,
-                                          bufferBytes - used,
-                                          "%s%lu",
-                                          index == 0U ? "" : "/",
-                                          static_cast<unsigned long>(values[index]));
-        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
-            buffer[bufferBytes - 1U] = '\0';
-            return;
-        }
-        used += static_cast<std::size_t>(written);
-    }
-}
-
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
-const char* a2dpSepRegStateText(const esp_a2d_sep_reg_state_t state) {
-    switch (state) {
-        case ESP_A2D_SEP_REG_SUCCESS:
-            return "ESP_A2D_SEP_REG_SUCCESS";
-        case ESP_A2D_SEP_REG_FAIL:
-            return "ESP_A2D_SEP_REG_FAIL";
-        case ESP_A2D_SEP_REG_UNSUPPORTED:
-            return "ESP_A2D_SEP_REG_UNSUPPORTED";
-        case ESP_A2D_SEP_REG_INVALID_STATE:
-            return "ESP_A2D_SEP_REG_INVALID_STATE";
-        default:
-            return "ESP_A2D_SEP_REG_UNKNOWN";
-    }
-}
-#endif
 
 void appendMaskToken(char* const buffer,
                      const std::size_t bufferBytes,
@@ -626,165 +394,6 @@ std::uint16_t sampleRateHzFromSbcMask(const std::uint8_t mask) {
     }
     return 0;
 }
-
-template <typename SummaryT>
-void noteCallbackSize(SummaryT* const summary, const std::uint32_t bytes) {
-    if (summary == nullptr || bytes == 0U) {
-        return;
-    }
-
-    if (summary->callbackMinBytes == 0U || bytes < summary->callbackMinBytes) {
-        summary->callbackMinBytes = bytes;
-    }
-    if (bytes > summary->callbackMaxBytes) {
-        summary->callbackMaxBytes = bytes;
-    }
-
-    for (std::size_t index = 0; index < summary->callbackSizeCounts.size(); ++index) {
-        if (summary->callbackSizeCounts[index] > 0U && summary->callbackSizeBytes[index] == bytes) {
-            summary->callbackSizeCounts[index] += 1U;
-            return;
-        }
-    }
-
-    for (std::size_t index = 0; index < summary->callbackSizeCounts.size(); ++index) {
-        if (summary->callbackSizeCounts[index] == 0U) {
-            summary->callbackSizeBytes[index] = bytes;
-            summary->callbackSizeCounts[index] = 1U;
-            return;
-        }
-    }
-
-    summary->callbackSizeOverflowCount += 1U;
-}
-
-template <typename SummaryT>
-void formatCallbackSizeSummary(const SummaryT& summary, char* const buffer, const std::size_t bufferBytes) {
-    if (buffer == nullptr || bufferBytes == 0U) {
-        return;
-    }
-
-    buffer[0] = '\0';
-    if (summary.callbackCount == 0U) {
-        std::snprintf(buffer, bufferBytes, "none");
-        return;
-    }
-
-    std::array<std::size_t, std::tuple_size_v<decltype(summary.callbackSizeCounts)>> order {};
-    for (std::size_t index = 0; index < order.size(); ++index) {
-        order[index] = index;
-    }
-
-    std::sort(order.begin(), order.end(), [&summary](const std::size_t lhs, const std::size_t rhs) {
-        return summary.callbackSizeCounts[lhs] > summary.callbackSizeCounts[rhs];
-    });
-
-    const auto bytesToFrames = [](const std::uint32_t bytes) -> std::uint32_t { return bytes / 4U; };
-    std::size_t used = 0U;
-    const int written = std::snprintf(buffer + used,
-                                      bufferBytes - used,
-                                      "cb_frames=%lu..%lu",
-                                      static_cast<unsigned long>(bytesToFrames(summary.callbackMinBytes)),
-                                      static_cast<unsigned long>(bytesToFrames(summary.callbackMaxBytes)));
-    if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
-        buffer[bufferBytes - 1U] = '\0';
-        return;
-    }
-    used += static_cast<std::size_t>(written);
-
-    bool wroteTop = false;
-    for (std::size_t rank = 0; rank < order.size(); ++rank) {
-        const std::size_t index = order[rank];
-        if (summary.callbackSizeCounts[index] == 0U) {
-            continue;
-        }
-        const int topWritten = std::snprintf(buffer + used,
-                                             bufferBytes - used,
-                                             "%s%lux%lu",
-                                             wroteTop ? "," : " top=",
-                                             static_cast<unsigned long>(bytesToFrames(summary.callbackSizeBytes[index])),
-                                             static_cast<unsigned long>(summary.callbackSizeCounts[index]));
-        if (topWritten <= 0 || static_cast<std::size_t>(topWritten) >= (bufferBytes - used)) {
-            buffer[bufferBytes - 1U] = '\0';
-            return;
-        }
-        used += static_cast<std::size_t>(topWritten);
-        wroteTop = true;
-    }
-
-    if (summary.callbackSizeOverflowCount > 0U) {
-        const int overflowWritten = std::snprintf(buffer + used,
-                                                  bufferBytes - used,
-                                                  " overflow=%lu",
-                                                  static_cast<unsigned long>(summary.callbackSizeOverflowCount));
-        if (overflowWritten <= 0 || static_cast<std::size_t>(overflowWritten) >= (bufferBytes - used)) {
-            buffer[bufferBytes - 1U] = '\0';
-            return;
-        }
-    }
-}
-
-const char* suspiciousSideText(const bool left, const bool right) {
-    if (left && right) {
-        return "LR";
-    }
-    if (left) {
-        return "L";
-    }
-    if (right) {
-        return "R";
-    }
-    return "-";
-}
-
-template <std::size_t N>
-void copyRecentStereoHistory(const std::array<std::array<std::int32_t, 2>, N>& history,
-                             const std::size_t nextIndex,
-                             const std::size_t storedCount,
-                             std::array<std::array<std::int32_t, 2>, N>* const out,
-                             std::size_t* const outCount) {
-    if (out == nullptr || outCount == nullptr) {
-        return;
-    }
-
-    const std::size_t snapshotCount = std::min(N, storedCount);
-    *outCount = snapshotCount;
-    if (snapshotCount == 0U) {
-        return;
-    }
-
-    const std::size_t startIndex = (nextIndex + N - snapshotCount) % N;
-    for (std::size_t index = 0; index < snapshotCount; ++index) {
-        (*out)[index] = history[(startIndex + index) % N];
-    }
-}
-
-template <std::size_t N>
-void formatStereoFrameWindow(const std::array<std::array<std::int32_t, 2>, N>& frames,
-                             const std::size_t count,
-                             char* const buffer,
-                             const std::size_t bufferBytes) {
-    if (buffer == nullptr || bufferBytes == 0U) {
-        return;
-    }
-
-    buffer[0] = '\0';
-    std::size_t used = 0;
-    for (std::size_t index = 0; index < count; ++index) {
-        const int written =
-            std::snprintf(buffer + used,
-                          bufferBytes - used,
-                          "%s(%ld,%ld)",
-                          index == 0U ? "" : " ",
-                          static_cast<long>(frames[index][0]),
-                          static_cast<long>(frames[index][1]));
-        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
-            buffer[bufferBytes - 1U] = '\0';
-            return;
-        }
-        used += static_cast<std::size_t>(written);
-    }
-}
 }  // namespace
 
 ClassicBtService* ClassicBtService::instance_ = nullptr;
@@ -813,10 +422,7 @@ bool ClassicBtService::init() {
         artist_.fill('\0');
         changeRevision_ = 0;
         avrcTransactionLabel_ = 0;
-        nextPcmSeamEventId_ = 1;
-        pcmSeamEventPending_ = false;
-        pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
-        resetPcmDiagnosticsLocked();
+        resetPcmPipelineLocked();
         portEXIT_CRITICAL(&lock_);
     }
 
@@ -824,30 +430,13 @@ bool ClassicBtService::init() {
 #if CONFIG_BTDM_CTRL_MODEM_SLEEP
     ESP_LOGI(TAG, "BT controller modem sleep is ENABLED");
 #else
-    ESP_LOGW(TAG, "BT controller modem sleep is DISABLED for root-cause hunting");
+    ESP_LOGW(TAG, "BT controller modem sleep is DISABLED");
 #endif
-    if constexpr (kDiagnosticMutePoint != DiagnosticMutePoint::Off) {
-        ESP_LOGW(TAG,
-                 "BT diagnostic mute point is %s; decoded A2DP PCM will be replaced with silence after callback ingest",
-                 diagnosticMutePointText(kDiagnosticMutePoint));
-    }
-    if constexpr (kDiagnosticBypassMode != DiagnosticBypassMode::Off) {
-        ESP_LOGW(TAG,
-                 "BT diagnostic bypass mode is %s; local generated PCM will replace decoded A2DP PCM while streaming",
-                 diagnosticBypassModeText(kDiagnosticBypassMode));
-    }
-    if constexpr (kEnableForcedSbc48kSinkSepTest) {
-        ESP_LOGW(TAG,
-                 "Root test: custom A2DP sink SEP will advertise SBC 48 kHz only (SEID=%u)",
-                 static_cast<unsigned>(kForcedSbc48kSinkSepId));
-    }
     return initializeStack();
 }
 
 void ClassicBtService::poll() {
     applyPendingMode();
-    maybeLogPcmWorkerHealth(esp_log_timestamp());
-    maybeLogPcmIntegritySummary(esp_log_timestamp());
 }
 
 void ClassicBtService::setRequestedMode(const bt_protocol::BtMode mode) {
@@ -883,22 +472,6 @@ bool ClassicBtService::sendMediaCommand(const bt_protocol::BtMediaCommand comman
 
     ESP_LOGI(TAG, "AVRCP passthrough -> %s", bt_protocol::toString(command));
     return true;
-}
-
-bool ClassicBtService::takePendingSeamEvent(bt_protocol::SeamEventPayload* const payload) {
-    if (payload == nullptr) {
-        return false;
-    }
-
-    bool hadEvent = false;
-    portENTER_CRITICAL(&lock_);
-    hadEvent = pcmSeamEventPending_;
-    if (hadEvent) {
-        *payload = pendingPcmSeamEvent_;
-        pcmSeamEventPending_ = false;
-    }
-    portEXIT_CRITICAL(&lock_);
-    return hadEvent;
 }
 
 bt_protocol::BtState ClassicBtService::reportedState(const bt_protocol::BtMode requestedMode) const {
@@ -992,14 +565,6 @@ void ClassicBtService::pcmWorkerTaskEntry(void* const context) {
 }
 
 bool ClassicBtService::initPcmWorker() {
-    if (pcmDiagnosticsMutex_ == nullptr) {
-        pcmDiagnosticsMutex_ = xSemaphoreCreateMutex();
-        if (pcmDiagnosticsMutex_ == nullptr) {
-            ESP_LOGE(TAG, "Failed to create PCM diagnostics mutex");
-            return false;
-        }
-    }
-
     if (pcmWorkFreeQueue_ == nullptr) {
         pcmWorkFreeQueue_ = xQueueCreate(kPcmWorkSlotCount, sizeof(std::uint32_t));
         if (pcmWorkFreeQueue_ == nullptr) {
@@ -1027,7 +592,7 @@ bool ClassicBtService::initPcmWorker() {
 
     if (pcmWorkerTaskHandle_ == nullptr) {
         const BaseType_t taskCreated =
-            xTaskCreatePinnedToCore(&ClassicBtService::pcmWorkerTaskEntry, "bt_pcm_diag", 8192, this, 7,
+            xTaskCreatePinnedToCore(&ClassicBtService::pcmWorkerTaskEntry, "bt_pcm_worker", 8192, this, 7,
                                     &pcmWorkerTaskHandle_, 1);
         if (taskCreated != pdPASS) {
             ESP_LOGE(TAG, "Failed to create PCM worker task");
@@ -1037,39 +602,6 @@ bool ClassicBtService::initPcmWorker() {
     }
 
     return true;
-}
-
-bool ClassicBtService::registerRootTestSinkEndpoint() {
-    if constexpr (!kEnableForcedSbc48kSinkSepTest) {
-        return true;
-    }
-
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 0)
-    if constexpr (!kSupportsCustomSinkSepRegistration) {
-        ESP_LOGW(TAG, "Root test: custom SBC sink SEP registration is unavailable on this ESP-IDF build");
-        return true;
-    }
-#else
-
-    if (rootTestSinkEndpointRegistered_) {
-        return true;
-    }
-
-    const esp_a2d_mcc_t mcc = forcedSbc48kSinkMcc();
-    const esp_err_t err = esp_a2d_sink_register_stream_endpoint(kForcedSbc48kSinkSepId, &mcc);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG,
-                 "Failed to register forced 48 kHz SBC sink SEP %u: %s",
-                 static_cast<unsigned>(kForcedSbc48kSinkSepId),
-                 esp_err_to_name(err));
-        return false;
-    }
-
-    ESP_LOGW(TAG,
-             "Root test: registered local SBC sink SEP %u advertising 48 kHz only",
-             static_cast<unsigned>(kForcedSbc48kSinkSepId));
-    return true;
-#endif
 }
 
 void ClassicBtService::flushPcmWorkQueue() {
@@ -1083,86 +615,6 @@ void ClassicBtService::flushPcmWorkQueue() {
     }
 }
 
-void ClassicBtService::maybeLogPcmWorkerHealth(const std::uint32_t nowMs) {
-    std::uint32_t droppedCount = 0;
-    std::uint32_t oversizeDroppedCount = 0;
-    bool shouldLog = false;
-
-    portENTER_CRITICAL(&lock_);
-    if ((pcmWorkDroppedSinceLastLog_ > 0U || pcmWorkOversizeDropsSinceLastLog_ > 0U) &&
-        (pcmWorkLastLogMs_ == 0U || (nowMs - pcmWorkLastLogMs_) >= kPcmWorkLogPeriodMs)) {
-        droppedCount = pcmWorkDroppedSinceLastLog_;
-        oversizeDroppedCount = pcmWorkOversizeDropsSinceLastLog_;
-        pcmWorkDroppedSinceLastLog_ = 0U;
-        pcmWorkOversizeDropsSinceLastLog_ = 0U;
-        pcmWorkLastLogMs_ = nowMs;
-        shouldLog = true;
-    }
-    portEXIT_CRITICAL(&lock_);
-
-    if (shouldLog) {
-        ESP_LOGW(TAG,
-                 "PCM worker queue drops over last %lu ms: full=%lu oversize=%lu",
-                 static_cast<unsigned long>(kPcmWorkLogPeriodMs),
-                 static_cast<unsigned long>(droppedCount),
-                 static_cast<unsigned long>(oversizeDroppedCount));
-    }
-}
-
-void ClassicBtService::maybeLogPcmIntegritySummary(const std::uint32_t nowMs) {
-    bool shouldLog = false;
-
-    portENTER_CRITICAL(&lock_);
-    shouldLog = audioStreaming_ && pcmIntegritySummary_.callbackCount > 0U &&
-                pcmIntegritySummary_.intervalStartMs != 0U &&
-                (nowMs - pcmIntegritySummary_.intervalStartMs) >= kPcmIntegritySummaryPeriodMs;
-    portEXIT_CRITICAL(&lock_);
-
-    if (shouldLog) {
-        logPcmIntegritySummary("periodic", nowMs, true);
-    }
-}
-
-void ClassicBtService::logPcmIntegritySummary(const char* const reason,
-                                              const std::uint32_t nowMs,
-                                              const bool resetWindow) {
-    PcmIntegritySummary summary {};
-
-    portENTER_CRITICAL(&lock_);
-    summary = pcmIntegritySummary_;
-    if (resetWindow) {
-        pcmIntegritySummary_ = PcmIntegritySummary {};
-        pcmIntegritySummary_.intervalStartMs = nowMs;
-    }
-    portEXIT_CRITICAL(&lock_);
-
-    if (summary.callbackCount == 0U && summary.fullDrops == 0U && summary.oversizeDrops == 0U &&
-        summary.staleGenerationDrops == 0U && summary.fingerprintMismatchCount == 0U) {
-        return;
-    }
-
-    const std::uint32_t windowMs =
-        summary.intervalStartMs == 0U || nowMs < summary.intervalStartMs ? 0U : (nowMs - summary.intervalStartMs);
-    ESP_LOGI(TAG,
-             "PCM integrity %s over %lu ms: cb=%lu bytes=%lu mismatch=%lu q_hi=%lu stale=%lu drop_full=%lu drop_oversize=%lu deglitch(L=%lu R=%lu B=%lu max=%u%%)",
-             reason == nullptr ? "summary" : reason,
-             static_cast<unsigned long>(windowMs),
-             static_cast<unsigned long>(summary.callbackCount),
-             static_cast<unsigned long>(summary.callbackBytes),
-             static_cast<unsigned long>(summary.fingerprintMismatchCount),
-             static_cast<unsigned long>(summary.queueDepthHighWater),
-             static_cast<unsigned long>(summary.staleGenerationDrops),
-             static_cast<unsigned long>(summary.fullDrops),
-             static_cast<unsigned long>(summary.oversizeDrops),
-             static_cast<unsigned long>(summary.deglitchLeftCount),
-             static_cast<unsigned long>(summary.deglitchRightCount),
-             static_cast<unsigned long>(summary.deglitchBothCount),
-             static_cast<unsigned>((summary.deglitchMaxPermille + 5U) / 10U));
-    char callbackSizeBuffer[128] {};
-    formatCallbackSizeSummary(summary, callbackSizeBuffer, sizeof(callbackSizeBuffer));
-    ESP_LOGI(TAG, "PCM callback sizing %s: %s", reason == nullptr ? "summary" : reason, callbackSizeBuffer);
-}
-
 void ClassicBtService::enqueuePcmWork(const std::uint8_t* const data,
                                       const std::uint32_t len,
                                       const std::uint32_t sequence,
@@ -1174,25 +626,20 @@ void ClassicBtService::enqueuePcmWork(const std::uint8_t* const data,
     }
 
     if (len > kPcmWorkSlotBytes) {
-        portENTER_CRITICAL(&lock_);
-        pcmWorkOversizeDropsSinceLastLog_ += 1U;
-        if (pcmIntegritySummary_.intervalStartMs == 0U) {
-            pcmIntegritySummary_.intervalStartMs = timestampMs;
-        }
-        pcmIntegritySummary_.oversizeDrops += 1U;
-        portEXIT_CRITICAL(&lock_);
+        ESP_LOGW(TAG,
+                 "Dropping oversized PCM callback block: %u bytes exceeds worker slot size %u",
+                 static_cast<unsigned>(len),
+                 static_cast<unsigned>(kPcmWorkSlotBytes));
         return;
     }
 
     std::uint32_t itemIndex = 0;
     if (xQueueReceive(pcmWorkFreeQueue_, &itemIndex, 0) != pdTRUE || itemIndex >= pcmWorkItems_.size()) {
-        portENTER_CRITICAL(&lock_);
-        pcmWorkDroppedSinceLastLog_ += 1U;
-        if (pcmIntegritySummary_.intervalStartMs == 0U) {
-            pcmIntegritySummary_.intervalStartMs = timestampMs;
-        }
-        pcmIntegritySummary_.fullDrops += 1U;
-        portEXIT_CRITICAL(&lock_);
+        ESP_LOGW(TAG,
+                 "Dropping PCM callback block: worker queue full (seq=%lu gap=%lu ms ts=%lu ms)",
+                 static_cast<unsigned long>(sequence),
+                 static_cast<unsigned long>(gapMs),
+                 static_cast<unsigned long>(timestampMs));
         return;
     }
 
@@ -1202,47 +649,19 @@ void ClassicBtService::enqueuePcmWork(const std::uint8_t* const data,
     item.timestampMs = timestampMs;
     item.generation = generation;
     item.lengthBytes = len;
-    item.fingerprint = fingerprintPcmBytes(data, len);
     std::memcpy(item.bytes.data(), data, len);
 
     if (xQueueSend(pcmWorkReadyQueue_, &itemIndex, 0) != pdTRUE) {
-        portENTER_CRITICAL(&lock_);
-        pcmWorkDroppedSinceLastLog_ += 1U;
-        if (pcmIntegritySummary_.intervalStartMs == 0U) {
-            pcmIntegritySummary_.intervalStartMs = timestampMs;
-        }
-        pcmIntegritySummary_.fullDrops += 1U;
-        portEXIT_CRITICAL(&lock_);
         (void)xQueueSend(pcmWorkFreeQueue_, &itemIndex, 0);
+        ESP_LOGW(TAG,
+                 "Dropping PCM callback block after enqueue race: worker queue full (seq=%lu)",
+                 static_cast<unsigned long>(sequence));
         return;
-    }
-
-    const std::uint32_t readyDepth = static_cast<std::uint32_t>(uxQueueMessagesWaiting(pcmWorkReadyQueue_));
-    portENTER_CRITICAL(&lock_);
-    if (pcmIntegritySummary_.intervalStartMs == 0U) {
-        pcmIntegritySummary_.intervalStartMs = timestampMs;
-    }
-    pcmIntegritySummary_.callbackCount += 1U;
-    pcmIntegritySummary_.callbackBytes += len;
-    noteCallbackSize(&pcmIntegritySummary_, len);
-    pcmIntegritySummary_.queueDepthHighWater = std::max(pcmIntegritySummary_.queueDepthHighWater, readyDepth);
-    portEXIT_CRITICAL(&lock_);
-}
-
-void ClassicBtService::queueDiagnosticMuteFrames(const std::uint32_t len) {
-    std::uint32_t remainingBytes = len;
-    while (remainingBytes > 0U) {
-        const std::uint32_t chunkBytes =
-            std::min<std::uint32_t>(remainingBytes, static_cast<std::uint32_t>(pcmMuteBytes_.size()));
-        audioOutput_.queuePcmFrames(pcmMuteBytes_.data(), chunkBytes);
-        remainingBytes -= chunkBytes;
     }
 }
 
 void ClassicBtService::applyPcmDeglitch(std::uint8_t* const data,
-                                        const std::uint32_t len,
-                                        const std::uint32_t sequence,
-                                        const std::uint32_t timestampMs) {
+                                        const std::uint32_t len) {
     if constexpr (!kEnableBtIngressDeglitch) {
         return;
     }
@@ -1267,9 +686,6 @@ void ClassicBtService::applyPcmDeglitch(std::uint8_t* const data,
                                       (static_cast<std::uint16_t>(data[offset + 3U]) << 8U)),
         };
         std::int32_t frameSamples[2] {rawFrameSamples[0], rawFrameSamples[1]};
-        bool suppressed[2] {};
-        std::uint16_t hitMagnitudePermille = 0U;
-        bool captureWorthy = false;
 
         if (pcmDeglitchPrimeFramesRemaining_ > 0U) {
             pcmDeglitchPrimeFramesRemaining_ -= 1U;
@@ -1309,91 +725,27 @@ void ClassicBtService::applyPcmDeglitch(std::uint8_t* const data,
                     if (burstFollowup) {
                         frameSamples[channelIndex] =
                             blendSampleToward(pcmDeglitchLastSample_[channelIndex], frameSamples[channelIndex], 7U, 1U);
-                        suppressed[channelIndex] = true;
                         pcmDeglitchRecoveryAnchor_[channelIndex] = frameSamples[channelIndex];
                         pcmDeglitchRecoveryFramesRemaining_[channelIndex] = std::max<std::uint8_t>(
                             pcmDeglitchRecoveryFramesRemaining_[channelIndex],
                             static_cast<std::uint8_t>(kPcmDeglitchBurstGuardFrames));
                         nextBurstFramesRemaining = static_cast<std::uint8_t>(kPcmDeglitchBurstGuardFrames);
-                        hitMagnitudePermille =
-                            std::max<std::uint16_t>(hitMagnitudePermille, magnitude16ToPermille(magnitude));
                     }
                 } else {
                     if (primaryHit) {
                         frameSamples[channelIndex] = pcmDeglitchLastSample_[channelIndex];
-                        suppressed[channelIndex] = true;
                         pcmDeglitchRecoveryAnchor_[channelIndex] = pcmDeglitchLastSample_[channelIndex];
                         pcmDeglitchRecoveryFramesRemaining_[channelIndex] =
                             static_cast<std::uint8_t>(kPcmDeglitchRecoveryFrames);
                         nextBurstFramesRemaining = static_cast<std::uint8_t>(kPcmDeglitchBurstGuardFrames);
-                        hitMagnitudePermille =
-                            std::max<std::uint16_t>(hitMagnitudePermille, magnitude16ToPermille(magnitude));
-                        captureWorthy = true;
                     } else if (burstFollowup) {
-                            frameSamples[channelIndex] =
-                                blendSampleToward(pcmDeglitchLastSample_[channelIndex], frameSamples[channelIndex], 5U, 1U);
-                            suppressed[channelIndex] = true;
-                            nextBurstFramesRemaining = static_cast<std::uint8_t>(kPcmDeglitchBurstGuardFrames);
-                            hitMagnitudePermille =
-                                std::max<std::uint16_t>(hitMagnitudePermille, magnitude16ToPermille(magnitude));
+                        frameSamples[channelIndex] =
+                            blendSampleToward(pcmDeglitchLastSample_[channelIndex], frameSamples[channelIndex], 5U, 1U);
+                        nextBurstFramesRemaining = static_cast<std::uint8_t>(kPcmDeglitchBurstGuardFrames);
                     }
                 }
                 pcmDeglitchBurstFramesRemaining_[channelIndex] = nextBurstFramesRemaining;
             }
-        }
-
-        if (suppressed[0] && suppressed[1]) {
-            pcmIntegritySummary_.deglitchBothCount += 1U;
-        } else if (suppressed[0]) {
-            pcmIntegritySummary_.deglitchLeftCount += 1U;
-        } else if (suppressed[1]) {
-            pcmIntegritySummary_.deglitchRightCount += 1U;
-        }
-        pcmIntegritySummary_.deglitchMaxPermille =
-            std::max<std::uint16_t>(pcmIntegritySummary_.deglitchMaxPermille, hitMagnitudePermille);
-
-        if (captureWorthy && (suppressed[0] || suppressed[1]) && hitMagnitudePermille >= kPcmDeglitchCaptureMagnitudePermille &&
-            (pcmDeglitchLastCaptureMs_ == 0U || (timestampMs - pcmDeglitchLastCaptureMs_) >= kPcmDeglitchCaptureCooldownMs)) {
-            std::array<std::array<std::int32_t, 2>, kPcmDeglitchCaptureWindowFrames> historyFrames {};
-            std::array<std::array<std::int32_t, 2>, kPcmDeglitchCaptureWindowFrames> postFrames {};
-            std::size_t historyCount = 0U;
-            copyRecentStereoHistory(pcmDeglitchCaptureHistory_,
-                                    pcmDeglitchCaptureHistoryIndex_,
-                                    pcmDeglitchCaptureHistoryCount_,
-                                    &historyFrames,
-                                    &historyCount);
-
-            const std::size_t postCount =
-                std::min<std::size_t>(kPcmDeglitchCaptureWindowFrames, frameCount - frameIndex - 1U);
-            for (std::size_t postIndex = 0; postIndex < postCount; ++postIndex) {
-                const std::size_t postOffset = (frameIndex + 1U + postIndex) * 4U;
-                postFrames[postIndex][0] =
-                    static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset]) |
-                                              (static_cast<std::uint16_t>(data[postOffset + 1U]) << 8U));
-                postFrames[postIndex][1] =
-                    static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset + 2U]) |
-                                              (static_cast<std::uint16_t>(data[postOffset + 3U]) << 8U));
-            }
-
-            char preBuffer[160] {};
-            char postBuffer[160] {};
-            formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
-            formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
-
-            ESP_LOGW(TAG,
-                     "PCM deglitch capture: seq=%" PRIu32 " idx=%u/%u side=%s raw=(%ld,%ld) fix=(%ld,%ld) mag=%u%%",
-                     sequence,
-                     static_cast<unsigned>(frameIndex + 1U),
-                     static_cast<unsigned>(frameCount),
-                     suspiciousSideText(suppressed[0], suppressed[1]),
-                     static_cast<long>(rawFrameSamples[0]),
-                     static_cast<long>(rawFrameSamples[1]),
-                     static_cast<long>(frameSamples[0]),
-                     static_cast<long>(frameSamples[1]),
-                     static_cast<unsigned>((hitMagnitudePermille + 5U) / 10U));
-            ESP_LOGW(TAG, "PCM deglitch pre: %s", historyCount > 0U ? preBuffer : "<none>");
-            ESP_LOGW(TAG, "PCM deglitch post: %s", postCount > 0U ? postBuffer : "<none>");
-            pcmDeglitchLastCaptureMs_ = timestampMs;
         }
 
         for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
@@ -1410,14 +762,6 @@ void ClassicBtService::applyPcmDeglitch(std::uint8_t* const data,
             } else {
                 pcmDeglitchEnvelope_[channelIndex] -= (pcmDeglitchEnvelope_[channelIndex] - magnitude + 7U) / 8U;
             }
-        }
-
-        pcmDeglitchCaptureHistory_[pcmDeglitchCaptureHistoryIndex_][0] = rawFrameSamples[0];
-        pcmDeglitchCaptureHistory_[pcmDeglitchCaptureHistoryIndex_][1] = rawFrameSamples[1];
-        pcmDeglitchCaptureHistoryIndex_ =
-            (pcmDeglitchCaptureHistoryIndex_ + 1U) % kPcmDeglitchCaptureWindowFrames;
-        if (pcmDeglitchCaptureHistoryCount_ < kPcmDeglitchCaptureWindowFrames) {
-            pcmDeglitchCaptureHistoryCount_ += 1U;
         }
     }
 }
@@ -1437,37 +781,11 @@ void ClassicBtService::pcmWorkerTask() {
         bool staleGeneration = false;
         portENTER_CRITICAL(&lock_);
         staleGeneration = item.generation != pcmWorkGeneration_;
-        if (staleGeneration) {
-            if (pcmIntegritySummary_.intervalStartMs == 0U) {
-                pcmIntegritySummary_.intervalStartMs = item.timestampMs;
-            }
-            pcmIntegritySummary_.staleGenerationDrops += 1U;
-        }
         portEXIT_CRITICAL(&lock_);
 
         if (!staleGeneration) {
-            const std::uint32_t workerFingerprint = fingerprintPcmBytes(item.bytes.data(), item.lengthBytes);
-            if (workerFingerprint != item.fingerprint) {
-                portENTER_CRITICAL(&lock_);
-                if (pcmIntegritySummary_.intervalStartMs == 0U) {
-                    pcmIntegritySummary_.intervalStartMs = item.timestampMs;
-                }
-                pcmIntegritySummary_.fingerprintMismatchCount += 1U;
-                portEXIT_CRITICAL(&lock_);
-            }
-            applyPcmDeglitch(item.bytes.data(), item.lengthBytes, item.sequence, item.timestampMs);
-            if constexpr (kEnableUpstreamPcmDiagnostics) {
-                if (pcmDiagnosticsMutex_ != nullptr && xSemaphoreTake(pcmDiagnosticsMutex_, portMAX_DELAY) == pdTRUE) {
-                    inspectPcmData(item.bytes.data(), item.lengthBytes, item.sequence, item.gapMs, item.timestampMs);
-                    maybeReportPcmSeamSummary(item.timestampMs);
-                    xSemaphoreGive(pcmDiagnosticsMutex_);
-                }
-            }
-            if constexpr (kDiagnosticMutePoint == DiagnosticMutePoint::AfterBtDecodedPcm) {
-                queueDiagnosticMuteFrames(item.lengthBytes);
-            } else {
-                audioOutput_.queuePcmFrames(item.bytes.data(), item.lengthBytes);
-            }
+            applyPcmDeglitch(item.bytes.data(), item.lengthBytes);
+            audioOutput_.queuePcmFrames(item.bytes.data(), item.lengthBytes);
         }
 
         (void)xQueueSend(pcmWorkFreeQueue_, &itemIndex, portMAX_DELAY);
@@ -1585,8 +903,6 @@ bool ClassicBtService::initializeStack() {
         return false;
     }
     audioOutput_.setEnabled(false);
-    audioOutput_.setDiagnosticToneMode(outputDiagnosticToneMode(kDiagnosticBypassMode));
-    audioOutput_.setDiagnosticToneStreaming(false);
 
     err = esp_a2d_sink_register_data_callback(&ClassicBtService::a2dpDataCallback);
     if (err != ESP_OK) {
@@ -1698,12 +1014,6 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
     switch (event) {
         case ESP_A2D_PROF_STATE_EVT:
             if (param->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS) {
-                if constexpr (kEnableForcedSbc48kSinkSepTest) {
-                    if (!registerRootTestSinkEndpoint()) {
-                        markFault("ClassicBtService::registerRootTestSinkEndpoint", ESP_FAIL);
-                        break;
-                    }
-                }
                 portENTER_CRITICAL(&lock_);
                 stackReady_ = true;
                 modeDirty_ = true;
@@ -1716,20 +1026,6 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                           a2dpInitStateText(param->a2d_prof_stat.init_state));
             }
             break;
-
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
-        case ESP_A2D_SEP_REG_STATE_EVT:
-            if constexpr (kEnableForcedSbc48kSinkSepTest) {
-                rootTestSinkEndpointRegistered_ =
-                    param->a2d_sep_reg_stat.seid == kForcedSbc48kSinkSepId &&
-                    param->a2d_sep_reg_stat.reg_state == ESP_A2D_SEP_REG_SUCCESS;
-            }
-            ESP_LOGI(TAG,
-                     "A2DP SEP register -> seid=%u state=%s",
-                     static_cast<unsigned>(param->a2d_sep_reg_stat.seid),
-                     a2dpSepRegStateText(param->a2d_sep_reg_stat.reg_state));
-            break;
-#endif
 
         case ESP_A2D_CONNECTION_STATE_EVT: {
             bool connectionChanged = false;
@@ -1779,16 +1075,11 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                     requestPlayStatus();
                 }
             } else if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
-                logPcmIntegritySummary("disconnect", esp_log_timestamp(), false);
-                if (pcmDiagnosticsMutex_ != nullptr && xSemaphoreTake(pcmDiagnosticsMutex_, portMAX_DELAY) == pdTRUE) {
-                    portENTER_CRITICAL(&lock_);
-                    pcmWorkGeneration_ += 1U;
-                    resetPcmDiagnosticsLocked();
-                    portEXIT_CRITICAL(&lock_);
-                    flushPcmWorkQueue();
-                    xSemaphoreGive(pcmDiagnosticsMutex_);
-                }
-                audioOutput_.setDiagnosticToneStreaming(false);
+                portENTER_CRITICAL(&lock_);
+                pcmWorkGeneration_ += 1U;
+                resetPcmPipelineLocked();
+                portEXIT_CRITICAL(&lock_);
+                flushPcmWorkQueue();
                 audioOutput_.clearBufferedAudio();
             }
             break;
@@ -1817,19 +1108,13 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      "A2DP audio -> %u from %s",
                      static_cast<unsigned>(param->audio_stat.state),
                      formatBdAddr(param->audio_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
-            if (resetDiagnostics && pcmDiagnosticsMutex_ != nullptr &&
-                xSemaphoreTake(pcmDiagnosticsMutex_, portMAX_DELAY) == pdTRUE) {
-                if (param->audio_stat.state != ESP_A2D_AUDIO_STATE_STARTED) {
-                    logPcmIntegritySummary("stream-stop", esp_log_timestamp(), false);
-                }
+            if (resetDiagnostics) {
                 portENTER_CRITICAL(&lock_);
                 pcmWorkGeneration_ += 1U;
-                resetPcmDiagnosticsLocked();
+                resetPcmPipelineLocked();
                 portEXIT_CRITICAL(&lock_);
                 flushPcmWorkQueue();
-                xSemaphoreGive(pcmDiagnosticsMutex_);
             }
-            audioOutput_.setDiagnosticToneStreaming(param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED);
             if (restartingStream) {
                 audioOutput_.restartStream();
             }
@@ -1886,13 +1171,6 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                          static_cast<unsigned>(sbcDetail.minBitpool),
                          static_cast<unsigned>(sbcDetail.maxBitpool));
             }
-            if constexpr (kEnableForcedSbc48kSinkSepTest && kSupportsCustomSinkSepRegistration) {
-                if (hasSbcDetail && sampleRateHz != 48000U) {
-                    ESP_LOGW(TAG,
-                             "Root test: forced 48 kHz SBC SEP still negotiated %u Hz",
-                             static_cast<unsigned>(sampleRateHz));
-                }
-            }
             break;
         }
 
@@ -1901,417 +1179,18 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
     }
 }
 
-void ClassicBtService::inspectPcmData(const std::uint8_t* const data,
-                                      const std::uint32_t len,
-                                      const std::uint32_t callbackSequence,
-                                      const std::uint32_t callbackGapMs,
-                                      const std::uint32_t callbackTimestampMs) {
-    if (data == nullptr || len < 4U) {
-        return;
-    }
-
-    const std::size_t frameCount = static_cast<std::size_t>(len / 4U);
-    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
-        const std::size_t offset = frameIndex * 4U;
-        std::int32_t frameSamples[2] {
-            static_cast<std::int16_t>(static_cast<std::uint16_t>(data[offset]) |
-                                      (static_cast<std::uint16_t>(data[offset + 1U]) << 8U)),
-            static_cast<std::int16_t>(static_cast<std::uint16_t>(data[offset + 2U]) |
-                                      (static_cast<std::uint16_t>(data[offset + 3U]) << 8U)),
-        };
-        bool seamSuspicious[2] {};
-        bool outlierSuspicious[2] {};
-        std::uint16_t maxErrorPermilleThisFrame = 0;
-        std::uint16_t magnitudePermille[2] {};
-        std::uint32_t seamErrorThreshold[2] {};
-        std::uint32_t outlierErrorThreshold[2] {};
-        std::uint32_t deltaMagnitude[2] {};
-        std::uint32_t seamErrorMagnitude[2] {};
-        std::int32_t currentDelta[2] {};
-        std::int32_t previousDelta[2] {};
-        const bool nearBoundary = frameIndex < kPcmCaptureWindowFrames ||
-                                  (frameCount - frameIndex - 1U) < kPcmCaptureWindowFrames;
-        const bool onTimeGap = callbackGapMs <= 10U;
-        const bool gapAnomaly = callbackGapMs > kPcmCaptureGapAnomalyMs;
-        for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
-            previousDelta[channelIndex] = pcmSeamLastDelta_[channelIndex];
-            currentDelta[channelIndex] = frameSamples[channelIndex] - pcmLastSample_[channelIndex];
-        }
-
-        if (pcmCapturePrimeFramesRemaining_ > 0U) {
-            pcmCapturePrimeFramesRemaining_ -= 1U;
-        } else {
-            for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
-                const std::uint32_t magnitude = absoluteSampleMagnitude16(frameSamples[channelIndex]);
-                magnitudePermille[channelIndex] = magnitude16ToPermille(magnitude);
-                const std::uint32_t delta =
-                    sampleDeltaMagnitude32(frameSamples[channelIndex], pcmLastSample_[channelIndex]);
-                deltaMagnitude[channelIndex] = delta;
-                seamErrorMagnitude[channelIndex] =
-                    sampleDeltaMagnitude32(currentDelta[channelIndex], previousDelta[channelIndex]);
-                const std::uint32_t dominantDelta =
-                    std::max(deltaMagnitude[channelIndex], sampleDeltaMagnitude32(previousDelta[channelIndex], 0));
-                const std::uint64_t scaledSeamEnvelope =
-                    static_cast<std::uint64_t>(pcmSeamErrorEnvelope_[channelIndex]) *
-                    static_cast<std::uint64_t>(kPcmCaptureErrorEnvelopeRatio);
-                seamErrorThreshold[channelIndex] =
-                    std::max<std::uint32_t>(kPcmCaptureErrorEnvelopeFloor16,
-                                            static_cast<std::uint32_t>(
-                                                std::min<std::uint64_t>(scaledSeamEnvelope, kPcmFullScale16)));
-                const std::uint64_t scaledOutlierEnvelope =
-                    static_cast<std::uint64_t>(pcmSeamErrorEnvelope_[channelIndex]) *
-                    static_cast<std::uint64_t>(kPcmOutlierErrorEnvelopeRatio);
-                outlierErrorThreshold[channelIndex] =
-                    std::max<std::uint32_t>(kPcmOutlierErrorEnvelopeFloor16,
-                                            static_cast<std::uint32_t>(
-                                                std::min<std::uint64_t>(scaledOutlierEnvelope, kPcmFullScale16)));
-                const bool seamTrigger = seamErrorMagnitude[channelIndex] >= kPcmCapturePredictionError16 &&
-                                         dominantDelta >= kPcmCaptureDeltaFloor16 &&
-                                         seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex];
-                const bool outlierTrigger = !seamTrigger &&
-                                            seamErrorMagnitude[channelIndex] >= kPcmOutlierPredictionError16 &&
-                                            delta >= kPcmOutlierDeltaFloor16 &&
-                                            seamErrorMagnitude[channelIndex] > outlierErrorThreshold[channelIndex];
-                if (seamTrigger) {
-                    seamSuspicious[channelIndex] = true;
-                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
-                        maxErrorPermilleThisFrame, magnitude16ToPermille(seamErrorMagnitude[channelIndex]));
-                } else if (outlierTrigger) {
-                    outlierSuspicious[channelIndex] = true;
-                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
-                        maxErrorPermilleThisFrame, magnitude16ToPermille(seamErrorMagnitude[channelIndex]));
-                }
-            }
-        }
-
-        const bool suspiciousChannels[2] {
-            seamSuspicious[0] || outlierSuspicious[0],
-            seamSuspicious[1] || outlierSuspicious[1],
-        };
-        const bt_protocol::BtSeamTriggerKind triggerKind =
-            (seamSuspicious[0] || seamSuspicious[1]) ? bt_protocol::BtSeamTriggerKind::Seam
-                                                     : ((outlierSuspicious[0] || outlierSuspicious[1])
-                                                            ? bt_protocol::BtSeamTriggerKind::Outlier
-                                                            : bt_protocol::BtSeamTriggerKind::Unknown);
-        if (triggerKind != bt_protocol::BtSeamTriggerKind::Unknown) {
-            if (pcmSeamSummary_.intervalStartMs == 0U) {
-                pcmSeamSummary_.intervalStartMs = callbackTimestampMs;
-            }
-            pcmSeamSummary_.hitCount += 1U;
-            if (triggerKind == bt_protocol::BtSeamTriggerKind::Seam) {
-                pcmSeamSummary_.seamTriggerCount += 1U;
-            } else if (triggerKind == bt_protocol::BtSeamTriggerKind::Outlier) {
-                pcmSeamSummary_.outlierTriggerCount += 1U;
-            }
-            if (suspiciousChannels[0] && suspiciousChannels[1]) {
-                pcmSeamSummary_.bothCount += 1U;
-            } else if (suspiciousChannels[0]) {
-                pcmSeamSummary_.leftOnlyCount += 1U;
-            } else {
-                pcmSeamSummary_.rightOnlyCount += 1U;
-            }
-            if (onTimeGap) {
-                pcmSeamSummary_.onTimeHitCount += 1U;
-            } else {
-                pcmSeamSummary_.delayedHitCount += 1U;
-            }
-            if (nearBoundary) {
-                pcmSeamSummary_.nearEdgeCount += 1U;
-                if (onTimeGap) {
-                    pcmSeamSummary_.onTimeNearEdgeCount += 1U;
-                } else {
-                    pcmSeamSummary_.delayedNearEdgeCount += 1U;
-                }
-            }
-            if (gapAnomaly) {
-                pcmSeamSummary_.gapOddCount += 1U;
-            }
-            pcmSeamSummary_.gapBuckets[pcmGapBucketIndex(callbackGapMs)] += 1U;
-            pcmSeamSummary_.lengthBuckets[pcmLengthBucketIndex(frameCount)] += 1U;
-            const std::size_t quarterIndex =
-                std::min<std::size_t>(ClassicBtService::kPcmQuarterBucketCount - 1U,
-                                      (frameIndex * ClassicBtService::kPcmQuarterBucketCount) /
-                                          std::max<std::size_t>(frameCount, 1U));
-            pcmSeamSummary_.quarterBuckets[quarterIndex] += 1U;
-            if (onTimeGap) {
-                pcmSeamSummary_.onTimeQuarterBuckets[quarterIndex] += 1U;
-            } else {
-                pcmSeamSummary_.delayedQuarterBuckets[quarterIndex] += 1U;
-            }
-            pcmSeamSummary_.mod8Buckets[frameIndex % pcmSeamSummary_.mod8Buckets.size()] += 1U;
-            pcmSeamSummary_.mod16Buckets[frameIndex % pcmSeamSummary_.mod16Buckets.size()] += 1U;
-            pcmSeamSummary_.mod32Buckets[frameIndex % pcmSeamSummary_.mod32Buckets.size()] += 1U;
-            pcmSeamSummary_.mod64Buckets[frameIndex % pcmSeamSummary_.mod64Buckets.size()] += 1U;
-            pcmSeamSummary_.mod128Buckets[frameIndex % pcmSeamSummary_.mod128Buckets.size()] += 1U;
-            if (onTimeGap) {
-                pcmSeamSummary_.onTimeMod32Buckets[frameIndex % pcmSeamSummary_.onTimeMod32Buckets.size()] += 1U;
-                pcmSeamSummary_.onTimeMod64Buckets[frameIndex % pcmSeamSummary_.onTimeMod64Buckets.size()] += 1U;
-                pcmSeamSummary_.onTimeMod128Buckets[frameIndex % pcmSeamSummary_.onTimeMod128Buckets.size()] += 1U;
-            } else {
-                pcmSeamSummary_.delayedMod32Buckets[frameIndex % pcmSeamSummary_.delayedMod32Buckets.size()] += 1U;
-                pcmSeamSummary_.delayedMod64Buckets[frameIndex % pcmSeamSummary_.delayedMod64Buckets.size()] += 1U;
-                pcmSeamSummary_.delayedMod128Buckets[frameIndex % pcmSeamSummary_.delayedMod128Buckets.size()] += 1U;
-            }
-
-            const bool captureWorthwhile =
-                triggerKind == bt_protocol::BtSeamTriggerKind::Seam ||
-                (triggerKind == bt_protocol::BtSeamTriggerKind::Outlier &&
-                 (gapAnomaly || maxErrorPermilleThisFrame >= kPcmOutlierCaptureErrorPermille));
-            if (captureWorthwhile &&
-                (pcmCaptureLastEventMs_ == 0U || (callbackTimestampMs - pcmCaptureLastEventMs_) >= kPcmCaptureCooldownMs)) {
-                std::array<std::array<std::int32_t, 2>, kPcmCaptureWindowFrames> historyFrames {};
-                std::array<std::array<std::int32_t, 2>, kPcmCaptureWindowFrames> postFrames {};
-                std::size_t historyCount = 0;
-                copyRecentStereoHistory(
-                    pcmCaptureHistory_, pcmCaptureHistoryIndex_, pcmCaptureHistoryCount_, &historyFrames, &historyCount);
-
-                const std::size_t postCount = std::min<std::size_t>(kPcmCaptureWindowFrames, frameCount - frameIndex - 1U);
-                for (std::size_t postIndex = 0; postIndex < postCount; ++postIndex) {
-                    const std::size_t postOffset = (frameIndex + 1U + postIndex) * 4U;
-                    postFrames[postIndex][0] =
-                        static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset]) |
-                                                  (static_cast<std::uint16_t>(data[postOffset + 1U]) << 8U));
-                    postFrames[postIndex][1] =
-                        static_cast<std::int16_t>(static_cast<std::uint16_t>(data[postOffset + 2U]) |
-                                                  (static_cast<std::uint16_t>(data[postOffset + 3U]) << 8U));
-                }
-
-                char preBuffer[256] {};
-                char postBuffer[256] {};
-                formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
-                formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
-
-                bool streamingSnapshot = false;
-                bt_protocol::BtPlaybackState playbackSnapshot = bt_protocol::BtPlaybackState::Unknown;
-                bt_protocol::SeamEventPayload seamEvent {};
-                portENTER_CRITICAL(&lock_);
-                streamingSnapshot = audioStreaming_;
-                playbackSnapshot = playbackState_;
-                seamEvent.eventId = nextPcmSeamEventId_++;
-                seamEvent.timestampMs = callbackTimestampMs;
-                seamEvent.sequence = callbackSequence;
-                seamEvent.frameIndex = static_cast<std::uint16_t>(std::min<std::size_t>(frameIndex + 1U, 0xFFFFU));
-                seamEvent.frameCount = static_cast<std::uint16_t>(std::min<std::size_t>(frameCount, 0xFFFFU));
-                seamEvent.frameBytes = static_cast<std::uint16_t>(std::min<std::uint32_t>(len, 0xFFFFU));
-                seamEvent.gapMs = static_cast<std::uint16_t>(std::min<std::uint32_t>(callbackGapMs, 0xFFFFU));
-                seamEvent.errorPermille = maxErrorPermilleThisFrame;
-                seamEvent.magnitudePermille =
-                    std::max<std::uint16_t>(magnitudePermille[0], magnitudePermille[1]);
-                seamEvent.source = bt_protocol::BtSeamEventSource::PcmCallback;
-                seamEvent.triggerKind = triggerKind;
-                seamEvent.flags = 0;
-                if (suspiciousChannels[0]) {
-                    seamEvent.flags |= bt_protocol::kSeamEventFlagLeft;
-                }
-                if (suspiciousChannels[1]) {
-                    seamEvent.flags |= bt_protocol::kSeamEventFlagRight;
-                }
-                if (nearBoundary) {
-                    seamEvent.flags |= bt_protocol::kSeamEventFlagNearEdge;
-                }
-                if (gapAnomaly) {
-                    seamEvent.flags |= bt_protocol::kSeamEventFlagGapOdd;
-                }
-                pendingPcmSeamEvent_ = seamEvent;
-                pcmSeamEventPending_ = true;
-                portEXIT_CRITICAL(&lock_);
-
-                ESP_LOGW(
-                    TAG,
-                    "PCM callback capture: id=%" PRIu32 " kind=%s seq=%" PRIu32 " gap=%" PRIu32
-                    " ms len=%" PRIu32 "B frames=%u idx=%u/%u edge=%u gap_odd=%u side=%s err=%u%%"
-                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld)"
-                    " thr(seam=%" PRIu32 "/%" PRIu32 " out=%" PRIu32 "/%" PRIu32 ")"
-                    " stream=%u play=%u",
-                    seamEvent.eventId,
-                    seamTriggerKindText(triggerKind),
-                    callbackSequence,
-                    callbackGapMs,
-                    len,
-                    static_cast<unsigned>(frameCount),
-                    static_cast<unsigned>(frameIndex + 1U),
-                    static_cast<unsigned>(frameCount),
-                    static_cast<unsigned>(nearBoundary),
-                    static_cast<unsigned>(gapAnomaly),
-                    suspiciousSideText(suspiciousChannels[0], suspiciousChannels[1]),
-                    static_cast<unsigned>((maxErrorPermilleThisFrame + 5U) / 10U),
-                    static_cast<unsigned>((magnitudePermille[0] + 5U) / 10U),
-                    static_cast<unsigned>((magnitudePermille[1] + 5U) / 10U),
-                    static_cast<long>(currentDelta[0]),
-                    static_cast<long>(currentDelta[1]),
-                    static_cast<long>(previousDelta[0]),
-                    static_cast<long>(previousDelta[1]),
-                    seamErrorThreshold[0],
-                    seamErrorThreshold[1],
-                    outlierErrorThreshold[0],
-                    outlierErrorThreshold[1],
-                    static_cast<unsigned>(streamingSnapshot),
-                    static_cast<unsigned>(playbackSnapshot));
-                ESP_LOGW(TAG, "PCM callback capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
-                ESP_LOGW(TAG,
-                         "PCM callback capture hit/post: hit=(%ld,%ld) post=%s",
-                         static_cast<long>(frameSamples[0]),
-                         static_cast<long>(frameSamples[1]),
-                         postCount > 0U ? postBuffer : "<none>");
-                pcmCaptureLastEventMs_ = callbackTimestampMs;
-            }
-        }
-
-        for (std::size_t channelIndex = 0; channelIndex < 2U; ++channelIndex) {
-            pcmLastSample_[channelIndex] = frameSamples[channelIndex];
-            const std::uint32_t errorMagnitude =
-                sampleDeltaMagnitude32(currentDelta[channelIndex], pcmSeamLastDelta_[channelIndex]);
-            pcmSeamLastDelta_[channelIndex] = currentDelta[channelIndex];
-            if (errorMagnitude >= pcmSeamErrorEnvelope_[channelIndex]) {
-                pcmSeamErrorEnvelope_[channelIndex] = errorMagnitude;
-            } else {
-                pcmSeamErrorEnvelope_[channelIndex] -=
-                    (pcmSeamErrorEnvelope_[channelIndex] - errorMagnitude + 7U) / 8U;
-            }
-        }
-
-        pcmCaptureHistory_[pcmCaptureHistoryIndex_][0] = frameSamples[0];
-        pcmCaptureHistory_[pcmCaptureHistoryIndex_][1] = frameSamples[1];
-        pcmCaptureHistoryIndex_ = (pcmCaptureHistoryIndex_ + 1U) % kPcmCaptureWindowFrames;
-        if (pcmCaptureHistoryCount_ < kPcmCaptureWindowFrames) {
-            pcmCaptureHistoryCount_ += 1U;
-        }
-    }
-}
-
-void ClassicBtService::maybeReportPcmSeamSummary(const std::uint32_t nowMs) {
-    if (pcmSeamSummary_.intervalStartMs == 0U || pcmSeamSummary_.hitCount == 0U ||
-        (nowMs - pcmSeamSummary_.intervalStartMs) < kPcmSeamSummaryIntervalMs) {
-        return;
-    }
-
-    char gapBuffer[64] {};
-    char lengthBuffer[64] {};
-    char quarterBuffer[64] {};
-    char onTimeQuarterBuffer[64] {};
-    char delayedQuarterBuffer[64] {};
-    char mod8Buffer[96] {};
-    formatCountArray(pcmSeamSummary_.gapBuckets, gapBuffer, sizeof(gapBuffer));
-    formatCountArray(pcmSeamSummary_.lengthBuckets, lengthBuffer, sizeof(lengthBuffer));
-    formatCountArray(pcmSeamSummary_.quarterBuckets, quarterBuffer, sizeof(quarterBuffer));
-    formatCountArray(pcmSeamSummary_.onTimeQuarterBuckets, onTimeQuarterBuffer, sizeof(onTimeQuarterBuffer));
-    formatCountArray(pcmSeamSummary_.delayedQuarterBuckets, delayedQuarterBuffer, sizeof(delayedQuarterBuffer));
-    formatCountArray(pcmSeamSummary_.mod8Buckets, mod8Buffer, sizeof(mod8Buffer));
-
-    std::uint32_t hot16Count = 0U;
-    std::uint32_t hot32Count = 0U;
-    std::uint32_t hot64Count = 0U;
-    std::uint32_t hot128Count = 0U;
-    const std::size_t hot16 = hottestBucketIndex(pcmSeamSummary_.mod16Buckets, &hot16Count);
-    const std::size_t hot32 = hottestBucketIndex(pcmSeamSummary_.mod32Buckets, &hot32Count);
-    const std::size_t hot64 = hottestBucketIndex(pcmSeamSummary_.mod64Buckets, &hot64Count);
-    const std::size_t hot128 = hottestBucketIndex(pcmSeamSummary_.mod128Buckets, &hot128Count);
-    std::uint32_t onTimeHot32Count = 0U;
-    std::uint32_t onTimeHot64Count = 0U;
-    std::uint32_t onTimeHot128Count = 0U;
-    std::uint32_t delayedHot32Count = 0U;
-    std::uint32_t delayedHot64Count = 0U;
-    std::uint32_t delayedHot128Count = 0U;
-    const std::size_t onTimeHot32 = hottestBucketIndex(pcmSeamSummary_.onTimeMod32Buckets, &onTimeHot32Count);
-    const std::size_t onTimeHot64 = hottestBucketIndex(pcmSeamSummary_.onTimeMod64Buckets, &onTimeHot64Count);
-    const std::size_t onTimeHot128 = hottestBucketIndex(pcmSeamSummary_.onTimeMod128Buckets, &onTimeHot128Count);
-    const std::size_t delayedHot32 = hottestBucketIndex(pcmSeamSummary_.delayedMod32Buckets, &delayedHot32Count);
-    const std::size_t delayedHot64 = hottestBucketIndex(pcmSeamSummary_.delayedMod64Buckets, &delayedHot64Count);
-    const std::size_t delayedHot128 = hottestBucketIndex(pcmSeamSummary_.delayedMod128Buckets, &delayedHot128Count);
-    const std::uint32_t delayedPercent =
-        pcmSeamSummary_.hitCount == 0U
-            ? 0U
-            : static_cast<std::uint32_t>((pcmSeamSummary_.delayedHitCount * 100U + (pcmSeamSummary_.hitCount / 2U)) /
-                                         pcmSeamSummary_.hitCount);
-
-    ESP_LOGI(TAG,
-             "PCM seam stats over %lu ms: hits=%lu kind(seam/outlier)=%lu/%lu side(L/R/LR)=%lu/%lu/%lu edge=%lu gap_odd=%lu"
-             " ontime=%lu delayed=%lu(%u%%) gap[<=5/<=10/<=15/<=25/>25]=%s"
-             " frames[<=64/<=128/<=256/<=384/>384]=%s quarter=%s",
-             static_cast<unsigned long>(nowMs - pcmSeamSummary_.intervalStartMs),
-             static_cast<unsigned long>(pcmSeamSummary_.hitCount),
-             static_cast<unsigned long>(pcmSeamSummary_.seamTriggerCount),
-             static_cast<unsigned long>(pcmSeamSummary_.outlierTriggerCount),
-             static_cast<unsigned long>(pcmSeamSummary_.leftOnlyCount),
-             static_cast<unsigned long>(pcmSeamSummary_.rightOnlyCount),
-             static_cast<unsigned long>(pcmSeamSummary_.bothCount),
-             static_cast<unsigned long>(pcmSeamSummary_.nearEdgeCount),
-             static_cast<unsigned long>(pcmSeamSummary_.gapOddCount),
-             static_cast<unsigned long>(pcmSeamSummary_.onTimeHitCount),
-             static_cast<unsigned long>(pcmSeamSummary_.delayedHitCount),
-             static_cast<unsigned>(delayedPercent),
-             gapBuffer,
-             lengthBuffer,
-             quarterBuffer);
-    ESP_LOGI(TAG,
-             "PCM seam mod patterns over %lu hits: mod8=%s hot16=%u(%lu) hot32=%u(%lu) hot64=%u(%lu) hot128=%u(%lu)",
-             static_cast<unsigned long>(pcmSeamSummary_.hitCount),
-             mod8Buffer,
-             static_cast<unsigned>(hot16),
-             static_cast<unsigned long>(hot16Count),
-             static_cast<unsigned>(hot32),
-             static_cast<unsigned long>(hot32Count),
-             static_cast<unsigned>(hot64),
-             static_cast<unsigned long>(hot64Count),
-             static_cast<unsigned>(hot128),
-             static_cast<unsigned long>(hot128Count));
-    ESP_LOGI(TAG,
-             "PCM seam timing split: ontime(edge=%lu q=%s hot32=%u(%lu) hot64=%u(%lu) hot128=%u(%lu))"
-             " delayed(edge=%lu q=%s hot32=%u(%lu) hot64=%u(%lu) hot128=%u(%lu))",
-             static_cast<unsigned long>(pcmSeamSummary_.onTimeNearEdgeCount),
-             onTimeQuarterBuffer,
-             static_cast<unsigned>(onTimeHot32),
-             static_cast<unsigned long>(onTimeHot32Count),
-             static_cast<unsigned>(onTimeHot64),
-             static_cast<unsigned long>(onTimeHot64Count),
-             static_cast<unsigned>(onTimeHot128),
-             static_cast<unsigned long>(onTimeHot128Count),
-             static_cast<unsigned long>(pcmSeamSummary_.delayedNearEdgeCount),
-             delayedQuarterBuffer,
-             static_cast<unsigned>(delayedHot32),
-             static_cast<unsigned long>(delayedHot32Count),
-             static_cast<unsigned>(delayedHot64),
-             static_cast<unsigned long>(delayedHot64Count),
-             static_cast<unsigned>(delayedHot128),
-             static_cast<unsigned long>(delayedHot128Count));
-
-    pcmSeamSummary_ = PcmSeamSummary {};
-}
-
-void ClassicBtService::resetPcmDiagnosticsLocked() {
-    pcmLastSample_.fill(0);
-    pcmSeamLastDelta_.fill(0);
-    pcmSeamErrorEnvelope_.fill(0);
-    pcmCaptureHistory_.fill({});
-    pcmCaptureHistoryIndex_ = 0;
-    pcmCaptureHistoryCount_ = 0;
-    pcmCapturePrimeFramesRemaining_ = kPcmCapturePrimeFrames;
-    pcmCaptureLastEventMs_ = 0;
+void ClassicBtService::resetPcmPipelineLocked() {
     pcmCallbackSequence_ = 0;
     pcmLastCallbackMs_ = 0;
-    pcmSeamEventPending_ = false;
-    pendingPcmSeamEvent_ = bt_protocol::SeamEventPayload {};
-    pcmSeamSummary_ = PcmSeamSummary {};
-    pcmIntegritySummary_ = PcmIntegritySummary {};
-    pcmWorkDroppedSinceLastLog_ = 0U;
-    pcmWorkOversizeDropsSinceLastLog_ = 0U;
-    pcmWorkLastLogMs_ = 0U;
     pcmDeglitchLastSample_.fill(0);
     pcmDeglitchEnvelope_.fill(0);
     pcmDeglitchRecoveryAnchor_.fill(0);
     pcmDeglitchRecoveryFramesRemaining_.fill(0);
     pcmDeglitchBurstFramesRemaining_.fill(0);
     pcmDeglitchPrimeFramesRemaining_ = kPcmDeglitchPrimeFrames;
-    pcmDeglitchCaptureHistory_.fill({});
-    pcmDeglitchCaptureHistoryIndex_ = 0U;
-    pcmDeglitchCaptureHistoryCount_ = 0U;
-    pcmDeglitchLastCaptureMs_ = 0U;
 }
 
 void ClassicBtService::handlePcmData(const std::uint8_t* const data, const std::uint32_t len) {
-    if constexpr (kDiagnosticBypassMode != DiagnosticBypassMode::Off) {
-        return;
-    }
     if (data == nullptr || len == 0) {
         return;
     }
@@ -2668,3 +1547,4 @@ void ClassicBtService::clearPlaybackDetailsLocked() {
 void ClassicBtService::markChangedLocked() {
     ++changeRevision_;
 }
+

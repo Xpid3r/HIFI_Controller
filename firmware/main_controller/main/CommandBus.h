@@ -18,7 +18,6 @@ enum class CommandType : uint8_t {
     ApplyClipVolumeBackoff,
     SetEqEnabled,
     BtLinkReport,
-    BtSeamEvent,
     BtMediaControl,
     AudioReady,
     AudioLost,
@@ -34,29 +33,16 @@ struct Command {
     bt_protocol::BtState btState {bt_protocol::BtState::Idle};
     bt_protocol::BtPlaybackState btPlaybackState {bt_protocol::BtPlaybackState::Unknown};
     bt_protocol::BtMediaCommand btMediaCommand {bt_protocol::BtMediaCommand::Play};
-    bt_protocol::BtSeamEventSource btSeamEventSource {bt_protocol::BtSeamEventSource::Unknown};
-    bt_protocol::BtSeamTriggerKind btSeamEventTriggerKind {bt_protocol::BtSeamTriggerKind::Unknown};
     uint16_t btSampleRateHz {0};
-    uint16_t btSeamEventErrorPermille {0};
-    uint16_t btSeamEventMagnitudePermille {0};
-    uint16_t btSeamEventFrameIndex {0};
-    uint16_t btSeamEventFrameCount {0};
-    uint16_t btSeamEventFrameBytes {0};
-    uint16_t btSeamEventGapMs {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> btTitle {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     bool enabled {false};
     bool linkOnline {false};
-    uint8_t btSeamEventFlags {0};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};
     uint32_t count {0};
-    uint32_t btSeamEventId {0};
-    uint32_t btSeamEventSequence {0};
-    uint32_t btSeamEventTimestampMs {0};
-    uint32_t btSeamEventArrivalMs {0};
 };
 
 class CommandBus {

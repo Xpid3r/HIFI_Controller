@@ -12,13 +12,6 @@
 
 class BtAudioOutput {
 public:
-    enum class DiagnosticToneMode : std::uint8_t {
-        Off = 0,
-        Sine20Hz,
-        Sine528Hz,
-        Alternating20Hz528Hz,
-    };
-
     bool init();
     void setEnabled(bool enabled);
     void setSampleRateHz(std::uint32_t sampleRateHz);
@@ -26,12 +19,8 @@ public:
     void clearBufferedAudio();
     void restartStream();
     void queuePcmFrames(const std::uint8_t* data, std::size_t sizeBytes);
-    void setDiagnosticToneMode(DiagnosticToneMode mode);
-    void setDiagnosticToneStreaming(bool streaming);
 
 private:
-    static constexpr std::size_t kTxCaptureWindowFrames = 8U;
-
     enum class BufferMode : std::uint8_t {
         Prefetching = 0,
         Processing,
@@ -52,11 +41,9 @@ private:
     void resetBufferLocked();
     void noteDroppedBytes(DropReason reason, std::size_t droppedBytes);
     void noteRecoveredTxTimeout(bool madeProgress);
-    void inspectTransportFrames(const std::uint8_t* data, std::size_t sizeBytes);
     bool requeueFront(const std::uint8_t* data, std::size_t sizeBytes, std::size_t* bufferedBytesAfter = nullptr);
     bool txStallRecoveryPending() const;
     std::size_t popBytes(std::uint8_t* out, std::size_t maxBytes);
-    std::size_t fillDiagnosticToneBytes(std::uint8_t* out, std::size_t maxBytes);
 
     mutable portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     i2s_chan_handle_t txHandle_ {nullptr};
@@ -76,16 +63,6 @@ private:
     std::size_t recoveredPartialTimeoutsSinceLastLog_ {0};
     std::size_t recoveredZeroProgressTimeoutsSinceLastLog_ {0};
     TickType_t lastRecoveredLogTick_ {0};
-    std::array<std::int32_t, 2> txLastSample24_ {};
-    std::array<std::int32_t, 2> txSeamLastDelta24_ {};
-    std::array<std::uint32_t, 2> txSeamErrorEnvelope24_ {};
-    std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> txCaptureHistory24_ {};
-    std::size_t txCaptureHistoryIndex_ {0};
-    std::size_t txCaptureHistoryCount_ {0};
-    std::uint32_t txCapturePrimeFramesRemaining_ {0};
-    std::uint32_t txCaptureLastEventMs_ {0};
-    std::uint32_t txChunkSequence_ {0};
-    std::uint32_t txLastChunkMs_ {0};
     bool startupPrefetchComplete_ {false};
     bool txStallRecoveryPending_ {false};
     std::uint8_t* ringBuffer_ {nullptr};
@@ -96,9 +73,4 @@ private:
     std::size_t writeChunkCapacity_ {0};
     std::array<std::uint8_t, 4> sourceFrameCarry_ {};
     std::size_t sourceFrameCarryBytes_ {0};
-    DiagnosticToneMode diagnosticToneMode_ {DiagnosticToneMode::Off};
-    bool diagnosticToneStreaming_ {false};
-    std::uint32_t diagnosticToneStreamStartMs_ {0};
-    std::uint32_t diagnosticToneLastToneHz_ {0};
-    double diagnosticTonePhaseRad_ {0.0};
 };

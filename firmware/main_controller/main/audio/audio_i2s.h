@@ -8,7 +8,6 @@
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
 
-#include "BtProtocol.h"
 #include "config.h"
 
 namespace audio {
@@ -44,7 +43,6 @@ public:
     void clearStartupSlotMisaligned();
     void applyStartupShiftFallback();
     void logCurrentRxDiagnostic(const char* label) const;
-    void noteBtSeamEvent(const bt_protocol::SeamEventPayload& payload, std::uint32_t arrivalMs);
     [[nodiscard]] StereoPeakSnapshot lastStereoPeakSnapshot() const;
     esp_err_t writeTxBlock(const std::uint8_t* txBytes,
                            std::size_t bytesToWrite,
@@ -68,30 +66,6 @@ private:
     [[nodiscard]] std::size_t txTransferBlockBytes() const;
     [[nodiscard]] uint32_t sampleBits(AudioWireFormat format) const;
     [[nodiscard]] uint32_t slotBits(AudioWireFormat format) const;
-
-    struct BtRecentSeamEvent {
-        std::uint32_t id {0};
-        std::uint32_t arrivalMs {0};
-        std::uint32_t remoteTimestampMs {0};
-        std::uint32_t sequence {0};
-        std::uint16_t magnitudePermille {0};
-        std::uint16_t errorPermille {0};
-        std::uint16_t frameIndex {0};
-        std::uint16_t frameCount {0};
-        std::uint16_t frameBytes {0};
-        std::uint16_t gapMs {0};
-        std::uint8_t flags {0};
-        bt_protocol::BtSeamEventSource source {bt_protocol::BtSeamEventSource::Unknown};
-        bt_protocol::BtSeamTriggerKind triggerKind {bt_protocol::BtSeamTriggerKind::Unknown};
-    };
-
-    struct BtRecentSuppressHit {
-        std::uint32_t timeMs {0};
-        std::uint16_t magnitudePermille {0};
-        std::uint8_t suppressedMask {0};
-        bool matched {false};
-        std::uint32_t matchedEventId {0};
-    };
 
     i2s_chan_handle_t txHandle_ {nullptr};
     i2s_chan_handle_t rxHandle_ {nullptr};
@@ -131,21 +105,6 @@ private:
     uint32_t btSpikeSuppressedBothSinceLastLog_ {0};
     uint16_t btSpikeMaxSuppressedPermilleSinceLastLog_ {0};
     uint32_t btSpikePrimeFramesRemaining_ {0};
-    std::array<BtRecentSeamEvent, 8U> btRecentSeamEvents_ {};
-    std::size_t btRecentSeamEventIndex_ {0};
-    std::size_t btRecentSeamEventCount_ {0};
-    std::array<BtRecentSuppressHit, 16U> btRecentSuppressHits_ {};
-    std::size_t btRecentSuppressHitIndex_ {0};
-    std::size_t btRecentSuppressHitCount_ {0};
-    uint32_t btSeamMatchedSuppressionsSinceLastLog_ {0};
-    uint32_t btSeamMatchedLastEventIdSinceLastLog_ {0};
-    uint32_t btSeamMatchedMinLagMsSinceLastLog_ {0};
-    uint32_t btSuppressorRxCapturesSinceLastLog_ {0};
-    std::array<std::array<std::int32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames> btRxCaptureHistory24_ {};
-    std::array<std::array<std::uint32_t, config::kAudioChannelCount>, kBtRxCaptureWindowFrames> btRxCaptureHistoryWords_ {};
-    std::size_t btRxCaptureHistoryIndex_ {0};
-    std::size_t btRxCaptureHistoryCount_ {0};
-    uint32_t btRxUnmatchedCaptureLastLogMs_ {0};
     std::uint32_t btRxBlockSequence_ {0};
     StereoPeakSnapshot lastStereoPeakSnapshot_ {};
     gpio_num_t rxDinPin_ {GPIO_NUM_NC};

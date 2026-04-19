@@ -303,16 +303,6 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
-        case bt_protocol::MessageType::SeamEvent: {
-            bt_protocol::SeamEventPayload payload {};
-            if (!bt_protocol::payloadAs(packet, &payload)) {
-                ESP_LOGW(TAG, "Ignoring malformed BT seam event");
-                return;
-            }
-            postSeamEvent(payload);
-            break;
-        }
-
         case bt_protocol::MessageType::SetMode:
         case bt_protocol::MessageType::MediaControl:
         case bt_protocol::MessageType::Fault:
@@ -475,28 +465,5 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.btSampleRateHz = remoteSampleRateHz_;
     command.btTitle = remoteTitle_;
     command.btArtist = remoteArtist_;
-    (void)commandBus_->post(command, 0);
-}
-
-void BtLinkManager::postSeamEvent(const bt_protocol::SeamEventPayload& payload) const {
-    if (commandBus_ == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::BtSeamEvent;
-    command.btSeamEventId = payload.eventId;
-    command.btSeamEventSequence = payload.sequence;
-    command.btSeamEventTimestampMs = payload.timestampMs;
-    command.btSeamEventArrivalMs = esp_log_timestamp();
-    command.btSeamEventSource = payload.source;
-    command.btSeamEventTriggerKind = payload.triggerKind;
-    command.btSeamEventFlags = payload.flags;
-    command.btSeamEventErrorPermille = payload.errorPermille;
-    command.btSeamEventMagnitudePermille = payload.magnitudePermille;
-    command.btSeamEventFrameIndex = payload.frameIndex;
-    command.btSeamEventFrameCount = payload.frameCount;
-    command.btSeamEventFrameBytes = payload.frameBytes;
-    command.btSeamEventGapMs = payload.gapMs;
     (void)commandBus_->post(command, 0);
 }

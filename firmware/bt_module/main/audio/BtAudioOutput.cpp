@@ -2,16 +2,12 @@
 
 #include <algorithm>
 #include <cinttypes>
-#include <cmath>
-#include <cstdio>
 #include <cstring>
 
 #include "board/board_pins.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
-#include "esp_idf_version.h"
 #include "esp_log.h"
-#include "soc/soc_caps.h"
 
 namespace {
 constexpr const char* TAG = "BtAudioOut";
@@ -32,144 +28,6 @@ constexpr std::uint32_t kI2sWriteTimeoutMs = 250U;
 constexpr std::uint32_t kI2sWriteTimeoutRetries = 1;
 constexpr TickType_t kOverflowLogPeriod = pdMS_TO_TICKS(1000);
 constexpr TickType_t kRecoveredLogPeriod = pdMS_TO_TICKS(5000);
-// Root-cause tap: watch the packed inter-board transport stream right before BT-side I2S TX.
-constexpr std::uint32_t kAudioFullScale24 = 0x7FFFFFU;
-constexpr std::uint32_t kTxCapturePrimeFrames = 480U;
-constexpr std::uint32_t kTxCaptureCooldownMs = 15000U;
-constexpr std::uint32_t kTxCapturePredictionError24 = ((kAudioFullScale24 * 100U) + 500U) / 1000U;
-constexpr std::uint32_t kTxCaptureDeltaFloor24 = ((kAudioFullScale24 * 70U) + 500U) / 1000U;
-constexpr std::uint32_t kTxCaptureErrorEnvelopeFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
-constexpr std::uint32_t kTxCaptureErrorEnvelopeRatio = 4U;
-constexpr std::uint32_t kTxOutlierPredictionError24 = ((kAudioFullScale24 * 35U) + 500U) / 1000U;
-constexpr std::uint32_t kTxOutlierDeltaFloor24 = ((kAudioFullScale24 * 20U) + 500U) / 1000U;
-constexpr std::uint32_t kTxOutlierErrorEnvelopeFloor24 = ((kAudioFullScale24 * 10U) + 500U) / 1000U;
-constexpr std::uint32_t kTxOutlierErrorEnvelopeRatio = 2U;
-constexpr std::uint32_t kTxCaptureGapAnomalyMs = 15U;
-constexpr std::uint16_t kTxOutlierCaptureErrorPermille = 250U;
-constexpr std::uint32_t kDiagnosticToneSegmentMs = 30000U;
-constexpr std::int16_t kDiagnosticToneAmplitude16 = 14000;
-constexpr double kPi = 3.14159265358979323846;
-
-const char* diagnosticToneModeText(const BtAudioOutput::DiagnosticToneMode mode) {
-    switch (mode) {
-        case BtAudioOutput::DiagnosticToneMode::Off:
-            return "off";
-        case BtAudioOutput::DiagnosticToneMode::Sine20Hz:
-            return "sine-20Hz";
-        case BtAudioOutput::DiagnosticToneMode::Sine528Hz:
-            return "sine-528Hz";
-        case BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz:
-            return "alternating-sine-20Hz-528Hz";
-        default:
-            return "unknown";
-    }
-}
-
-std::uint32_t diagnosticToneHzForMode(const BtAudioOutput::DiagnosticToneMode mode, const std::uint32_t streamElapsedMs) {
-    switch (mode) {
-        case BtAudioOutput::DiagnosticToneMode::Sine20Hz:
-            return 20U;
-        case BtAudioOutput::DiagnosticToneMode::Sine528Hz:
-            return 528U;
-        case BtAudioOutput::DiagnosticToneMode::Alternating20Hz528Hz: {
-            const std::uint32_t segmentIndex = streamElapsedMs / kDiagnosticToneSegmentMs;
-            return (segmentIndex % 2U) == 0U ? 20U : 528U;
-        }
-        case BtAudioOutput::DiagnosticToneMode::Off:
-        default:
-            return 0U;
-    }
-}
-
-std::int32_t unpackTransportSample24(const std::uint8_t* const bytes) {
-    const std::uint32_t rawWord = static_cast<std::uint32_t>(bytes[0]) |
-                                  (static_cast<std::uint32_t>(bytes[1]) << 8U) |
-                                  (static_cast<std::uint32_t>(bytes[2]) << 16U) |
-                                  (static_cast<std::uint32_t>(bytes[3]) << 24U);
-    return static_cast<std::int32_t>(rawWord) >> 8;
-}
-
-std::uint32_t absoluteSampleMagnitude24(const std::int32_t sample) {
-    return sample >= 0 ? static_cast<std::uint32_t>(sample) : static_cast<std::uint32_t>(-sample);
-}
-
-std::uint32_t sampleDeltaMagnitude32(const std::int32_t lhs, const std::int32_t rhs) {
-    const std::int64_t delta = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
-    return static_cast<std::uint32_t>(delta >= 0 ? delta : -delta);
-}
-
-std::uint16_t magnitude24ToPermille(std::uint32_t magnitude) {
-    if (magnitude > kAudioFullScale24) {
-        magnitude = kAudioFullScale24;
-    }
-    return static_cast<std::uint16_t>((magnitude * 1000U + (kAudioFullScale24 / 2U)) / kAudioFullScale24);
-}
-
-const char* suspiciousSideText(const bool left, const bool right) {
-    if (left && right) {
-        return "LR";
-    }
-    if (left) {
-        return "L";
-    }
-    if (right) {
-        return "R";
-    }
-    return "-";
-}
-
-const char* captureKindText(const bool seamTrigger) {
-    return seamTrigger ? "seam" : "outlier";
-}
-
-template <std::size_t N>
-void copyRecentStereoHistory(const std::array<std::array<std::int32_t, 2>, N>& history,
-                             const std::size_t nextIndex,
-                             const std::size_t storedCount,
-                             std::array<std::array<std::int32_t, 2>, N>* const out,
-                             std::size_t* const outCount) {
-    if (out == nullptr || outCount == nullptr) {
-        return;
-    }
-
-    const std::size_t snapshotCount = std::min(N, storedCount);
-    *outCount = snapshotCount;
-    if (snapshotCount == 0U) {
-        return;
-    }
-
-    const std::size_t startIndex = (nextIndex + N - snapshotCount) % N;
-    for (std::size_t index = 0; index < snapshotCount; ++index) {
-        (*out)[index] = history[(startIndex + index) % N];
-    }
-}
-
-template <std::size_t N>
-void formatStereoFrameWindow(const std::array<std::array<std::int32_t, 2>, N>& frames,
-                             const std::size_t count,
-                             char* const buffer,
-                             const std::size_t bufferBytes) {
-    if (buffer == nullptr || bufferBytes == 0U) {
-        return;
-    }
-
-    buffer[0] = '\0';
-    std::size_t used = 0;
-    for (std::size_t index = 0; index < count; ++index) {
-        const int written =
-            std::snprintf(buffer + used,
-                          bufferBytes - used,
-                          "%s(%ld,%ld)",
-                          index == 0U ? "" : " ",
-                          static_cast<long>(frames[index][0]),
-                          static_cast<long>(frames[index][1]));
-        if (written <= 0 || static_cast<std::size_t>(written) >= (bufferBytes - used)) {
-            buffer[bufferBytes - 1U] = '\0';
-            return;
-        }
-        used += static_cast<std::size_t>(written);
-    }
-}
 }  // namespace
 
 bool BtAudioOutput::init() {
@@ -325,9 +183,6 @@ void BtAudioOutput::setEnabled(const bool enabled) {
         bufferMode_ = BufferMode::Prefetching;
         portEXIT_CRITICAL(&lock_);
         ESP_LOGI(TAG, "BT audio output enabled");
-        if (diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_) {
-            (void)xSemaphoreGive(writerWakeSemaphore_);
-        }
         return;
     }
 
@@ -352,50 +207,6 @@ void BtAudioOutput::setSampleRateHz(const std::uint32_t sampleRateHz) {
         return;
     }
     ESP_LOGI(TAG, "BT audio stream sample rate -> %lu Hz", static_cast<unsigned long>(sampleRateHz_));
-}
-
-void BtAudioOutput::setDiagnosticToneMode(const DiagnosticToneMode mode) {
-    bool changed = false;
-    portENTER_CRITICAL(&lock_);
-    changed = diagnosticToneMode_ != mode;
-    diagnosticToneMode_ = mode;
-    diagnosticToneLastToneHz_ = 0;
-    diagnosticTonePhaseRad_ = 0.0;
-    portEXIT_CRITICAL(&lock_);
-
-    if (changed && mode != DiagnosticToneMode::Off) {
-        ESP_LOGW(TAG, "BT direct diagnostic tone mode -> %s", diagnosticToneModeText(mode));
-    }
-    if (enabled_ && diagnosticToneStreaming_ && mode != DiagnosticToneMode::Off) {
-        (void)xSemaphoreGive(writerWakeSemaphore_);
-    }
-}
-
-void BtAudioOutput::setDiagnosticToneStreaming(const bool streaming) {
-    bool changed = false;
-    std::uint32_t startMs = 0;
-    portENTER_CRITICAL(&lock_);
-    changed = diagnosticToneStreaming_ != streaming;
-    diagnosticToneStreaming_ = streaming;
-    diagnosticToneLastToneHz_ = 0;
-    diagnosticTonePhaseRad_ = 0.0;
-    diagnosticToneStreamStartMs_ = streaming ? esp_log_timestamp() : 0U;
-    startMs = diagnosticToneStreamStartMs_;
-    portEXIT_CRITICAL(&lock_);
-
-    if (changed && diagnosticToneMode_ != DiagnosticToneMode::Off) {
-        ESP_LOGW(TAG,
-                 "BT direct diagnostic tone streaming -> %s%s",
-                 streaming ? "on" : "off",
-                 streaming ? "" : "");
-    }
-    if (streaming && diagnosticToneMode_ != DiagnosticToneMode::Off && enabled_) {
-        ESP_LOGW(TAG,
-                 "BT direct diagnostic tone stream armed at %u ms (%s)",
-                 static_cast<unsigned>(startMs),
-                 diagnosticToneModeText(diagnosticToneMode_));
-        (void)xSemaphoreGive(writerWakeSemaphore_);
-    }
 }
 
 std::uint32_t BtAudioOutput::sampleRateHz() const {
@@ -609,60 +420,6 @@ void BtAudioOutput::writerTask() {
         for (;;) {
             if (!enabled_) {
                 break;
-            }
-
-            if (diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_) {
-                if (writeChunk_ == nullptr || writeChunkCapacity_ == 0) {
-                    vTaskDelay(pdMS_TO_TICKS(20));
-                    break;
-                }
-
-                const std::size_t pendingBytes = fillDiagnosticToneBytes(writeChunk_, writeChunkCapacity_);
-                if (pendingBytes == 0) {
-                    break;
-                }
-                std::size_t pendingOffset = 0;
-                std::size_t remainingBytes = pendingBytes;
-                while (enabled_ && diagnosticToneMode_ != DiagnosticToneMode::Off && diagnosticToneStreaming_ &&
-                       remainingBytes > 0U) {
-                    std::size_t bytesWritten = 0;
-                    const esp_err_t writeErr = i2s_channel_write(txHandle_,
-                                                                 writeChunk_ + pendingOffset,
-                                                                 remainingBytes,
-                                                                 &bytesWritten,
-                                                                 kI2sWriteTimeoutMs);
-                    if (bytesWritten > 0U) {
-                        std::size_t alignedBytesWritten = bytesWritten;
-                        const std::size_t misalignedBytes = bytesWritten % kTransportFrameBytes;
-                        if (misalignedBytes != 0U) {
-                            alignedBytesWritten =
-                                std::min(remainingBytes, bytesWritten + (kTransportFrameBytes - misalignedBytes));
-                            ESP_LOGW(TAG,
-                                     "BT direct diagnostic tone write advanced %u bytes off the stereo-frame boundary; discarding %u bytes to realign",
-                                     static_cast<unsigned>(bytesWritten),
-                                     static_cast<unsigned>(alignedBytesWritten - bytesWritten));
-                        }
-                        pendingOffset += alignedBytesWritten;
-                        remainingBytes -= alignedBytesWritten;
-                    }
-                    if (remainingBytes == 0U) {
-                        continue;
-                    }
-                    if (writeErr == ESP_ERR_TIMEOUT) {
-                        if (bytesWritten > 0U) {
-                            noteRecoveredTxTimeout(true);
-                            continue;
-                        }
-                        noteRecoveredTxTimeout(false);
-                        vTaskDelay(pdMS_TO_TICKS(5));
-                        break;
-                    }
-                    if (writeErr != ESP_OK) {
-                        ESP_LOGW(TAG, "I2S direct diagnostic tone write failed: %s", esp_err_to_name(writeErr));
-                    }
-                    break;
-                }
-                continue;
             }
 
             if (txStallRecoveryPending()) {
@@ -888,16 +645,6 @@ void BtAudioOutput::resetBufferLocked() {
     recoveredPartialTimeoutsSinceLastLog_ = 0;
     recoveredZeroProgressTimeoutsSinceLastLog_ = 0;
     lastRecoveredLogTick_ = 0;
-    txLastSample24_.fill(0);
-    txSeamLastDelta24_.fill(0);
-    txSeamErrorEnvelope24_.fill(0);
-    txCaptureHistory24_.fill({});
-    txCaptureHistoryIndex_ = 0;
-    txCaptureHistoryCount_ = 0;
-    txCapturePrimeFramesRemaining_ = kTxCapturePrimeFrames;
-    txCaptureLastEventMs_ = 0;
-    txChunkSequence_ = 0;
-    txLastChunkMs_ = 0;
     startupPrefetchComplete_ = false;
     txStallRecoveryPending_ = false;
     sourceFrameCarryBytes_ = 0;
@@ -979,241 +726,6 @@ void BtAudioOutput::noteRecoveredTxTimeout(const bool madeProgress) {
                  "BT audio recovered TX stalls over last 5 s: partial=%u zero=%u",
                  static_cast<unsigned>(partialTimeouts),
                  static_cast<unsigned>(zeroProgressTimeouts));
-    }
-}
-
-std::size_t BtAudioOutput::fillDiagnosticToneBytes(std::uint8_t* const out, const std::size_t maxBytes) {
-    if (out == nullptr || maxBytes < kTransportFrameBytes || sampleRateHz_ == 0U) {
-        return 0;
-    }
-
-    const std::size_t frameCount = maxBytes / kTransportFrameBytes;
-    if (frameCount == 0U) {
-        return 0;
-    }
-
-    DiagnosticToneMode mode = DiagnosticToneMode::Off;
-    std::uint32_t streamStartMs = 0;
-    std::uint32_t lastToneHz = 0;
-    double phaseRad = 0.0;
-    portENTER_CRITICAL(&lock_);
-    mode = diagnosticToneMode_;
-    streamStartMs = diagnosticToneStreamStartMs_;
-    lastToneHz = diagnosticToneLastToneHz_;
-    phaseRad = diagnosticTonePhaseRad_;
-    portEXIT_CRITICAL(&lock_);
-
-    if (mode == DiagnosticToneMode::Off || streamStartMs == 0U) {
-        return 0;
-    }
-
-    const std::uint32_t streamElapsedMs = esp_log_timestamp() - streamStartMs;
-    const std::uint32_t toneHz = diagnosticToneHzForMode(mode, streamElapsedMs);
-    if (toneHz == 0U) {
-        return 0;
-    }
-
-    if (lastToneHz != toneHz) {
-        phaseRad = 0.0;
-        ESP_LOGW(TAG,
-                 "BT direct diagnostic tone -> %u Hz (sampleRate=%lu Hz elapsed=%u ms)",
-                 static_cast<unsigned>(toneHz),
-                 static_cast<unsigned long>(sampleRateHz_),
-                 static_cast<unsigned>(streamElapsedMs));
-    }
-
-    const double phaseStep = (2.0 * kPi * static_cast<double>(toneHz)) / static_cast<double>(sampleRateHz_);
-    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
-        const std::int16_t sample16 =
-            static_cast<std::int16_t>(std::lround(std::sin(phaseRad) * static_cast<double>(kDiagnosticToneAmplitude16)));
-        const std::int32_t sample24 = static_cast<std::int32_t>(sample16) << 8;
-        const std::uint32_t packed32 = (static_cast<std::uint32_t>(sample24) & 0x00FFFFFFU) << 8U;
-        phaseRad += phaseStep;
-        if (phaseRad >= (2.0 * kPi)) {
-            phaseRad = std::fmod(phaseRad, 2.0 * kPi);
-        }
-
-        const std::size_t frameOffset = frameIndex * kTransportFrameBytes;
-        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
-            const std::size_t sampleOffset = frameOffset + (channelIndex * kTransportSampleBytes);
-            out[sampleOffset] = static_cast<std::uint8_t>(packed32 & 0xFFU);
-            out[sampleOffset + 1U] = static_cast<std::uint8_t>((packed32 >> 8U) & 0xFFU);
-            out[sampleOffset + 2U] = static_cast<std::uint8_t>((packed32 >> 16U) & 0xFFU);
-            out[sampleOffset + 3U] = static_cast<std::uint8_t>((packed32 >> 24U) & 0xFFU);
-        }
-    }
-
-    portENTER_CRITICAL(&lock_);
-    diagnosticToneLastToneHz_ = toneHz;
-    diagnosticTonePhaseRad_ = phaseRad;
-    portEXIT_CRITICAL(&lock_);
-    return frameCount * kTransportFrameBytes;
-}
-
-void BtAudioOutput::inspectTransportFrames(const std::uint8_t* const data, const std::size_t sizeBytes) {
-    if (data == nullptr || sizeBytes < kTransportFrameBytes) {
-        return;
-    }
-
-    const std::uint32_t nowMs = esp_log_timestamp();
-    const std::uint32_t chunkGapMs = txLastChunkMs_ == 0U ? 0U : (nowMs - txLastChunkMs_);
-    txLastChunkMs_ = nowMs;
-    txChunkSequence_ += 1U;
-    const std::size_t frameCount = sizeBytes / kTransportFrameBytes;
-    for (std::size_t frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
-        std::int32_t frameSamples[kStereoChannelCount] {};
-        bool seamSuspicious[kStereoChannelCount] {};
-        bool outlierSuspicious[kStereoChannelCount] {};
-        std::uint16_t maxErrorPermilleThisFrame = 0;
-        std::uint16_t magnitudePermille[kStereoChannelCount] {};
-        std::uint32_t seamErrorThreshold[kStereoChannelCount] {};
-        std::uint32_t outlierErrorThreshold[kStereoChannelCount] {};
-        std::uint32_t deltaMagnitude[kStereoChannelCount] {};
-        std::uint32_t seamErrorMagnitude[kStereoChannelCount] {};
-        std::int32_t currentDelta[kStereoChannelCount] {};
-        std::int32_t previousDelta[kStereoChannelCount] {};
-        const bool nearBoundary = frameIndex < kTxCaptureWindowFrames ||
-                                  (frameCount - frameIndex - 1U) < kTxCaptureWindowFrames;
-        const bool gapAnomaly = chunkGapMs > kTxCaptureGapAnomalyMs;
-
-        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
-            const std::size_t offset = (frameIndex * kTransportFrameBytes) + (channelIndex * kTransportSampleBytes);
-            frameSamples[channelIndex] = unpackTransportSample24(data + offset);
-            previousDelta[channelIndex] = txSeamLastDelta24_[channelIndex];
-            currentDelta[channelIndex] = frameSamples[channelIndex] - txLastSample24_[channelIndex];
-        }
-
-        if (txCapturePrimeFramesRemaining_ > 0U) {
-            txCapturePrimeFramesRemaining_ -= 1U;
-        } else {
-            for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
-                const std::uint32_t magnitude = absoluteSampleMagnitude24(frameSamples[channelIndex]);
-                magnitudePermille[channelIndex] = magnitude24ToPermille(magnitude);
-                const std::uint32_t delta =
-                    sampleDeltaMagnitude32(frameSamples[channelIndex], txLastSample24_[channelIndex]);
-                deltaMagnitude[channelIndex] = delta;
-                seamErrorMagnitude[channelIndex] =
-                    sampleDeltaMagnitude32(currentDelta[channelIndex], previousDelta[channelIndex]);
-                const std::uint32_t dominantDelta =
-                    std::max(deltaMagnitude[channelIndex], sampleDeltaMagnitude32(previousDelta[channelIndex], 0));
-                const std::uint64_t scaledSeamEnvelope =
-                    static_cast<std::uint64_t>(txSeamErrorEnvelope24_[channelIndex]) *
-                    static_cast<std::uint64_t>(kTxCaptureErrorEnvelopeRatio);
-                seamErrorThreshold[channelIndex] =
-                    std::max<std::uint32_t>(kTxCaptureErrorEnvelopeFloor24,
-                                            static_cast<std::uint32_t>(
-                                                std::min<std::uint64_t>(scaledSeamEnvelope, kAudioFullScale24)));
-                const std::uint64_t scaledOutlierEnvelope =
-                    static_cast<std::uint64_t>(txSeamErrorEnvelope24_[channelIndex]) *
-                    static_cast<std::uint64_t>(kTxOutlierErrorEnvelopeRatio);
-                outlierErrorThreshold[channelIndex] =
-                    std::max<std::uint32_t>(kTxOutlierErrorEnvelopeFloor24,
-                                            static_cast<std::uint32_t>(
-                                                std::min<std::uint64_t>(scaledOutlierEnvelope, kAudioFullScale24)));
-                const bool seamTrigger = seamErrorMagnitude[channelIndex] >= kTxCapturePredictionError24 &&
-                                         dominantDelta >= kTxCaptureDeltaFloor24 &&
-                                         seamErrorMagnitude[channelIndex] > seamErrorThreshold[channelIndex];
-                const bool outlierTrigger = !seamTrigger &&
-                                            seamErrorMagnitude[channelIndex] >= kTxOutlierPredictionError24 &&
-                                            delta >= kTxOutlierDeltaFloor24 &&
-                                            seamErrorMagnitude[channelIndex] > outlierErrorThreshold[channelIndex];
-                if (seamTrigger) {
-                    seamSuspicious[channelIndex] = true;
-                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
-                        maxErrorPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
-                } else if (outlierTrigger) {
-                    outlierSuspicious[channelIndex] = true;
-                    maxErrorPermilleThisFrame = std::max<std::uint16_t>(
-                        maxErrorPermilleThisFrame, magnitude24ToPermille(seamErrorMagnitude[channelIndex]));
-                }
-            }
-        }
-
-        const bool suspiciousChannels[kStereoChannelCount] {
-            seamSuspicious[0] || outlierSuspicious[0],
-            seamSuspicious[1] || outlierSuspicious[1],
-        };
-        const bool seamTrigger = seamSuspicious[0] || seamSuspicious[1];
-        const bool outlierTrigger = outlierSuspicious[0] || outlierSuspicious[1];
-        const bool captureWorthwhile =
-            seamTrigger || (outlierTrigger && (gapAnomaly || maxErrorPermilleThisFrame >= kTxOutlierCaptureErrorPermille));
-        if (captureWorthwhile) {
-            if (txCaptureLastEventMs_ == 0U || (nowMs - txCaptureLastEventMs_) >= kTxCaptureCooldownMs) {
-                std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> historyFrames {};
-                std::array<std::array<std::int32_t, 2>, kTxCaptureWindowFrames> postFrames {};
-                std::size_t historyCount = 0;
-                copyRecentStereoHistory(
-                    txCaptureHistory24_, txCaptureHistoryIndex_, txCaptureHistoryCount_, &historyFrames, &historyCount);
-
-                const std::size_t postCount = std::min<std::size_t>(kTxCaptureWindowFrames, frameCount - frameIndex - 1U);
-                for (std::size_t postIndex = 0; postIndex < postCount; ++postIndex) {
-                    const std::size_t postOffset = ((frameIndex + 1U + postIndex) * kTransportFrameBytes);
-                    postFrames[postIndex][0] = unpackTransportSample24(data + postOffset);
-                    postFrames[postIndex][1] =
-                        unpackTransportSample24(data + postOffset + kTransportSampleBytes);
-                }
-
-                char preBuffer[256] {};
-                char postBuffer[256] {};
-                formatStereoFrameWindow(historyFrames, historyCount, preBuffer, sizeof(preBuffer));
-                formatStereoFrameWindow(postFrames, postCount, postBuffer, sizeof(postBuffer));
-
-                ESP_LOGW(
-                    TAG,
-                    "BT I2S TX capture: kind=%s chunk=%" PRIu32 " gap=%" PRIu32
-                    " ms bytes=%u frames=%u idx=%u/%u edge=%u gap_odd=%u side=%s err=%u%%"
-                    " mag=(%u%%,%u%%) delta=(%ld,%ld) prev_delta=(%ld,%ld)"
-                    " thr(seam=%" PRIu32 "/%" PRIu32 " out=%" PRIu32 "/%" PRIu32 ")",
-                    captureKindText(seamTrigger),
-                    txChunkSequence_,
-                    chunkGapMs,
-                    static_cast<unsigned>(sizeBytes),
-                    static_cast<unsigned>(frameCount),
-                    static_cast<unsigned>(frameIndex + 1U),
-                    static_cast<unsigned>(frameCount),
-                    static_cast<unsigned>(nearBoundary),
-                    static_cast<unsigned>(gapAnomaly),
-                    suspiciousSideText(suspiciousChannels[0], suspiciousChannels[1]),
-                    static_cast<unsigned>((maxErrorPermilleThisFrame + 5U) / 10U),
-                    static_cast<unsigned>((magnitudePermille[0] + 5U) / 10U),
-                    static_cast<unsigned>((magnitudePermille[1] + 5U) / 10U),
-                    static_cast<long>(currentDelta[0]),
-                    static_cast<long>(currentDelta[1]),
-                    static_cast<long>(previousDelta[0]),
-                    static_cast<long>(previousDelta[1]),
-                    seamErrorThreshold[0],
-                    seamErrorThreshold[1],
-                    outlierErrorThreshold[0],
-                    outlierErrorThreshold[1]);
-                ESP_LOGW(TAG, "BT I2S TX capture pre: %s", historyCount > 0U ? preBuffer : "<none>");
-                ESP_LOGW(TAG,
-                         "BT I2S TX capture hit/post: hit=(%ld,%ld) post=%s",
-                         static_cast<long>(frameSamples[0]),
-                         static_cast<long>(frameSamples[1]),
-                         postCount > 0U ? postBuffer : "<none>");
-                txCaptureLastEventMs_ = nowMs;
-            }
-        }
-
-        for (std::size_t channelIndex = 0; channelIndex < kStereoChannelCount; ++channelIndex) {
-            txLastSample24_[channelIndex] = frameSamples[channelIndex];
-            const std::uint32_t errorMagnitude =
-                sampleDeltaMagnitude32(currentDelta[channelIndex], txSeamLastDelta24_[channelIndex]);
-            txSeamLastDelta24_[channelIndex] = currentDelta[channelIndex];
-            if (errorMagnitude >= txSeamErrorEnvelope24_[channelIndex]) {
-                txSeamErrorEnvelope24_[channelIndex] = errorMagnitude;
-            } else {
-                txSeamErrorEnvelope24_[channelIndex] -=
-                    (txSeamErrorEnvelope24_[channelIndex] - errorMagnitude + 7U) / 8U;
-            }
-        }
-
-        txCaptureHistory24_[txCaptureHistoryIndex_][0] = frameSamples[0];
-        txCaptureHistory24_[txCaptureHistoryIndex_][1] = frameSamples[1];
-        txCaptureHistoryIndex_ = (txCaptureHistoryIndex_ + 1U) % kTxCaptureWindowFrames;
-        if (txCaptureHistoryCount_ < kTxCaptureWindowFrames) {
-            txCaptureHistoryCount_ += 1U;
-        }
     }
 }
 

@@ -10,7 +10,6 @@ public:
     bool poll();
     bool setRequestedMode(bt_protocol::BtMode mode);
     bool sendMediaCommand(bt_protocol::BtMediaCommand command);
-    bool takePendingSeamEvent(bt_protocol::SeamEventPayload* payload);
 
     [[nodiscard]] bt_protocol::BtMode requestedMode() const;
     [[nodiscard]] bt_protocol::BtState state() const;

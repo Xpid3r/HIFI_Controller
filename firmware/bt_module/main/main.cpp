@@ -5,10 +5,6 @@
 #include "freertos/task.h"
 #include "link/ControllerLink.h"
 
-#ifndef BT_STACK_AB_LABEL
-#define BT_STACK_AB_LABEL "unlabeled"
-#endif
-
 namespace {
 constexpr const char* TAG = "BtModule";
 BtModeStateMachine gBtModeStateMachine;
@@ -26,7 +22,6 @@ extern "C" void app_main(void) {
     ESP_LOGI(TAG,
              "Bluetooth module control plane booted (protocol v%u)",
              static_cast<unsigned>(bt_protocol::kProtocolVersion));
-    ESP_LOGI(TAG, "BT stack A/B build label: %s", BT_STACK_AB_LABEL);
 
     while (true) {
         gControllerLink.poll();

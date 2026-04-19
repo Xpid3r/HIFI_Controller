@@ -24,7 +24,6 @@ private:
     bool sendHeartbeat(TickType_t nowTicks);
     bool sendStatus();
     bool sendMetadata();
-    bool sendSeamEvent(const bt_protocol::SeamEventPayload& payload);
 
     BtModeStateMachine* stateMachine_ {nullptr};
     bool transportReady_ {false};

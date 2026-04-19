@@ -42,8 +42,6 @@ const char* toString(const MessageType type) {
             return "MediaControl";
         case MessageType::Fault:
             return "Fault";
-        case MessageType::SeamEvent:
-            return "SeamEvent";
         default:
             return "Unknown";
     }
@@ -114,28 +112,6 @@ const char* toString(const BtMediaCommand command) {
             return "Next";
         case BtMediaCommand::Previous:
             return "Previous";
-        default:
-            return "Unknown";
-    }
-}
-
-const char* toString(const BtSeamEventSource source) {
-    switch (source) {
-        case BtSeamEventSource::PcmCallback:
-            return "PcmCallback";
-        case BtSeamEventSource::Unknown:
-        default:
-            return "Unknown";
-    }
-}
-
-const char* toString(const BtSeamTriggerKind kind) {
-    switch (kind) {
-        case BtSeamTriggerKind::Seam:
-            return "Seam";
-        case BtSeamTriggerKind::Outlier:
-            return "Outlier";
-        case BtSeamTriggerKind::Unknown:
         default:
             return "Unknown";
     }

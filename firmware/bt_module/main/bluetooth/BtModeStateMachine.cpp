@@ -50,10 +50,6 @@ bool BtModeStateMachine::sendMediaCommand(const bt_protocol::BtMediaCommand comm
     return classicBtService_.sendMediaCommand(command);
 }
 
-bool BtModeStateMachine::takePendingSeamEvent(bt_protocol::SeamEventPayload* const payload) {
-    return classicBtService_.takePendingSeamEvent(payload);
-}
-
 bt_protocol::BtPlaybackState BtModeStateMachine::playbackState() const {
     return classicBtService_.playbackState();
 }

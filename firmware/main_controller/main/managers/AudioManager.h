@@ -21,7 +21,6 @@ public:
     void stop();
     void setSource(AudioSource source);
     void setBluetoothSampleRateHz(uint16_t sampleRateHz);
-    void noteBluetoothSeamEvent(const bt_protocol::SeamEventPayload& payload, uint32_t arrivalMs);
     void setVolumeDb(float volumeDb);
     void setEqEnabled(bool enabled);
     bool triggerTestTone();
