@@ -62,9 +62,10 @@ Current UI features:
 - frequency-title tap to select a band
 - first tap on an unselected bar only selects it; later taps or drags adjust it
 - level-driven bar coloring:
-  - blue near minimum
-  - green around `0 dB`
+  - violet near minimum
+  - a wider green zone around `0 dB`
   - red near maximum
+- the color progression follows a center-weighted rainbow so the middle of the range stays visually calmer and easier to read while extremes still stand out
 - left-side `+12 / 0 / -12` reference axis
 - EQ enable switch
 - preset dropdown
@@ -73,6 +74,12 @@ Current UI features:
 - automatic timeout back to the main screen after `60 s` of inactivity
 - front-panel short press acts as back while the EQ screen is open
 - the on-screen back cue and front-panel LED pulse together while the EQ screen is active
+
+Current interaction and repaint notes:
+- drag updates still apply EQ changes live
+- the `+ / -` controls still update both gain and color on every step, including long-press repeat
+- the EQ screen no longer forces the most aggressive color-restyle path on every drag-event callback, which improved perceived slider responsiveness during hardware testing
+- the pulsing on-screen back arrow is still present, but its animation updates are now throttled so the cue remains visible without driving unnecessary full-time UI redraw pressure
 
 Current built-in presets:
 - `Zero`
@@ -122,6 +129,11 @@ One issue found during validation:
 
 Fix:
 - the UI task stack was increased from `6144` to `8192` bytes
+
+Later UI validation also confirmed:
+- the TFT remained stable after the async flush / faster-SPI optimization pass
+- the direct swapped-RGB565 render path worked correctly on hardware
+- the current rainbow EQ styling and throttled navigation pulse were accepted as the practical usability baseline
 
 ## Current limits and future work
 The current EQ is already useful enough for the main release branch, but it still has clear follow-up opportunities:

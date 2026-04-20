@@ -132,6 +132,7 @@ private:
     float volumePreviewDb_ {-24.0f};
     float lastVolumeCommandDb_ {-24.0f};
     std::array<float, config::kEqBandCount> eqPreviewGainDb_ {makeDefaultEqBandGains()};
+    std::array<float, config::kEqBandCount> eqVisualGainDb_ {makeDefaultEqBandGains()};
     std::array<float, config::kEqBandCount> lastEqBandCommandDb_ {makeDefaultEqBandGains()};
     std::array<uint32_t, config::kEqBandCount> lastEqBandCommandMs_ {};
     std::array<bool, config::kEqBandCount> eqBandPreviewActive_ {};
@@ -142,8 +143,10 @@ private:
     uint16_t lastTouchY_ {0};
     uint32_t lastVolumeCommandMs_ {0};
     uint32_t lastEqInteractionMs_ {0};
+    uint32_t lastEqNavigationCueUpdateMs_ {0};
     uint32_t lastUiBackRequestCount_ {0};
     uint32_t uiActionCount_ {0};
+    uint8_t lastEqNavigationCueMix_ {0};
     bool touchPressed_ {false};
     bool volumePreviewActive_ {false};
     bool initialized_ {false};

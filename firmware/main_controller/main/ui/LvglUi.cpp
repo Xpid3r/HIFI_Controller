@@ -85,6 +85,7 @@ constexpr uint16_t kEqPresetCustomIndex = static_cast<uint16_t>(kEqPresets.size(
 constexpr const char* kEqPresetOptions =
     "Zero\nBass Boost\nTreble Boost\nVocal\nLoudness\nV Shape\nCustom";
 constexpr uint32_t kEqNavigationPulsePeriodMs = config::kFrontPanelLedBreathPeriodMs;
+constexpr uint32_t kEqNavigationPulseUpdateIntervalMs = 33;
 
 bool floatEquals(const float left, const float right) {
     return left == right || (std::isnan(left) && std::isnan(right));
@@ -121,16 +122,33 @@ uint16_t matchingEqPresetIndex(const std::array<float, config::kEqBandCount>& ga
 
 lv_color_t eqSliderColorForGainDb(const float gainDb) {
     const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
-    const lv_color_t minColor = lv_color_hex(0x2680EB);
-    const lv_color_t midColor = lv_color_hex(0x35B66A);
-    const lv_color_t maxColor = lv_color_hex(0xD94A38);
-    if (clampedGainDb <= 0.0f) {
-        const float normalized = (clampedGainDb - config::kEqBandMinDb) / (0.0f - config::kEqBandMinDb);
-        return lv_color_mix(midColor, minColor, static_cast<uint8_t>(std::lround(normalized * 255.0f)));
+    const std::array<lv_color_t, 7> kRainbowStops = {
+        lv_color_hex(0x8F00FF),  // violet
+        lv_color_hex(0x4B0082),  // indigo
+        lv_color_hex(0x0047FF),  // blue
+        lv_color_hex(0x00A651),  // green
+        lv_color_hex(0xFFD200),  // yellow
+        lv_color_hex(0xFF7A00),  // orange
+        lv_color_hex(0xE53935),  // red
+    };
+
+    const float normalized =
+        (clampedGainDb - config::kEqBandMinDb) / (config::kEqBandMaxDb - config::kEqBandMinDb);
+    const float centered = (normalized * 2.0f) - 1.0f;
+    const float centerWeighted =
+        0.5f + (0.5f * std::copysign(std::pow(std::fabs(centered), 1.4f), centered));
+    const float scaledIndex = centerWeighted * static_cast<float>(kRainbowStops.size() - 1U);
+    const std::size_t lowerIndex = static_cast<std::size_t>(std::floor(scaledIndex));
+    const std::size_t upperIndex = std::min<std::size_t>(lowerIndex + 1U, kRainbowStops.size() - 1U);
+    const float blend = scaledIndex - static_cast<float>(lowerIndex);
+
+    if (lowerIndex == upperIndex) {
+        return kRainbowStops[lowerIndex];
     }
 
-    const float normalized = clampedGainDb / config::kEqBandMaxDb;
-    return lv_color_mix(maxColor, midColor, static_cast<uint8_t>(std::lround(normalized * 255.0f)));
+    return lv_color_mix(kRainbowStops[upperIndex],
+                        kRainbowStops[lowerIndex],
+                        static_cast<uint8_t>(std::lround(blend * 255.0f)));
 }
 
 int eqBarX(const std::size_t bandIndex) {
@@ -279,6 +297,7 @@ bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) 
     volumePreviewDb_ = lastState_.volumeDb;
     lastVolumeCommandDb_ = volumePreviewDb_;
     eqPreviewGainDb_ = lastState_.eqBandGainDb;
+    eqVisualGainDb_ = lastState_.eqBandGainDb;
     lastEqBandCommandDb_ = eqPreviewGainDb_;
     lastEqBandCommandMs_.fill(0);
     eqBandPreviewActive_.fill(false);
@@ -330,6 +349,7 @@ void LvglUi::updateState(const AppState& state) {
         if (!eqBandPreviewActive_[index]) {
             eqPreviewGainDb_[index] = state.eqBandGainDb[index];
             lastEqBandCommandDb_[index] = state.eqBandGainDb[index];
+            eqVisualGainDb_[index] = state.eqBandGainDb[index];
         }
     }
     syncEqSlidersFromState(state);
@@ -653,6 +673,7 @@ void LvglUi::onEqBandNudgeButtonClicked(lv_event_t* event) {
 
     self->eqBandPreviewActive_[bandIndex] = true;
     self->eqPreviewGainDb_[bandIndex] = nextGainDb;
+    self->eqVisualGainDb_[bandIndex] = nextGainDb;
     self->lastEqBandCommandDb_[bandIndex] = nextGainDb;
     self->lastEqBandCommandMs_[bandIndex] = esp_log_timestamp();
 
@@ -717,7 +738,6 @@ void LvglUi::onEqBandSliderEvent(lv_event_t* event) {
       self->selectedEqBandIndex_ = bandIndex;
       self->eqBandPreviewActive_[bandIndex] = true;
       self->eqPreviewGainDb_[bandIndex] = self->sliderValueToEqGainDb(lv_slider_get_value(slider));
-      self->refreshEqLabels(self->lastState_);
 
     const bool gainChanged = !floatEquals(self->eqPreviewGainDb_[bandIndex], self->lastEqBandCommandDb_[bandIndex]);
     const uint32_t nowMs = esp_log_timestamp();
@@ -737,6 +757,8 @@ void LvglUi::onEqBandSliderEvent(lv_event_t* event) {
     }
 
     if (code == LV_EVENT_RELEASED) {
+        self->eqVisualGainDb_[bandIndex] = self->eqPreviewGainDb_[bandIndex];
+        self->refreshEqLabels(self->lastState_);
         if (gainChanged) {
             Command command {};
             command.type = CommandType::SetEqBandGain;
@@ -1452,7 +1474,7 @@ void LvglUi::syncEqSlidersFromState(const AppState& state) {
                 lv_slider_set_value(eqBandSliders_[index], sliderValue, LV_ANIM_OFF);
             }
         }
-        applyEqSliderVisual(index, gainDb);
+        applyEqSliderVisual(index, eqVisualGainDb_[index]);
     }
 }
 
@@ -1533,10 +1555,21 @@ void LvglUi::updateEqNavigationCueAnimation() {
     }
 
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (lastEqNavigationCueUpdateMs_ != 0 &&
+        (nowMs - lastEqNavigationCueUpdateMs_) < kEqNavigationPulseUpdateIntervalMs) {
+        return;
+    }
+
     const uint8_t mix = navigationPulseMix(nowMs);
+    if (lastEqNavigationCueUpdateMs_ != 0 && mix == lastEqNavigationCueMix_) {
+        return;
+    }
+
     const lv_color_t arrowColor = lv_color_mix(lv_color_hex(0x8EC6FF), lv_color_hex(0x1E5CFF), mix);
     lv_obj_set_style_text_color(eqBackArrowLabel_, arrowColor, 0);
     lv_obj_set_style_text_opa(eqBackArrowLabel_, mix, 0);
+    lastEqNavigationCueMix_ = mix;
+    lastEqNavigationCueUpdateMs_ = nowMs;
 }
 
 void LvglUi::navigateBackFromEq(const char* const actionName) {
@@ -1552,6 +1585,7 @@ void LvglUi::navigateBackFromEq(const char* const actionName) {
 void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* const actionName) {
     eqBandPreviewActive_.fill(false);
     eqPreviewGainDb_ = gainsDb;
+    eqVisualGainDb_ = gainsDb;
     lastEqBandCommandDb_ = gainsDb;
     syncEqSlidersFromState(lastState_);
     refreshEqLabels(lastState_);
@@ -1600,7 +1634,7 @@ void LvglUi::refreshEqLabels(const AppState& state) {
     }
 
     for (std::size_t index = 0; index < eqBandSliders_.size(); ++index) {
-        const float gainDb = eqBandPreviewActive_[index] ? eqPreviewGainDb_[index] : state.eqBandGainDb[index];
+        const float gainDb = eqVisualGainDb_[index];
         applyEqSliderVisual(index, gainDb);
 
         if (index < eqBandTitleButtons_.size() && eqBandTitleButtons_[index] != nullptr) {

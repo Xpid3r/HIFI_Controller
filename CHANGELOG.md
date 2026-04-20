@@ -5,6 +5,13 @@ This project is being developed incrementally on versioned branches.
 The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
 ## Unreleased
+- Added a focused TFT/LVGL optimization pass on `2026-04-20` after the EQ screen had settled into a usable baseline.
+- Reworked the TFT flush path so LVGL now uses queued asynchronous LCD DMA completion instead of the earlier effectively synchronous display flush.
+- Increased the ILI9341 SPI clock from `10 MHz` to `20 MHz`, raised LCD transaction queue depth from `1` to `4`, and enlarged the LVGL partial draw buffers from `20` to `40` lines.
+- Reduced LVGL display latency by lowering the default refresh cadence from `33 ms` to `16 ms`.
+- Switched the TFT path to render directly in swapped RGB565 so the UI no longer pays a per-flush software byte-swap cost before every panel transfer.
+- Refined the EQ-screen visual behavior after hardware testing: the bar gradient now spans a center-weighted rainbow from violet at minimum through a wider green zone near `0 dB` to red at maximum, while the back-arrow pulse is throttled to keep the effect without needlessly invalidating the screen every UI loop.
+- Kept the EQ bar interaction behavior stable after rejecting an experimental custom cap shape that looked detached and lagged during dragging.
 - Added the first controller-owned DSP/EQ feature set on `2026-04-19` after the Bluetooth audio release baseline had stabilized.
 - Added a persistent `7`-band stereo EQ on the main controller with standard graphic-EQ centers at `63 Hz`, `160 Hz`, `400 Hz`, `1 kHz`, `2.5 kHz`, `6.3 kHz`, and `16 kHz`.
 - Refactored the controller audio path so it can switch from pure passthrough to a `read -> process -> write` flow when DSP is active, while preserving the stable wired/Bluetooth `24-bit in 32-bit slots` transport baseline.
