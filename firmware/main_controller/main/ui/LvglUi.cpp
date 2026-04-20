@@ -364,12 +364,12 @@ void LvglUi::updateState(const AppState& state) {
     updateStateLabels(lastState_);
 }
 
-void LvglUi::process() {
+uint32_t LvglUi::process() {
     if (!initialized_) {
-        return;
+        return config::kUiRefreshMinMs;
     }
 
-    lv_timer_handler();
+    uint32_t nextDelayMs = lv_timer_handler();
     updateEqNavigationCueAnimation();
 
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
@@ -379,6 +379,16 @@ void LvglUi::process() {
     }
 
     updateTouchStatusLabel();
+
+    if (touchPressed_) {
+        return config::kUiRefreshMinMs;
+    }
+
+    if (nextDelayMs == LV_NO_TIMER_READY) {
+        nextDelayMs = config::kUiRefreshMaxMs;
+    }
+
+    return std::clamp(nextDelayMs, config::kUiRefreshMinMs, config::kUiRefreshMaxMs);
 }
 
 void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t* pixelMap) {

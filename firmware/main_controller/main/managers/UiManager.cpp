@@ -93,6 +93,8 @@ void UiManager::update(const AppState& state) {
     }
 }
 
-void UiManager::pollInput() {
-    lvglUi_.process();
+TickType_t UiManager::pollInput() {
+    const uint32_t nextDelayMs = lvglUi_.process();
+    const TickType_t nextDelayTicks = pdMS_TO_TICKS(nextDelayMs);
+    return nextDelayTicks > 0 ? nextDelayTicks : 1;
 }

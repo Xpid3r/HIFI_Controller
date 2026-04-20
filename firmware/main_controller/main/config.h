@@ -25,8 +25,10 @@ constexpr uint32_t kControllerTickMs = 20;
 // This project runs FreeRTOS at 100 Hz, so anything below 10 ms rounds down to
 // zero ticks and can accidentally busy-spin a task.
 constexpr uint32_t kAudioIdleLoopMs = 10;
-// The UI task now services LVGL, so run it at a small fixed cadence.
-constexpr uint32_t kUiRefreshMs = 10;
+// Let LVGL drive the next wakeup when possible, but clamp the UI task to a
+// safe range so touch stays responsive and the task never busy-spins.
+constexpr uint32_t kUiRefreshMinMs = 5;
+constexpr uint32_t kUiRefreshMaxMs = 16;
 constexpr uint32_t kBtPollMs = 250;
 constexpr uint32_t kThermalPollMs = 1000;
 

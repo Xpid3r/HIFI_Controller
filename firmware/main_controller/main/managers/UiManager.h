@@ -13,7 +13,7 @@ class UiManager {
 public:
     bool init(CommandBus* commandBus);
     void update(const AppState& state);
-    void pollInput();
+    [[nodiscard]] TickType_t pollInput();
 
 private:
     CommandBus* commandBus_ {nullptr};

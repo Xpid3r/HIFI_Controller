@@ -492,8 +492,8 @@ void App::thermalTask() {
 void App::uiTask() {
     for (;;) {
         uiManager_.update(snapshotState());
-        uiManager_.pollInput();
-        vTaskDelay(pdMS_TO_TICKS(config::kUiRefreshMs));
+        const TickType_t nextDelayTicks = uiManager_.pollInput();
+        vTaskDelay(nextDelayTicks);
     }
 }
 

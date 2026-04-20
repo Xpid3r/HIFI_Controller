@@ -16,7 +16,7 @@ class LvglUi {
 public:
     bool init(Display* display, Ft6206Touch* touch, CommandBus* commandBus);
     void updateState(const AppState& state);
-    void process();
+    [[nodiscard]] uint32_t process();
 
 private:
     enum class View : uint8_t {

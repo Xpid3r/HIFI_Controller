@@ -27,7 +27,9 @@ constexpr uint8_t kFt6236ChipId = 0x36;
 constexpr uint8_t kFt6236uChipId = 0x64;
 
 constexpr int kTouchReadLength = 16;
-constexpr int kTouchTransferTimeoutMs = 100;
+// FT6206 register transfers are tiny, so keep the timeout short enough that a
+// touch-bus hiccup cannot stall the UI task for a visibly long time.
+constexpr int kTouchTransferTimeoutMs = 20;
 constexpr uint16_t kTouchRawMaxX = 240;
 constexpr uint16_t kTouchRawMaxY = 320;
 constexpr uint16_t kTouchLogicalMaxX = board::touch::kSwapXY ? kTouchRawMaxY : kTouchRawMaxX;
