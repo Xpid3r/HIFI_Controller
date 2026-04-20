@@ -368,12 +368,6 @@ void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t*
         return;
     }
 
-    const uint32_t pixelCount = static_cast<uint32_t>(area->x2 - area->x1 + 1) *
-                                static_cast<uint32_t>(area->y2 - area->y1 + 1);
-
-    // The ILI9341 SPI transfer expects big-endian RGB565 data.
-    lv_draw_sw_rgb565_swap(pixelMap, pixelCount);
-
     if (!self->display_->queueBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
         lv_display_flush_ready(display);
         return;
@@ -847,7 +841,7 @@ bool LvglUi::createDisplayDriver() {
 
     lv_display_set_buffers(
         lvDisplay_, drawBuffer1_, drawBuffer2_, drawBufferSize, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_color_format(lvDisplay_, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(lvDisplay_, LV_COLOR_FORMAT_RGB565_SWAPPED);
     lv_display_set_user_data(lvDisplay_, this);
     lv_display_set_flush_cb(lvDisplay_, &LvglUi::flushDisplay);
     display_->setTransferDoneCallback(&LvglUi::onDisplayTransferDone, lvDisplay_);
