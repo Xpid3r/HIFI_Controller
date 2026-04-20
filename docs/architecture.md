@@ -70,11 +70,14 @@ Current repo mapping:
 
 Current TFT/LVGL performance baseline:
 - queued asynchronous panel flushes with DMA completion signaling back into LVGL
-- ILI9341 SPI clock currently running at `20 MHz`
+- ILI9341 SPI clock currently running at a validated `40 MHz`
 - LCD transaction queue depth currently `4`
 - LVGL partial draw buffers currently `40` lines each
 - LVGL default refresh cadence currently `16 ms`
 - direct swapped-RGB565 rendering, so the UI no longer does a software byte-swap on every display flush
+- UI task sleep is now driven by LVGL's requested next wake time, clamped into a safe `5-16 ms` range instead of a permanently fixed loop delay
+- FT6206 touch now supports an optional IRQ-assisted path on `GPIO48`, while still falling back cleanly to polling if the interrupt line is unavailable
+- FT6206 I2C touch timeouts are intentionally short enough that touch-bus hiccups do not stall the UI task for a visibly long period
 
 ### 2. Application/controller layer
 Responsible for:
@@ -238,6 +241,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The main screen now includes access to a dedicated EQ page with live bars, presets, and a saved custom slot.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
+- The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and optional IRQ-assisted FT6206 touch on `GPIO48`.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
