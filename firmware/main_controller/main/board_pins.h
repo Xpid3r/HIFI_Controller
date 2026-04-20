@@ -146,7 +146,10 @@ namespace touch {
 constexpr int kI2cPort = 0;
 constexpr int kI2cSda = 39;
 constexpr int kI2cScl = 40;
-constexpr int kInterrupt = -1;
+// Optional FT6206 interrupt line. GPIO48 is currently free on this board
+// revision and is a clean fit for a touch IRQ input as long as the actual
+// hardware really uses GPIO38 for the onboard RGB LED.
+constexpr int kInterrupt = GPIO_NUM_48;
 constexpr int kReset = -1;
 
 constexpr int kI2cAddress = 0x38;

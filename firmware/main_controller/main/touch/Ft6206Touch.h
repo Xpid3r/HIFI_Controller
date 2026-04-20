@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 
 struct TouchPoint {
@@ -19,7 +20,10 @@ public:
     [[nodiscard]] bool initialized() const;
 
 private:
+    static void handleInterrupt(void* arg);
+
     bool configureReset();
+    bool configureInterrupt();
     bool initializeBus();
     bool probeController();
     bool validateController();
@@ -29,5 +33,9 @@ private:
 
     i2c_master_bus_handle_t busHandle_ {nullptr};
     i2c_master_dev_handle_t deviceHandle_ {nullptr};
+    gpio_num_t interruptPin_ {GPIO_NUM_NC};
+    volatile bool irqPending_ {false};
+    bool irqEnabled_ {false};
+    bool touchActive_ {false};
     bool initialized_ {false};
 };

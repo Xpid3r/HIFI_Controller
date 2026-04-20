@@ -51,6 +51,9 @@ bool Ft6206Touch::init() {
     if (!configureReset()) {
         return false;
     }
+    if (!configureInterrupt()) {
+        ESP_LOGW(TAG, "Touch IRQ setup failed, falling back to polling");
+    }
     if (!initializeBus()) {
         return false;
     }
@@ -65,8 +68,7 @@ bool Ft6206Touch::init() {
     }
 
     initialized_ = true;
-    ESP_LOGI(TAG, "FT6206 touch controller initialized");
-    // TODO(step 4): Hook optional IRQ handling in once the UI loop needs lower latency.
+    ESP_LOGI(TAG, "FT6206 touch controller initialized%s", irqEnabled_ ? " with IRQ assist" : "");
     // TODO(step 4): Add touch calibration/orientation tuning once the final UI is locked.
     return true;
 }
@@ -86,13 +88,23 @@ bool Ft6206Touch::readPoint(TouchPoint* point) {
         return false;
     }
 
+    if (irqEnabled_) {
+        const bool irqActive = gpio_get_level(interruptPin_) == 0;
+        const bool shouldRead = irqPending_ || irqActive || touchActive_;
+        if (!shouldRead) {
+            return true;
+        }
+    }
+
     uint8_t buffer[kTouchReadLength] = {};
     if (!readRegister(kRegDeviceMode, buffer, sizeof(buffer))) {
         return false;
     }
+    irqPending_ = false;
 
     uint8_t touches = buffer[kRegNumTouches] & 0x0F;
     if (touches == 0 || touches > 2) {
+        touchActive_ = false;
         return true;
     }
 
@@ -106,6 +118,7 @@ bool Ft6206Touch::readPoint(TouchPoint* point) {
     point->y = y;
     point->id = id;
     point->touched = true;
+    touchActive_ = true;
     return true;
 }
 
@@ -133,6 +146,56 @@ bool Ft6206Touch::configureReset() {
     vTaskDelay(pdMS_TO_TICKS(5));
     gpio_set_level(static_cast<gpio_num_t>(resetPin), 1);
     vTaskDelay(pdMS_TO_TICKS(50));
+    return true;
+}
+
+void IRAM_ATTR Ft6206Touch::handleInterrupt(void* arg) {
+    auto* self = static_cast<Ft6206Touch*>(arg);
+    if (self == nullptr) {
+        return;
+    }
+
+    self->irqPending_ = true;
+}
+
+bool Ft6206Touch::configureInterrupt() {
+    if (!isConfiguredPin(board::touch::kInterrupt)) {
+        return true;
+    }
+
+    interruptPin_ = static_cast<gpio_num_t>(board::touch::kInterrupt);
+
+    gpio_config_t interruptConfig {};
+    interruptConfig.intr_type = GPIO_INTR_ANYEDGE;
+    interruptConfig.mode = GPIO_MODE_INPUT;
+    interruptConfig.pin_bit_mask = 1ULL << static_cast<unsigned>(interruptPin_);
+    interruptConfig.pull_up_en = GPIO_PULLUP_ENABLE;
+    interruptConfig.pull_down_en = GPIO_PULLDOWN_DISABLE;
+
+    esp_err_t err = gpio_config(&interruptConfig);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "gpio_config for touch interrupt failed: %s", esp_err_to_name(err));
+        interruptPin_ = GPIO_NUM_NC;
+        return false;
+    }
+
+    err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(err));
+        interruptPin_ = GPIO_NUM_NC;
+        return false;
+    }
+
+    err = gpio_isr_handler_add(interruptPin_, &Ft6206Touch::handleInterrupt, this);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "gpio_isr_handler_add failed: %s", esp_err_to_name(err));
+        interruptPin_ = GPIO_NUM_NC;
+        return false;
+    }
+
+    irqPending_ = gpio_get_level(interruptPin_) == 0;
+    irqEnabled_ = true;
+    ESP_LOGI(TAG, "FT6206 interrupt configured on GPIO%d", static_cast<int>(interruptPin_));
     return true;
 }
 
