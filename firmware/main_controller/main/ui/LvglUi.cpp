@@ -35,7 +35,7 @@ constexpr int kStatusLineSpacing = 19;
 constexpr int kMainStatusLineSpacing = 18;
 constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
-constexpr int kMainSliderHeight = 12;
+constexpr int kMainSliderHeight = 18;
 constexpr int kMainSliderInset = 4;
 constexpr int kMainTopButtonY = 10;
 constexpr int kMainTopButtonSize = 34;
@@ -54,6 +54,8 @@ constexpr int kMainSourceSwitchHeight = 30;
 constexpr int kMainSourceLabelGap = 12;
 constexpr int kMainMetadataBottomInset = 12;
 constexpr int kSettingsPagePadding = 8;
+constexpr int kSettingsBackButtonWidth = 92;
+constexpr int kSettingsBackButtonHeight = 34;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
@@ -81,6 +83,8 @@ constexpr int kEqTitleButtonHeight = 22;
 constexpr int kEqSliderMin = -120;
 constexpr int kEqSliderMax = 120;
 constexpr float kMainNudgeStepDb = 0.5f;
+constexpr int kMainVolumeSliderMax =
+    static_cast<int>((config::kVolumeMaxDb - config::kVolumeMinDb) / kMainNudgeStepDb);
 constexpr float kEqNudgeStepDb = 0.5f;
 constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
                                                                          "2.5k", "6.3k", "16k"};
@@ -167,6 +171,45 @@ lv_color_t eqSliderColorForGainDb(const float gainDb) {
     return lv_color_mix(kRainbowStops[upperIndex],
                         kRainbowStops[lowerIndex],
                         static_cast<uint8_t>(std::lround(blend * 255.0f)));
+}
+
+lv_color_t interpolateColorStops(const float value,
+                                 const std::array<float, 4>& positions,
+                                 const std::array<lv_color_t, 4>& colors) {
+    const float clampedValue = std::clamp(value, positions.front(), positions.back());
+    for (std::size_t index = 1; index < positions.size(); ++index) {
+        if (clampedValue <= positions[index]) {
+            const float segmentStart = positions[index - 1];
+            const float segmentEnd = positions[index];
+            const float segmentRange = std::max(segmentEnd - segmentStart, 0.001f);
+            const float blend = (clampedValue - segmentStart) / segmentRange;
+            return lv_color_mix(colors[index],
+                                colors[index - 1],
+                                static_cast<uint8_t>(std::lround(blend * 255.0f)));
+        }
+    }
+
+    return colors.back();
+}
+
+lv_color_t mainVolumeColorForDb(const float volumeDb) {
+    constexpr std::array<float, 4> kVolumeStops = {
+        config::kVolumeMinDb,
+        -36.0f,
+        0.0f,
+        config::kVolumeMaxDb,
+    };
+    const std::array<lv_color_t, 4> kVolumeColors = {
+        lv_color_hex(0x2C7CFF),
+        lv_color_hex(0x2FCB71),
+        lv_color_hex(0xF3A23C),
+        lv_color_hex(0xE24739),
+    };
+    return interpolateColorStops(volumeDb, kVolumeStops, kVolumeColors);
+}
+
+lv_color_t mainVolumeTrailColorForDb(const float volumeDb) {
+    return lv_color_mix(mainVolumeColorForDb(volumeDb), lv_color_hex(0x16212C), 96);
 }
 
 int eqBarX(const std::size_t bandIndex) {
@@ -639,10 +682,6 @@ void LvglUi::onSettingsButtonClicked(lv_event_t* event) {
         return;
     }
 
-    if (self->settingsMenu_ != nullptr && self->settingsRootPage_ != nullptr) {
-        lv_menu_set_page(self->settingsMenu_, self->settingsRootPage_);
-    }
-
     self->setActiveView(View::Settings);
     self->recordUiAction("Settings");
 }
@@ -653,12 +692,11 @@ void LvglUi::onSettingsBackButtonClicked(lv_event_t* event) {
         return;
     }
 
-    lv_obj_t* const target = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    if (target == nullptr || target != self->settingsBackButton_) {
-        return;
-    }
-
     if (lv_menu_back_button_is_root(self->settingsMenu_, self->settingsBackButton_)) {
+        lv_menu_clear_history(self->settingsMenu_);
+        if (self->settingsRootPage_ != nullptr) {
+            lv_menu_set_page(self->settingsMenu_, self->settingsRootPage_);
+        }
         self->setActiveView(View::Main);
         self->recordUiAction("Back");
     }
@@ -939,6 +977,7 @@ void LvglUi::onVolumeSliderEvent(lv_event_t* event) {
     self->volumePreviewActive_ = true;
     self->volumePreviewDb_ = self->sliderValueToVolumeDb(lv_slider_get_value(self->mainVolumeSlider_));
     self->refreshMainVolumeLabel();
+    self->refreshMainVolumeVisual();
 
     const bool volumeChanged = !floatEquals(self->volumePreviewDb_, self->lastVolumeCommandDb_);
     const uint32_t nowMs = esp_log_timestamp();
@@ -1118,11 +1157,13 @@ bool LvglUi::createWidgets() {
     mainVolumeSlider_ = lv_slider_create(mainPanel_);
     lv_obj_set_size(mainVolumeSlider_, kMainCenterSliderWidth, kMainSliderHeight);
     lv_obj_align(mainVolumeSlider_, LV_ALIGN_TOP_MID, 0, kMainCenterSliderTop);
-    lv_slider_set_range(mainVolumeSlider_, 0, 100);
-    lv_obj_set_style_radius(mainVolumeSlider_, 8, 0);
+    lv_slider_set_range(mainVolumeSlider_, 0, kMainVolumeSliderMax);
+    lv_obj_set_style_radius(mainVolumeSlider_, kMainSliderHeight / 2, 0);
     lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x202B36), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x275E9A), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(mainVolumeSlider_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0xEAF1F8), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_KNOB);
@@ -1417,6 +1458,17 @@ bool LvglUi::createWidgets() {
     settingsBackButton_ = lv_menu_get_main_header_back_button(settingsMenu_);
     if (settingsBackButton_ != nullptr) {
         styleFlatControlButton(settingsBackButton_, lv_color_hex(0x18212A), lv_color_hex(0x4A6175), 16);
+        lv_obj_set_size(settingsBackButton_, kSettingsBackButtonWidth, kSettingsBackButtonHeight);
+        lv_obj_set_style_pad_hor(settingsBackButton_, 10, 0);
+        lv_obj_set_style_pad_ver(settingsBackButton_, 4, 0);
+        lv_obj_set_flex_flow(settingsBackButton_, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(settingsBackButton_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_clean(settingsBackButton_);
+        lv_obj_t* settingsBackArrow = lv_label_create(settingsBackButton_);
+        lv_label_set_text_static(settingsBackArrow, LV_SYMBOL_LEFT);
+        lv_obj_set_style_pad_right(settingsBackArrow, 6, 0);
+        lv_obj_t* settingsBackLabel = lv_label_create(settingsBackButton_);
+        lv_label_set_text_static(settingsBackLabel, "Back");
         lv_obj_add_event_cb(settingsBackButton_, &LvglUi::onSettingsBackButtonClicked, LV_EVENT_CLICKED, this);
     }
 
@@ -1636,6 +1688,7 @@ void LvglUi::setActiveView(const View view) {
         if (view == View::Settings) {
             lv_obj_clear_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
             if (settingsMenu_ != nullptr && settingsRootPage_ != nullptr) {
+                lv_menu_clear_history(settingsMenu_);
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
         } else {
@@ -1835,6 +1888,19 @@ void LvglUi::refreshMainVolumeLabel() {
     setLabelTextIfChanged(mainVolumeLabel_, text);
 }
 
+void LvglUi::refreshMainVolumeVisual() {
+    if (mainVolumeSlider_ == nullptr) {
+        return;
+    }
+
+    const bool aboveZeroDb = volumePreviewDb_ > 0.0f;
+    const lv_color_t leadColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeColorForDb(volumePreviewDb_);
+    const lv_color_t trailColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeTrailColorForDb(volumePreviewDb_);
+    lv_obj_set_style_bg_color(mainVolumeSlider_, trailColor, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(mainVolumeSlider_, leadColor, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+}
+
 void LvglUi::refreshMainSourceSwitch(const AppState& state) {
     if (mainSourceSwitch_ == nullptr || mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr) {
         return;
@@ -1916,15 +1982,12 @@ void LvglUi::refreshBtModeButton() {
 
 int LvglUi::volumeDbToSliderValue(const float volumeDb) const {
     const float clampedVolume = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
-    const float normalized =
-        (clampedVolume - config::kVolumeMinDb) / (config::kVolumeMaxDb - config::kVolumeMinDb);
-    return static_cast<int>(std::lround(normalized * 100.0f));
+    return static_cast<int>(std::lround((clampedVolume - config::kVolumeMinDb) / kMainNudgeStepDb));
 }
 
 float LvglUi::sliderValueToVolumeDb(const int sliderValue) const {
-    const int clampedValue = std::clamp(sliderValue, 0, 100);
-    const float normalized = static_cast<float>(clampedValue) / 100.0f;
-    return config::kVolumeMinDb + (normalized * (config::kVolumeMaxDb - config::kVolumeMinDb));
+    const int clampedValue = std::clamp(sliderValue, 0, kMainVolumeSliderMax);
+    return config::kVolumeMinDb + (static_cast<float>(clampedValue) * kMainNudgeStepDb);
 }
 
 int LvglUi::eqGainDbToSliderValue(const float gainDb) const {
@@ -1952,9 +2015,10 @@ void LvglUi::updateStateLabels(const AppState& state) {
     char text[96] = {};
 
     if (!volumePreviewActive_) {
-        volumePreviewDb_ = state.volumeDb;
+        volumePreviewDb_ = sliderValueToVolumeDb(volumeDbToSliderValue(state.volumeDb));
     }
     refreshMainVolumeLabel();
+    refreshMainVolumeVisual();
     lv_obj_set_style_text_color(mainVolumeLabel_,
                                 state.audioClipWarning ? lv_color_hex(0xF66E5B) : lv_color_hex(0xEAF1F8),
                                 0);
@@ -2196,6 +2260,7 @@ void LvglUi::applyVolumeDelta(const float deltaDb, const char* const actionName)
         lv_slider_set_value(mainVolumeSlider_, volumeDbToSliderValue(nextVolumeDb), LV_ANIM_OFF);
     }
     refreshMainVolumeLabel();
+    refreshMainVolumeVisual();
 
     Command command {};
     command.type = CommandType::SetVolume;

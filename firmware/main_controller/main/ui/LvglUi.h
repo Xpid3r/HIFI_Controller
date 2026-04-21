@@ -61,6 +61,7 @@ private:
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
     void refreshMainVolumeLabel();
+    void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
     void syncEqSlidersFromState(const AppState& state);
     void syncEqPresetDropdown(const AppState& state);
