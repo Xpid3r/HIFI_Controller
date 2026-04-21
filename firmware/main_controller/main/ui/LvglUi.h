@@ -63,6 +63,7 @@ private:
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
+    void refreshSettingsDiagnosticsPage(const AppState& state);
     void syncEqSlidersFromState(const AppState& state);
     void syncEqPresetDropdown(const AppState& state);
     void refreshEqLabels(const AppState& state);
@@ -133,6 +134,9 @@ private:
     lv_obj_t* settingsMenu_ {nullptr};
     lv_obj_t* settingsRootPage_ {nullptr};
     lv_obj_t* settingsBackButton_ {nullptr};
+    lv_obj_t* settingsDiagnosticsPage_ {nullptr};
+    lv_obj_t* settingsDiagnosticsPrimaryLabel_ {nullptr};
+    lv_obj_t* settingsDiagnosticsSecondaryLabel_ {nullptr};
     lv_obj_t* debugPanel_ {nullptr};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};

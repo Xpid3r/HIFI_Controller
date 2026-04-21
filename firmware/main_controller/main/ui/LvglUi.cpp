@@ -1482,6 +1482,7 @@ bool LvglUi::createWidgets() {
     lv_obj_t* calibrationPage = lv_menu_page_create(settingsMenu_, "Touch calibration");
     lv_obj_t* displayPage = lv_menu_page_create(settingsMenu_, "Display & lights");
     lv_obj_t* diagnosticsPage = lv_menu_page_create(settingsMenu_, "Diagnostics");
+    settingsDiagnosticsPage_ = diagnosticsPage;
     lv_obj_t* aboutPage = lv_menu_page_create(settingsMenu_, "About / system");
 
     const std::array<lv_obj_t*, 5> settingsPages = {pairPage, calibrationPage, displayPage, diagnosticsPage, aboutPage};
@@ -1495,8 +1496,20 @@ bool LvglUi::createWidgets() {
     addSettingsPlaceholderText(pairPage, "Placeholder for Bluetooth pairing controls.");
     addSettingsPlaceholderText(calibrationPage, "Placeholder for touch calibration tools.");
     addSettingsPlaceholderText(displayPage, "Placeholder for brightness and front-panel lighting options.");
-    addSettingsPlaceholderText(diagnosticsPage, "Placeholder for runtime status, relays, temperatures, and Bluetooth diagnostics.");
     addSettingsPlaceholderText(aboutPage, "Placeholder for firmware, board, and build information.");
+
+    lv_obj_t* diagnosticsPrimarySection = lv_menu_section_create(diagnosticsPage);
+    settingsDiagnosticsPrimaryLabel_ = lv_label_create(diagnosticsPrimarySection);
+    lv_obj_set_width(settingsDiagnosticsPrimaryLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsDiagnosticsPrimaryLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsDiagnosticsPrimaryLabel_, lv_color_hex(0xD7E2EC), 0);
+    lv_obj_set_style_pad_bottom(settingsDiagnosticsPrimaryLabel_, 8, 0);
+
+    lv_obj_t* diagnosticsSecondarySection = lv_menu_section_create(diagnosticsPage);
+    settingsDiagnosticsSecondaryLabel_ = lv_label_create(diagnosticsSecondarySection);
+    lv_obj_set_width(settingsDiagnosticsSecondaryLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsDiagnosticsSecondaryLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsDiagnosticsSecondaryLabel_, lv_color_hex(0xD7E2EC), 0);
 
     lv_obj_t* settingsPrimarySection = lv_menu_section_create(settingsRootPage_);
     lv_obj_t* settingsItem = createSettingsMenuItem(settingsPrimarySection, LV_SYMBOL_BLUETOOTH, "Pair device");
@@ -1691,6 +1704,7 @@ void LvglUi::setActiveView(const View view) {
                 lv_menu_clear_history(settingsMenu_);
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
+            refreshSettingsDiagnosticsPage(lastState_);
         } else {
             lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -1917,6 +1931,112 @@ void LvglUi::refreshMainSourceSwitch(const AppState& state) {
         mainSourceBtLabel_, lineSelected ? lv_color_hex(0x6B7784) : lv_color_hex(0x8FD4FF), 0);
     lv_obj_set_style_text_color(
         mainSourceLineLabel_, lineSelected ? lv_color_hex(0xF0D29E) : lv_color_hex(0x6B7784), 0);
+}
+
+void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
+    if (settingsDiagnosticsPrimaryLabel_ == nullptr || settingsDiagnosticsSecondaryLabel_ == nullptr) {
+        return;
+    }
+
+    char metadataText[96] = {};
+    char primaryText[512] = {};
+    char secondaryText[320] = {};
+    char faultText[32] = {};
+
+    const auto& sensors = state.temperatures.sensors;
+    char sensor0[12] = "--";
+    char sensor1[12] = "--";
+    char sensor2[12] = "--";
+    if (sensors[0].valid) {
+        std::snprintf(sensor0, sizeof(sensor0), "%.1f", static_cast<double>(sensors[0].celsius));
+    }
+    if (sensors[1].valid) {
+        std::snprintf(sensor1, sizeof(sensor1), "%.1f", static_cast<double>(sensors[1].celsius));
+    }
+    if (sensors[2].valid) {
+        std::snprintf(sensor2, sizeof(sensor2), "%.1f", static_cast<double>(sensors[2].celsius));
+    }
+
+    if (state.bluetooth.artist[0] != '\0' || state.bluetooth.title[0] != '\0') {
+        std::snprintf(metadataText,
+                      sizeof(metadataText),
+                      "%.36s%s%.36s",
+                      metadataTextOrDefault(state.bluetooth.artist.data()),
+                      (state.bluetooth.artist[0] != '\0' && state.bluetooth.title[0] != '\0') ? " - " : "",
+                      metadataTextOrDefault(state.bluetooth.title.data()));
+    } else {
+        std::snprintf(metadataText, sizeof(metadataText), "--");
+    }
+
+    if (!state.faults.any()) {
+        std::snprintf(faultText, sizeof(faultText), "%s", "none");
+    } else if (state.faults.has(FaultFlag::Overtemperature)) {
+        std::snprintf(faultText, sizeof(faultText), "%s", toString(FaultFlag::Overtemperature));
+    } else if (state.faults.has(FaultFlag::SensorFault)) {
+        std::snprintf(faultText, sizeof(faultText), "%s", toString(FaultFlag::SensorFault));
+    } else if (state.faults.has(FaultFlag::BluetoothLink)) {
+        std::snprintf(faultText, sizeof(faultText), "%s", toString(FaultFlag::BluetoothLink));
+    } else {
+        std::snprintf(faultText, sizeof(faultText), "%s", "active");
+    }
+
+    std::snprintf(primaryText,
+                  sizeof(primaryText),
+                  "Runtime: pwr=%s  mute=%s  src=%s\n"
+                  "Volume: %.1f dB  EQ=%s  clip=%s\n"
+                  "Audio: %s  sig=%s  peak=%u%%  tone=%s\n"
+                  "Temps: %s / %s / %s C  fan=%s\n"
+                  "Bluetooth: %s  st=%s  req=%s\n"
+                  "Playback: %s  sr=%u Hz\n"
+                  "Metadata: %s",
+                  toString(state.powerState),
+                  toString(state.mute.state),
+                  toString(state.selectedSource),
+                  static_cast<double>(state.volumeDb),
+                  state.eqEnabled ? "on" : "off",
+                  state.audioClipWarning ? "yes" : "no",
+                  state.audioReady ? "ready" : "idle",
+                  state.audioSignalPresent ? "yes" : "no",
+                  static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U),
+                  state.audioTestToneActive ? "on" : "off",
+                  sensor0,
+                  sensor1,
+                  sensor2,
+                  toString(state.fanState),
+                  bluetoothLinkText(state),
+                  bt_protocol::toString(state.bluetooth.reportedState),
+                  bt_protocol::toString(state.bluetooth.requestedMode),
+                  bt_protocol::toString(state.bluetooth.playbackState),
+                  static_cast<unsigned>(state.bluetooth.sampleRateHz),
+                  metadataText);
+    setLabelTextIfChanged(settingsDiagnosticsPrimaryLabel_, primaryText);
+
+    std::snprintf(secondaryText,
+                  sizeof(secondaryText),
+                  "Fault: %s\n"
+                  "Relays: A%d  M%d  I%d  B%d  F%d\n"
+                  "EQ gains: %.1f / %.1f / %.1f / %.1f / %.1f / %.1f / %.1f\n"
+                  "Panel: sw=%s  led=%s  lights=%s  touch=%s",
+                  faultText,
+                  state.relay.ampEnabled ? 1 : 0,
+                  state.relay.speakerMuted ? 1 : 0,
+                  state.relay.inrushEnabled ? 1 : 0,
+                  state.relay.btPowerEnabled ? 1 : 0,
+                  state.relay.fanEnabled ? 1 : 0,
+                  static_cast<double>(state.eqBandGainDb[0]),
+                  static_cast<double>(state.eqBandGainDb[1]),
+                  static_cast<double>(state.eqBandGainDb[2]),
+                  static_cast<double>(state.eqBandGainDb[3]),
+                  static_cast<double>(state.eqBandGainDb[4]),
+                  static_cast<double>(state.eqBandGainDb[5]),
+                  static_cast<double>(state.eqBandGainDb[6]),
+                  !state.frontPanel.powerButtonAvailable
+                      ? "na"
+                      : (state.frontPanel.powerButtonPressed ? "prs" : "idle"),
+                  toString(state.frontPanel.powerLedMode),
+                  state.settings.lightsEnabled ? "on" : "off",
+                  (touch_ != nullptr && touch_->initialized()) ? "ready" : "na");
+    setLabelTextIfChanged(settingsDiagnosticsSecondaryLabel_, secondaryText);
 }
 
 void LvglUi::refreshEqLabels(const AppState& state) {
@@ -2171,6 +2291,9 @@ void LvglUi::updateStateLabels(const AppState& state) {
     lv_obj_set_style_bg_opa(btModeButton_, LV_OPA_COVER, 0);
     refreshBtModeButton();
     refreshEqLabels(state);
+    if (activeView_ == View::Settings) {
+        refreshSettingsDiagnosticsPage(state);
+    }
 }
 
 void LvglUi::postCommand(const Command& command) {
