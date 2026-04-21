@@ -58,6 +58,7 @@ constexpr int kPairingCardHeight = 188;
 constexpr uint32_t kPairingTimeoutMs = 60000;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
+constexpr uint32_t kSettingsInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
 constexpr int kEqPresetX = 82;
 constexpr int kEqPresetWidth = 120;
@@ -524,6 +525,9 @@ void LvglUi::updateState(const AppState& state) {
     if (state.uiBackRequestCount != lastUiBackRequestCount_) {
         lastUiBackRequestCount_ = state.uiBackRequestCount;
         if (activeView_ == View::Eq || activeView_ == View::Settings) {
+            if (activeView_ == View::Settings) {
+                noteSettingsInteraction();
+            }
             navigateBackFromActiveView("Panel");
         }
     }
@@ -582,6 +586,17 @@ uint32_t LvglUi::process() {
     if (activeView_ == View::Eq && (nowMs - lastEqInteractionMs_) >= kEqInactivityTimeoutMs) {
         navigateBackFromActiveView("EQ idle");
         lastEqInteractionMs_ = nowMs;
+    }
+    if (activeView_ == View::Settings && (nowMs - lastSettingsInteractionMs_) >= kSettingsInactivityTimeoutMs) {
+        if (settingsMenu_ != nullptr) {
+            lv_menu_clear_history(settingsMenu_);
+            if (settingsRootPage_ != nullptr) {
+                lv_menu_set_page(settingsMenu_, settingsRootPage_);
+            }
+        }
+        setActiveView(View::Main);
+        recordUiAction("Settings idle");
+        lastSettingsInteractionMs_ = nowMs;
     }
 
     updateTouchStatusLabel();
@@ -642,6 +657,9 @@ void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
 
     self->touchPressed_ = point.touched;
     if (point.touched) {
+        if (self->activeView_ == View::Settings) {
+            self->noteSettingsInteraction();
+        }
         self->lastTouchX_ = point.x;
         self->lastTouchY_ = point.y;
         data->point.x = point.x;
@@ -1781,6 +1799,8 @@ void LvglUi::setActiveView(const View view) {
 
     if (view == View::Eq) {
         noteEqInteraction();
+    } else if (view == View::Settings) {
+        noteSettingsInteraction();
     }
 
     if (mainPanel_ != nullptr) {
@@ -1925,6 +1945,10 @@ bool LvglUi::eqCustomPresetDirty(const AppState& state) const {
 
 void LvglUi::noteEqInteraction() {
     lastEqInteractionMs_ = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+void LvglUi::noteSettingsInteraction() {
+    lastSettingsInteractionMs_ = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
 void LvglUi::updateEqNavigationCueAnimation() {
@@ -2200,6 +2224,7 @@ void LvglUi::updateCalibrationFlow() {
     }
 
     if (rawPoint.touched) {
+        noteSettingsInteraction();
         calibrationTouchDown_ = true;
         calibrationSampleSumX_ += rawPoint.x;
         calibrationSampleSumY_ += rawPoint.y;

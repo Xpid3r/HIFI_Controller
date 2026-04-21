@@ -72,6 +72,7 @@ private:
     void updateEqSaveButtonVisibility(const AppState& state);
     [[nodiscard]] bool eqCustomPresetDirty(const AppState& state) const;
     void noteEqInteraction();
+    void noteSettingsInteraction();
     void updateEqNavigationCueAnimation();
     void navigateBackFromActiveView(const char* actionName);
     void startPairingFlow();
@@ -176,6 +177,7 @@ private:
     uint16_t lastTouchY_ {0};
     uint32_t lastVolumeCommandMs_ {0};
     uint32_t lastEqInteractionMs_ {0};
+    uint32_t lastSettingsInteractionMs_ {0};
     uint32_t lastEqNavigationCueUpdateMs_ {0};
     uint32_t lastUiBackRequestCount_ {0};
     uint32_t pairingStartedMs_ {0};
