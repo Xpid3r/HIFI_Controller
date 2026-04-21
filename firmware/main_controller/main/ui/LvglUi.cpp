@@ -8,7 +8,11 @@
 #include "CommandBus.h"
 #include "config.h"
 #include "display/Display.h"
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
 #include "esp_err.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -258,6 +262,39 @@ bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
 
 const char* metadataTextOrDefault(const char* const text) {
     return (text != nullptr && text[0] != '\0') ? text : "--";
+}
+
+const char* chipModelText(const esp_chip_model_t model) {
+    switch (model) {
+        case CHIP_ESP32:
+            return "ESP32";
+        case CHIP_ESP32S2:
+            return "ESP32-S2";
+        case CHIP_ESP32S3:
+            return "ESP32-S3";
+        case CHIP_ESP32C3:
+            return "ESP32-C3";
+        case CHIP_ESP32C2:
+            return "ESP32-C2";
+        case CHIP_ESP32C6:
+            return "ESP32-C6";
+        case CHIP_ESP32H2:
+            return "ESP32-H2";
+        case CHIP_ESP32P4:
+            return "ESP32-P4";
+        case CHIP_ESP32C61:
+            return "ESP32-C61";
+        case CHIP_ESP32C5:
+            return "ESP32-C5";
+        case CHIP_ESP32H21:
+            return "ESP32-H21";
+        case CHIP_ESP32H4:
+            return "ESP32-H4";
+        case CHIP_POSIX_LINUX:
+            return "Linux";
+        default:
+            return "Unknown";
+    }
 }
 
 bool displayedStateEquals(const AppState& left, const AppState& right) {
@@ -1562,7 +1599,19 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_pad_top(settingsCalibrationStatusLabel_, 8, 0);
 
     addSettingsPlaceholderText(displayPage, "Placeholder for brightness and front-panel lighting options.");
-    addSettingsPlaceholderText(aboutPage, "Placeholder for firmware, board, and build information.");
+
+    lv_obj_t* aboutPrimarySection = lv_menu_section_create(aboutPage);
+    settingsAboutPrimaryLabel_ = lv_label_create(aboutPrimarySection);
+    lv_obj_set_width(settingsAboutPrimaryLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsAboutPrimaryLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsAboutPrimaryLabel_, lv_color_hex(0xD7E2EC), 0);
+    lv_obj_set_style_pad_bottom(settingsAboutPrimaryLabel_, 8, 0);
+
+    lv_obj_t* aboutSecondarySection = lv_menu_section_create(aboutPage);
+    settingsAboutSecondaryLabel_ = lv_label_create(aboutSecondarySection);
+    lv_obj_set_width(settingsAboutSecondaryLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsAboutSecondaryLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsAboutSecondaryLabel_, lv_color_hex(0xD7E2EC), 0);
 
     lv_obj_t* diagnosticsPrimarySection = lv_menu_section_create(diagnosticsPage);
     settingsDiagnosticsPrimaryLabel_ = lv_label_create(diagnosticsPrimarySection);
@@ -1747,6 +1796,7 @@ void LvglUi::setActiveView(const View view) {
             }
             refreshSettingsPairPage(lastState_);
             refreshSettingsCalibrationPage();
+            refreshSettingsAboutPage();
             refreshSettingsDiagnosticsPage(lastState_);
         } else {
             lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
@@ -2341,6 +2391,72 @@ void LvglUi::refreshSettingsCalibrationPage() {
     setLabelTextIfChanged(settingsCalibrationStatusLabel_, statusText);
 }
 
+void LvglUi::refreshSettingsAboutPage() {
+    if (settingsAboutPrimaryLabel_ == nullptr || settingsAboutSecondaryLabel_ == nullptr) {
+        return;
+    }
+
+    const esp_app_desc_t* const appDesc = esp_app_get_description();
+    esp_chip_info_t chipInfo {};
+    esp_chip_info(&chipInfo);
+
+    uint32_t flashBytes = 0;
+    if (esp_flash_get_size(nullptr, &flashBytes) != ESP_OK) {
+        flashBytes = 0;
+    }
+    const uint32_t psramBytes = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+
+    char shaText[80] = {};
+    esp_app_get_elf_sha256(shaText, sizeof(shaText));
+
+    char featuresText[48] = {};
+    std::snprintf(featuresText,
+                  sizeof(featuresText),
+                  "%s%s%s",
+                  (chipInfo.features & CHIP_FEATURE_WIFI_BGN) != 0U ? "WiFi " : "",
+                  (chipInfo.features & CHIP_FEATURE_BLE) != 0U ? "BLE " : "",
+                  (chipInfo.features & CHIP_FEATURE_BT) != 0U ? "BT" : "");
+    if (featuresText[0] == '\0') {
+        std::snprintf(featuresText, sizeof(featuresText), "%s", "--");
+    }
+
+    char primaryText[512] = {};
+    char secondaryText[384] = {};
+    std::snprintf(primaryText,
+                  sizeof(primaryText),
+                  "Project: %s\n"
+                  "Version: %s\n"
+                  "Built: %s %s\n"
+                  "ESP-IDF: %s\n"
+                  "ELF SHA: %.16s",
+                  appDesc != nullptr ? appDesc->project_name : "--",
+                  appDesc != nullptr ? appDesc->version : "--",
+                  appDesc != nullptr ? appDesc->date : "--",
+                  appDesc != nullptr ? appDesc->time : "--",
+                  appDesc != nullptr ? appDesc->idf_ver : "--",
+                  shaText[0] != '\0' ? shaText : "--");
+    setLabelTextIfChanged(settingsAboutPrimaryLabel_, primaryText);
+
+    std::snprintf(secondaryText,
+                  sizeof(secondaryText),
+                  "Chip: %s rev %u  cores=%u\n"
+                  "Features: %s\n"
+                  "Flash: %u MB  PSRAM: %u MB\n"
+                  "Display: ILI9341 %dx%d\n"
+                  "Touch: FT6206 %s  cal=%s",
+                  chipModelText(chipInfo.model),
+                  static_cast<unsigned>(chipInfo.revision),
+                  static_cast<unsigned>(chipInfo.cores),
+                  featuresText,
+                  static_cast<unsigned>(flashBytes / (1024U * 1024U)),
+                  static_cast<unsigned>(psramBytes / (1024U * 1024U)),
+                  display_ != nullptr ? display_->width() : 0,
+                  display_ != nullptr ? display_->height() : 0,
+                  (touch_ != nullptr && touch_->initialized()) ? "ready" : "na",
+                  (touch_ != nullptr && touch_->hasCalibration()) ? "yes" : "no");
+    setLabelTextIfChanged(settingsAboutSecondaryLabel_, secondaryText);
+}
+
 void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     if (settingsDiagnosticsPrimaryLabel_ == nullptr || settingsDiagnosticsSecondaryLabel_ == nullptr) {
         return;
@@ -2580,6 +2696,7 @@ void LvglUi::updateStateLabels(const AppState& state) {
     if (activeView_ == View::Settings) {
         refreshSettingsPairPage(state);
         refreshSettingsCalibrationPage();
+        refreshSettingsAboutPage();
         refreshSettingsDiagnosticsPage(state);
     }
 }

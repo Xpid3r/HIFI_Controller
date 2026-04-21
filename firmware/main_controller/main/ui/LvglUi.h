@@ -62,6 +62,7 @@ private:
     void refreshMainSourceSwitch(const AppState& state);
     void refreshSettingsPairPage(const AppState& state);
     void refreshSettingsCalibrationPage();
+    void refreshSettingsAboutPage();
     void refreshSettingsDiagnosticsPage(const AppState& state);
     void syncEqSlidersFromState(const AppState& state);
     void syncEqPresetDropdown(const AppState& state);
@@ -143,6 +144,8 @@ private:
     lv_obj_t* settingsPairStatusLabel_ {nullptr};
     lv_obj_t* settingsCalibrationButton_ {nullptr};
     lv_obj_t* settingsCalibrationStatusLabel_ {nullptr};
+    lv_obj_t* settingsAboutPrimaryLabel_ {nullptr};
+    lv_obj_t* settingsAboutSecondaryLabel_ {nullptr};
     lv_obj_t* settingsDiagnosticsPage_ {nullptr};
     lv_obj_t* settingsDiagnosticsPrimaryLabel_ {nullptr};
     lv_obj_t* settingsDiagnosticsSecondaryLabel_ {nullptr};
