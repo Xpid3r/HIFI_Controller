@@ -21,17 +21,6 @@ constexpr const char* TAG = "LvglUi";
 constexpr std::size_t kDrawBufferLines = 40;
 constexpr int kTickPeriodMs = 5;
 constexpr int kScreenMargin = 10;
-constexpr int kHeaderTop = 8;
-constexpr int kHeaderGap = 8;
-constexpr int kCardTop = 36;
-constexpr int kCardPadding = 10;
-constexpr int kButtonWidth = 78;
-constexpr int kButtonHeight = 32;
-constexpr int kButtonGap = 6;
-constexpr int kButtonTopOffset = 16;
-constexpr int kButtonFooterGap = 10;
-constexpr int kDebugButtonCount = 4;
-constexpr int kStatusLineSpacing = 19;
 constexpr int kMainStatusLineSpacing = 18;
 constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
@@ -56,6 +45,10 @@ constexpr int kMainMetadataBottomInset = 12;
 constexpr int kSettingsPagePadding = 8;
 constexpr int kSettingsBackButtonWidth = 92;
 constexpr int kSettingsBackButtonHeight = 34;
+constexpr int kSettingsActionButtonHeight = 40;
+constexpr int kPairingCardWidth = 220;
+constexpr int kPairingCardHeight = 188;
+constexpr uint32_t kPairingTimeoutMs = 60000;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
@@ -352,6 +345,19 @@ void addSettingsPlaceholderText(lv_obj_t* const page, const char* const text) {
     lv_obj_set_style_text_color(label, lv_color_hex(0xA9B7C4), 0);
 }
 
+void setButtonDisabled(lv_obj_t* const button, const bool disabled) {
+    if (button == nullptr) {
+        return;
+    }
+
+    const bool currentlyDisabled = lv_obj_has_state(button, LV_STATE_DISABLED);
+    if (disabled && !currentlyDisabled) {
+        lv_obj_add_state(button, LV_STATE_DISABLED);
+    } else if (!disabled && currentlyDisabled) {
+        lv_obj_clear_state(button, LV_STATE_DISABLED);
+    }
+}
+
 }  // namespace
 
 bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) {
@@ -473,9 +479,10 @@ uint32_t LvglUi::process() {
     }
 
     uint32_t nextDelayMs = lv_timer_handler();
-    updateEqNavigationCueAnimation();
-
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    updateEqNavigationCueAnimation();
+    updatePairingFlow(nowMs);
+
     if (activeView_ == View::Eq && (nowMs - lastEqInteractionMs_) >= kEqInactivityTimeoutMs) {
         navigateBackFromActiveView("EQ idle");
         lastEqInteractionMs_ = nowMs;
@@ -543,19 +550,6 @@ void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
-void LvglUi::onSourceButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::SetSource;
-    command.source = self->nextSelectableSource(self->lastState_.selectedSource);
-    self->postCommand(command);
-    self->recordUiAction("Source");
-}
-
 void LvglUi::onSourceSwitchChanged(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr || self->mainSourceSwitch_ == nullptr || lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) {
@@ -581,31 +575,6 @@ void LvglUi::onMuteButtonClicked(lv_event_t* event) {
     command.muteState = self->lastState_.mute.state == MuteState::Muted ? MuteState::Unmuted : MuteState::Muted;
     self->postCommand(command);
     self->recordUiAction("Mute");
-}
-
-void LvglUi::onToneButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::PlayAudioTestTone;
-    self->postCommand(command);
-    self->recordUiAction("Tone");
-}
-
-void LvglUi::onBtModeButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::SetBtMode;
-    command.btMode = self->nextBtMode(self->lastState_.bluetooth.requestedMode);
-    self->postCommand(command);
-    self->recordUiAction(bt_protocol::toString(command.btMode));
 }
 
 void LvglUi::onBtPrevButtonClicked(lv_event_t* event) {
@@ -700,6 +669,25 @@ void LvglUi::onSettingsBackButtonClicked(lv_event_t* event) {
         self->setActiveView(View::Main);
         self->recordUiAction("Back");
     }
+}
+
+void LvglUi::onSettingsPairButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->startPairingFlow();
+}
+
+void LvglUi::onSettingsPairCancelButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->cancelPairingFlow("Pairing cancelled.", true, true);
+    self->recordUiAction("Pair stop");
 }
 
 void LvglUi::onEqToggleSwitchChanged(lv_event_t* event) {
@@ -943,26 +931,6 @@ void LvglUi::onEqBandSliderEvent(lv_event_t* event) {
     }
 }
 
-void LvglUi::onDebugButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    self->setActiveView(View::Debug);
-    self->recordUiAction("Debug");
-}
-
-void LvglUi::onBackButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr) {
-        return;
-    }
-
-    self->setActiveView(View::Main);
-    self->recordUiAction("Back");
-}
-
 void LvglUi::onVolumeSliderEvent(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr || self->mainVolumeSlider_ == nullptr) {
@@ -1075,13 +1043,6 @@ bool LvglUi::createWidgets() {
     const int mainMuteButtonLeft = mainSliderLeft - kMainSideButtonGap - kMainSideButtonWidth;
     const int mainEqButtonLeft = mainSliderLeft + kMainCenterSliderWidth + kMainSideButtonGap;
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
-    const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
-      const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
-      const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
-    const int debugStatusLabelWidth = debugCardWidth - (kCardPadding * 2);
-    const int buttonStackHeight = (kButtonHeight * kDebugButtonCount) + (kButtonGap * (kDebugButtonCount - 1));
-    const int buttonTop = kCardTop + kButtonTopOffset;
-    const int footerTop = buttonTop + buttonStackHeight + kButtonFooterGap;
 
     lv_theme_default_init(
         lvDisplay_, lv_color_hex(0xDF8F22), lv_color_hex(0x3AA7D8), true, LV_FONT_DEFAULT);
@@ -1493,7 +1454,22 @@ bool LvglUi::createWidgets() {
         lv_obj_set_style_pad_hor(page, kSettingsPagePadding, 0);
     }
 
-    addSettingsPlaceholderText(pairPage, "Placeholder for Bluetooth pairing controls.");
+    lv_obj_t* pairSection = lv_menu_section_create(pairPage);
+    settingsPairButton_ = lv_button_create(pairSection);
+    lv_obj_set_width(settingsPairButton_, LV_PCT(100));
+    lv_obj_set_height(settingsPairButton_, kSettingsActionButtonHeight);
+    styleFlatControlButton(settingsPairButton_, lv_color_hex(0x1A2A3A), lv_color_hex(0x3A5F84), 16);
+    lv_obj_add_event_cb(settingsPairButton_, &LvglUi::onSettingsPairButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* pairButtonLabel = lv_label_create(settingsPairButton_);
+    lv_label_set_text_static(pairButtonLabel, "Start pairing");
+    lv_obj_center(pairButtonLabel);
+
+    settingsPairStatusLabel_ = lv_label_create(pairSection);
+    lv_obj_set_width(settingsPairStatusLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsPairStatusLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsPairStatusLabel_, lv_color_hex(0xA9B7C4), 0);
+    lv_obj_set_style_pad_top(settingsPairStatusLabel_, 8, 0);
+
     addSettingsPlaceholderText(calibrationPage, "Placeholder for touch calibration tools.");
     addSettingsPlaceholderText(displayPage, "Placeholder for brightness and front-panel lighting options.");
     addSettingsPlaceholderText(aboutPage, "Placeholder for firmware, board, and build information.");
@@ -1527,153 +1503,73 @@ bool LvglUi::createWidgets() {
 
     lv_menu_set_page(settingsMenu_, settingsRootPage_);
 
-    debugPanel_ = lv_obj_create(screen);
-    lv_obj_set_size(debugPanel_, screenWidth, screenHeight);
-    lv_obj_align(debugPanel_, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_set_style_bg_opa(debugPanel_, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(debugPanel_, 0, 0);
-    lv_obj_set_style_radius(debugPanel_, 0, 0);
-    lv_obj_set_style_pad_all(debugPanel_, 0, 0);
-    lv_obj_set_scrollbar_mode(debugPanel_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_clear_flag(debugPanel_, LV_OBJ_FLAG_SCROLLABLE);
+    pairingOverlay_ = lv_obj_create(settingsPanel_);
+    lv_obj_set_size(pairingOverlay_, screenWidth, screenHeight);
+    lv_obj_align(pairingOverlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(pairingOverlay_, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(pairingOverlay_, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(pairingOverlay_, 0, 0);
+    lv_obj_set_style_radius(pairingOverlay_, 0, 0);
+    lv_obj_set_style_pad_all(pairingOverlay_, 0, 0);
+    lv_obj_clear_flag(pairingOverlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(pairingOverlay_, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t* debugTitle = lv_label_create(debugPanel_);
-    lv_label_set_text_static(debugTitle, "HIFI Controller");
-    lv_obj_set_style_text_font(debugTitle, LV_FONT_DEFAULT, 0);
-    lv_obj_align(debugTitle, LV_ALIGN_TOP_LEFT, kScreenMargin, kHeaderTop);
+    lv_obj_t* pairingCard = lv_obj_create(pairingOverlay_);
+    lv_obj_set_size(pairingCard, kPairingCardWidth, kPairingCardHeight);
+    lv_obj_center(pairingCard);
+    lv_obj_set_style_bg_color(pairingCard, lv_color_hex(0x141D26), 0);
+    lv_obj_set_style_bg_opa(pairingCard, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pairingCard, 1, 0);
+    lv_obj_set_style_border_color(pairingCard, lv_color_hex(0x2B3947), 0);
+    lv_obj_set_style_radius(pairingCard, 18, 0);
+    lv_obj_set_style_pad_all(pairingCard, 12, 0);
+    lv_obj_clear_flag(pairingCard, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* debugSubtitle = lv_label_create(debugPanel_);
-    lv_label_set_text_static(debugSubtitle, "Debug view");
-    lv_obj_set_style_text_color(debugSubtitle, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align_to(debugSubtitle, debugTitle, LV_ALIGN_OUT_RIGHT_MID, kHeaderGap, 0);
+    lv_obj_t* pairingTitle = lv_label_create(pairingCard);
+    lv_label_set_text_static(pairingTitle, "Pairing...");
+    lv_obj_set_style_text_color(pairingTitle, lv_color_hex(0xF2F6FA), 0);
+    lv_obj_align(pairingTitle, LV_ALIGN_TOP_MID, 0, 2);
 
-    lv_obj_t* backButton = lv_button_create(debugPanel_);
-    lv_obj_set_size(backButton, 72, 32);
-    lv_obj_align(backButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, 6);
-    lv_obj_set_style_radius(backButton, 16, 0);
-    lv_obj_set_style_shadow_width(backButton, 0, 0);
-    lv_obj_add_event_cb(backButton, &LvglUi::onBackButtonClicked, LV_EVENT_CLICKED, this);
+    pairingSpinner_ = lv_spinner_create(pairingCard);
+    lv_spinner_set_anim_params(pairingSpinner_, 900, 300);
+    lv_obj_set_size(pairingSpinner_, 36, 36);
+    lv_obj_align(pairingSpinner_, LV_ALIGN_TOP_MID, 0, 28);
+    lv_obj_set_style_arc_width(pairingSpinner_, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(pairingSpinner_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(pairingSpinner_, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(pairingSpinner_, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(pairingSpinner_, lv_color_hex(0x27313B), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(pairingSpinner_, LV_OPA_COVER, LV_PART_MAIN);
 
-    lv_obj_t* backButtonLabel = lv_label_create(backButton);
-    lv_label_set_text_static(backButtonLabel, "Back");
-    lv_obj_center(backButtonLabel);
+    pairingStatusLabel_ = lv_label_create(pairingCard);
+    lv_obj_set_width(pairingStatusLabel_, kPairingCardWidth - 24);
+    lv_label_set_long_mode(pairingStatusLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(pairingStatusLabel_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(pairingStatusLabel_, lv_color_hex(0xD7E2EC), 0);
+    lv_obj_align(pairingStatusLabel_, LV_ALIGN_TOP_MID, 0, 76);
 
-    lv_obj_t* statusCard = lv_obj_create(debugPanel_);
-    lv_obj_set_size(statusCard, debugCardWidth, debugCardHeight);
-    lv_obj_align(statusCard, LV_ALIGN_TOP_LEFT, kScreenMargin, kCardTop);
-    lv_obj_set_style_radius(statusCard, 18, 0);
-    lv_obj_set_style_border_width(statusCard, 1, 0);
-    lv_obj_set_style_border_color(statusCard, lv_color_hex(0x27313B), 0);
-    lv_obj_set_style_bg_color(statusCard, lv_color_hex(0x141D26), 0);
-    lv_obj_set_style_bg_opa(statusCard, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(statusCard, kCardPadding, 0);
-    lv_obj_set_scrollbar_mode(statusCard, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_clear_flag(statusCard, LV_OBJ_FLAG_SCROLLABLE);
-
-    powerLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(powerLabel_, debugStatusLabelWidth);
-    lv_obj_align(powerLabel_, LV_ALIGN_TOP_LEFT, 0, 0);
-
-    sourceLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(sourceLabel_, debugStatusLabelWidth);
-    lv_obj_align(sourceLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 1);
-
-    audioLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(audioLabel_, debugStatusLabelWidth);
-    lv_obj_align(audioLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 2);
-
-    volumeLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(volumeLabel_, debugStatusLabelWidth);
-    lv_obj_align(volumeLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 3);
-
-    temperatureLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(temperatureLabel_, debugStatusLabelWidth);
-    lv_obj_align(temperatureLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 4);
-
-    btLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(btLabel_, debugStatusLabelWidth);
-    lv_obj_align(btLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 5);
-
-    faultLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(faultLabel_, debugStatusLabelWidth);
-    lv_obj_align(faultLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 6);
-
-    relayLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(relayLabel_, debugStatusLabelWidth);
-    lv_obj_align(relayLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 7);
-
-    frontPanelLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(frontPanelLabel_, debugStatusLabelWidth);
-    lv_obj_align(frontPanelLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 8);
-
-    touchLabel_ = lv_label_create(statusCard);
-    lv_obj_set_width(touchLabel_, debugStatusLabelWidth);
-    lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 9);
-
-    lv_obj_t* sourceButton = lv_button_create(debugPanel_);
-    lv_obj_set_size(sourceButton, kButtonWidth, kButtonHeight);
-    lv_obj_align(sourceButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop);
-    lv_obj_set_style_radius(sourceButton, 20, 0);
-    lv_obj_set_style_shadow_width(sourceButton, 0, 0);
-    lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* sourceButtonLabel = lv_label_create(sourceButton);
-    lv_label_set_text_static(sourceButtonLabel, "Source");
-    lv_obj_center(sourceButtonLabel);
-
-    lv_obj_t* muteButton = lv_button_create(debugPanel_);
-    lv_obj_set_size(muteButton, kButtonWidth, kButtonHeight);
-    lv_obj_align(muteButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + kButtonHeight + kButtonGap);
-    lv_obj_set_style_radius(muteButton, 20, 0);
-    lv_obj_set_style_shadow_width(muteButton, 0, 0);
-    lv_obj_add_event_cb(muteButton, &LvglUi::onMuteButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* muteButtonLabel = lv_label_create(muteButton);
-    lv_label_set_text_static(muteButtonLabel, "Mute");
-    lv_obj_center(muteButtonLabel);
-
-    toneButton_ = lv_button_create(debugPanel_);
-    lv_obj_set_size(toneButton_, kButtonWidth, kButtonHeight);
-    lv_obj_align(toneButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop + ((kButtonHeight + kButtonGap) * 2));
-    lv_obj_set_style_radius(toneButton_, 20, 0);
-    lv_obj_set_style_shadow_width(toneButton_, 0, 0);
-    lv_obj_add_event_cb(toneButton_, &LvglUi::onToneButtonClicked, LV_EVENT_CLICKED, this);
-
-    toneButtonLabel_ = lv_label_create(toneButton_);
-    lv_label_set_text_static(toneButtonLabel_, "Tone 1s");
-    lv_obj_center(toneButtonLabel_);
-
-    btModeButton_ = lv_button_create(debugPanel_);
-    lv_obj_set_size(btModeButton_, kButtonWidth, kButtonHeight);
-    lv_obj_align(btModeButton_,
-                 LV_ALIGN_TOP_RIGHT,
-                 -kScreenMargin,
-                 buttonTop + ((kButtonHeight + kButtonGap) * 3));
-    lv_obj_set_style_radius(btModeButton_, 20, 0);
-    lv_obj_set_style_shadow_width(btModeButton_, 0, 0);
-    lv_obj_add_event_cb(btModeButton_, &LvglUi::onBtModeButtonClicked, LV_EVENT_CLICKED, this);
-
-    btModeButtonLabel_ = lv_label_create(btModeButton_);
-    lv_label_set_text_static(btModeButtonLabel_, "BT Ready");
-    lv_obj_center(btModeButtonLabel_);
-
-    footerLabel_ = lv_label_create(debugPanel_);
-    lv_label_set_text_static(footerLabel_, "UI\nactions\n0");
-    lv_obj_set_style_text_color(footerLabel_, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_set_style_text_align(footerLabel_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(footerLabel_, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(footerLabel_, kButtonWidth);
-    lv_obj_align(footerLabel_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, footerTop);
+    pairingCancelButton_ = lv_button_create(pairingCard);
+    lv_obj_set_size(pairingCancelButton_, 96, 32);
+    lv_obj_align(pairingCancelButton_, LV_ALIGN_BOTTOM_MID, 0, -2);
+    styleFlatControlButton(pairingCancelButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
+    lv_obj_add_event_cb(pairingCancelButton_, &LvglUi::onSettingsPairCancelButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* pairingCancelLabel = lv_label_create(pairingCancelButton_);
+    lv_label_set_text_static(pairingCancelLabel, "Cancel");
+    lv_obj_center(pairingCancelLabel);
 
     setActiveView(View::Main);
     syncVolumeSliderFromState(lastState_);
-    refreshBtModeButton();
 
     return true;
 }
 
 void LvglUi::setActiveView(const View view) {
     const View previousView = activeView_;
+
+    if (previousView == View::Settings && view != View::Settings && pairingActive_) {
+        cancelPairingFlow("Pairing cancelled.", true, true);
+    }
+
     activeView_ = view;
 
     if (view == View::Eq) {
@@ -1704,17 +1600,10 @@ void LvglUi::setActiveView(const View view) {
                 lv_menu_clear_history(settingsMenu_);
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
+            refreshSettingsPairPage(lastState_);
             refreshSettingsDiagnosticsPage(lastState_);
         } else {
             lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-
-    if (debugPanel_ != nullptr) {
-        if (view == View::Debug) {
-            lv_obj_clear_flag(debugPanel_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(debugPanel_, LV_OBJ_FLAG_HIDDEN);
         }
     }
 
@@ -1866,6 +1755,156 @@ void LvglUi::navigateBackFromActiveView(const char* const actionName) {
     }
 }
 
+void LvglUi::startPairingFlow() {
+    if (pairingActive_) {
+        setPairingOverlayVisible(true);
+        refreshSettingsPairPage(lastState_);
+        return;
+    }
+
+    if (lastState_.powerState != PowerState::Run || lastState_.faults.any()) {
+        refreshSettingsPairPage(lastState_);
+        return;
+    }
+
+    pairingActive_ = true;
+    pairingConnectedAtStart_ = bt_protocol::isConnectedState(lastState_.bluetooth.reportedState);
+    pairingObservedPairingState_ = false;
+    pairingSourceSwitchPending_ = false;
+    pairingModeRequested_ = false;
+    pairingStartedMs_ = 0;
+    pairingRestoreSource_ = lastState_.selectedSource;
+    setPairingOverlayVisible(true);
+
+    if (lastState_.selectedSource != AudioSource::Bluetooth || !lastState_.relay.btPowerEnabled) {
+        Command command {};
+        command.type = CommandType::SetSource;
+        command.source = AudioSource::Bluetooth;
+        postCommand(command);
+        pairingSourceSwitchPending_ = true;
+    } else {
+        Command command {};
+        command.type = CommandType::SetBtMode;
+        command.btMode = bt_protocol::BtMode::Pairing;
+        postCommand(command);
+        pairingModeRequested_ = true;
+        pairingStartedMs_ = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    }
+
+    refreshSettingsPairPage(lastState_);
+    recordUiAction("Pair start");
+}
+
+void LvglUi::updatePairingFlow(const uint32_t nowMs) {
+    if (!pairingActive_) {
+        return;
+    }
+
+    if (lastState_.powerState != PowerState::Run || lastState_.faults.any()) {
+        cancelPairingFlow("Pairing stopped.", true, true);
+        return;
+    }
+
+    if (lastState_.bluetooth.reportedState == bt_protocol::BtState::Pairing) {
+        pairingObservedPairingState_ = true;
+    }
+
+    if (pairingSourceSwitchPending_ && lastState_.selectedSource == AudioSource::Bluetooth && lastState_.relay.btPowerEnabled) {
+        Command command {};
+        command.type = CommandType::SetBtMode;
+        command.btMode = bt_protocol::BtMode::Pairing;
+        postCommand(command);
+        pairingSourceSwitchPending_ = false;
+        pairingModeRequested_ = true;
+        pairingStartedMs_ = nowMs;
+    }
+
+    if (pairingModeRequested_ && bt_protocol::isConnectedState(lastState_.bluetooth.reportedState) &&
+        (!pairingConnectedAtStart_ || pairingObservedPairingState_)) {
+        if (lastState_.selectedSource == AudioSource::Bluetooth && lastState_.relay.btPowerEnabled && !lastState_.faults.any()) {
+            Command command {};
+            command.type = CommandType::SetBtMode;
+            command.btMode = bt_protocol::BtMode::Ready;
+            postCommand(command);
+        }
+
+        pairingActive_ = false;
+        pairingConnectedAtStart_ = false;
+        pairingObservedPairingState_ = false;
+        pairingSourceSwitchPending_ = false;
+        pairingModeRequested_ = false;
+        pairingStartedMs_ = 0;
+        pairingRestoreSource_ = AudioSource::None;
+        setPairingOverlayVisible(false);
+        refreshSettingsPairPage(lastState_);
+        return;
+    }
+
+    if (pairingModeRequested_ && pairingStartedMs_ != 0U && (nowMs - pairingStartedMs_) >= kPairingTimeoutMs) {
+        cancelPairingFlow("Pairing timed out.", true, true);
+        return;
+    }
+
+    refreshSettingsPairPage(lastState_);
+}
+
+void LvglUi::cancelPairingFlow(const char* const statusText, const bool restoreSource, const bool requestReadyMode) {
+    const AudioSource restoreTarget = pairingRestoreSource_;
+    const bool canPostBtCommand = requestReadyMode && lastState_.powerState == PowerState::Run &&
+                                  lastState_.selectedSource == AudioSource::Bluetooth && lastState_.relay.btPowerEnabled &&
+                                  !lastState_.faults.any();
+    const bool canRestoreSource = restoreSource && lastState_.powerState == PowerState::Run && !lastState_.faults.any() &&
+                                  restoreTarget != AudioSource::None && restoreTarget != AudioSource::Bluetooth &&
+                                  lastState_.selectedSource == AudioSource::Bluetooth;
+
+    pairingActive_ = false;
+    pairingConnectedAtStart_ = false;
+    pairingObservedPairingState_ = false;
+    pairingSourceSwitchPending_ = false;
+    pairingModeRequested_ = false;
+    pairingStartedMs_ = 0;
+    pairingRestoreSource_ = AudioSource::None;
+    setPairingOverlayVisible(false);
+
+    if (canPostBtCommand) {
+        Command command {};
+        command.type = CommandType::SetBtMode;
+        command.btMode = bt_protocol::BtMode::Ready;
+        postCommand(command);
+    }
+
+    if (canRestoreSource) {
+        Command command {};
+        command.type = CommandType::SetSource;
+        command.source = restoreTarget;
+        postCommand(command);
+    }
+
+    if (statusText != nullptr) {
+        if (settingsPairStatusLabel_ != nullptr) {
+            setLabelTextIfChanged(settingsPairStatusLabel_, statusText);
+        }
+        if (pairingStatusLabel_ != nullptr) {
+            setLabelTextIfChanged(pairingStatusLabel_, statusText);
+        }
+    }
+
+    refreshSettingsPairPage(lastState_);
+}
+
+void LvglUi::setPairingOverlayVisible(const bool visible) {
+    if (pairingOverlay_ == nullptr) {
+        return;
+    }
+
+    if (visible) {
+        lv_obj_clear_flag(pairingOverlay_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(pairingOverlay_);
+    } else {
+        lv_obj_add_flag(pairingOverlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* const actionName) {
     eqBandPreviewActive_.fill(false);
     eqPreviewGainDb_ = gainsDb;
@@ -1931,6 +1970,47 @@ void LvglUi::refreshMainSourceSwitch(const AppState& state) {
         mainSourceBtLabel_, lineSelected ? lv_color_hex(0x6B7784) : lv_color_hex(0x8FD4FF), 0);
     lv_obj_set_style_text_color(
         mainSourceLineLabel_, lineSelected ? lv_color_hex(0xF0D29E) : lv_color_hex(0x6B7784), 0);
+}
+
+void LvglUi::refreshSettingsPairPage(const AppState& state) {
+    if (settingsPairButton_ == nullptr || settingsPairStatusLabel_ == nullptr) {
+        return;
+    }
+
+    const bool pairingAllowed = state.powerState == PowerState::Run && !state.faults.any();
+    setButtonDisabled(settingsPairButton_, !pairingAllowed || pairingActive_);
+
+    const char* statusText = "Open pairing mode for 60 seconds.";
+    if (state.powerState != PowerState::Run) {
+        statusText = "Wake the unit before starting Bluetooth pairing.";
+    } else if (state.faults.any()) {
+        statusText = "Pairing is unavailable while protection is active.";
+    } else if (pairingActive_) {
+        if (pairingSourceSwitchPending_) {
+            statusText = "Switching to Bluetooth before pairing starts...";
+        } else if (pairingModeRequested_) {
+            if (state.bluetooth.reportedState == bt_protocol::BtState::Pairing) {
+                statusText = "Pairing mode is active. It will time out automatically in 60 seconds.";
+            } else {
+                statusText = "Requesting Bluetooth pairing mode...";
+            }
+        } else {
+            statusText = "Preparing Bluetooth pairing...";
+        }
+    } else if (bt_protocol::isConnectedState(state.bluetooth.reportedState)) {
+        statusText = "Bluetooth connected. Start pairing to make the unit discoverable again.";
+    } else if (state.selectedSource != AudioSource::Bluetooth) {
+        statusText = "Start pairing to switch to Bluetooth and open pairing mode.";
+    } else if (state.bluetooth.linkOnline) {
+        statusText = "Bluetooth ready. Start pairing to make the unit discoverable.";
+    } else {
+        statusText = "Bluetooth sidecar is offline. Start pairing will retry through the source switch.";
+    }
+
+    setLabelTextIfChanged(settingsPairStatusLabel_, statusText);
+    if (pairingStatusLabel_ != nullptr) {
+        setLabelTextIfChanged(pairingStatusLabel_, statusText);
+    }
 }
 
 void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
@@ -2089,17 +2169,6 @@ void LvglUi::applyEqSliderVisual(const std::size_t bandIndex, const float gainDb
     lv_obj_set_style_border_color(eqBandSliders_[bandIndex], lv_color_hex(0xE8EEF5), LV_PART_MAIN);
 }
 
-void LvglUi::refreshBtModeButton() {
-    if (btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
-        return;
-    }
-
-    const bt_protocol::BtMode nextMode = nextBtMode(lastState_.bluetooth.requestedMode);
-    char text[32] = {};
-    std::snprintf(text, sizeof(text), "BT %s", bt_protocol::toString(nextMode));
-    setLabelTextIfChanged(btModeButtonLabel_, text);
-}
-
 int LvglUi::volumeDbToSliderValue(const float volumeDb) const {
     const float clampedVolume = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
     return static_cast<int>(std::lround((clampedVolume - config::kVolumeMinDb) / kMainNudgeStepDb));
@@ -2121,14 +2190,10 @@ float LvglUi::sliderValueToEqGainDb(const int sliderValue) const {
 }
 
 void LvglUi::updateStateLabels(const AppState& state) {
-    if (powerLabel_ == nullptr || sourceLabel_ == nullptr || audioLabel_ == nullptr || volumeLabel_ == nullptr ||
-        temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
-        frontPanelLabel_ == nullptr || touchLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr ||
-        mainVolumeLabel_ == nullptr || mainVolumeSlider_ == nullptr || mainMuteButton_ == nullptr ||
+    if (mainVolumeLabel_ == nullptr || mainVolumeSlider_ == nullptr || mainMuteButton_ == nullptr ||
         mainMuteButtonLabel_ == nullptr || mainEqButton_ == nullptr || mainSourceSwitch_ == nullptr ||
         mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr || mainMetadataLabel_ == nullptr ||
-        eqPanel_ == nullptr || eqToggleSwitch_ == nullptr || eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr ||
-        btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
+        eqPanel_ == nullptr || eqToggleSwitch_ == nullptr || eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr) {
         return;
     }
 
@@ -2183,115 +2248,9 @@ void LvglUi::updateStateLabels(const AppState& state) {
         }
     }
 
-    std::snprintf(text, sizeof(text), "Pwr: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
-    setLabelTextIfChanged(powerLabel_, text);
-
-    std::snprintf(text, sizeof(text), "Src: %s", toString(state.selectedSource));
-    setLabelTextIfChanged(sourceLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "Aud: %s Sig:%s Pk:%u%%",
-                  state.audioReady ? "ready" : "idle",
-                  state.audioSignalPresent ? "yes" : "no",
-                  static_cast<unsigned>((state.audioInputPeakPermille + 5U) / 10U));
-    setLabelTextIfChanged(audioLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "Vol: %.1f dB%s",
-                  static_cast<double>(state.volumeDb),
-                  state.audioClipWarning ? " CLIP" : "");
-    setLabelTextIfChanged(volumeLabel_, text);
-
-    const auto& sensors = state.temperatures.sensors;
-    char sensor0[12] = "--";
-    char sensor1[12] = "--";
-    char sensor2[12] = "--";
-    if (sensors[0].valid) {
-        std::snprintf(sensor0, sizeof(sensor0), "%.1f", static_cast<double>(sensors[0].celsius));
-    }
-    if (sensors[1].valid) {
-        std::snprintf(sensor1, sizeof(sensor1), "%.1f", static_cast<double>(sensors[1].celsius));
-    }
-    if (sensors[2].valid) {
-        std::snprintf(sensor2, sizeof(sensor2), "%.1f", static_cast<double>(sensors[2].celsius));
-    }
-    std::snprintf(text, sizeof(text), "Temps: %s / %s / %s C", sensor0, sensor1, sensor2);
-    setLabelTextIfChanged(temperatureLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "BT: %s st:%s rq:%s pb:%s sr:%u",
-                  bluetoothLinkText(state),
-                  bt_protocol::toString(state.bluetooth.reportedState),
-                  bt_protocol::toString(state.bluetooth.requestedMode),
-                  bt_protocol::toString(state.bluetooth.playbackState),
-                  static_cast<unsigned>(state.bluetooth.sampleRateHz));
-    setLabelTextIfChanged(btLabel_, text);
-
-    if (!state.faults.any()) {
-        std::snprintf(text, sizeof(text), "Fault: none");
-    } else if (state.faults.has(FaultFlag::Overtemperature)) {
-        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::Overtemperature));
-    } else if (state.faults.has(FaultFlag::SensorFault)) {
-        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::SensorFault));
-    } else if (state.faults.has(FaultFlag::BluetoothLink)) {
-        std::snprintf(text, sizeof(text), "Fault: %s", toString(FaultFlag::BluetoothLink));
-    } else {
-        std::snprintf(text, sizeof(text), "Fault: active");
-    }
-    setLabelTextIfChanged(faultLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "Relays: A%d M%d I%d B%d F%d",
-                  state.relay.ampEnabled ? 1 : 0,
-                  state.relay.speakerMuted ? 1 : 0,
-                  state.relay.inrushEnabled ? 1 : 0,
-                  state.relay.btPowerEnabled ? 1 : 0,
-                  state.relay.fanEnabled ? 1 : 0);
-    setLabelTextIfChanged(relayLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "Sw:%s Led:%s",
-                  !state.frontPanel.powerButtonAvailable
-                      ? "na"
-                      : (state.frontPanel.powerButtonPressed ? "prs" : "idle"),
-                  toString(state.frontPanel.powerLedMode));
-    setLabelTextIfChanged(frontPanelLabel_, text);
-
-    const bool toneAvailable =
-        state.powerState == PowerState::Run && state.selectedSource == AudioSource::LineIn1 && !state.faults.any() &&
-        state.mute.state == MuteState::Unmuted;
-    const bool toneShouldBeDisabled = !toneAvailable || state.audioTestToneActive;
-    const bool toneIsDisabled = lv_obj_has_state(toneButton_, LV_STATE_DISABLED);
-    if (toneShouldBeDisabled && !toneIsDisabled) {
-        lv_obj_add_state(toneButton_, LV_STATE_DISABLED);
-    } else if (!toneShouldBeDisabled && toneIsDisabled) {
-        lv_obj_clear_state(toneButton_, LV_STATE_DISABLED);
-    }
-
-    lv_obj_set_style_bg_color(
-        toneButton_, state.audioTestToneActive ? lv_color_hex(0xD96C06) : lv_color_hex(0x3AA7D8), 0);
-    lv_obj_set_style_bg_opa(toneButton_, LV_OPA_COVER, 0);
-    setLabelTextIfChanged(toneButtonLabel_, state.audioTestToneActive ? "Tone..." : "Tone 1s");
-
-    const bool btModeAvailable =
-        state.powerState == PowerState::Run && state.selectedSource == AudioSource::Bluetooth && state.relay.btPowerEnabled &&
-        !state.faults.any();
-    const bool btModeDisabled = lv_obj_has_state(btModeButton_, LV_STATE_DISABLED);
-    if (btModeAvailable && btModeDisabled) {
-        lv_obj_clear_state(btModeButton_, LV_STATE_DISABLED);
-    } else if (!btModeAvailable && !btModeDisabled) {
-        lv_obj_add_state(btModeButton_, LV_STATE_DISABLED);
-    }
-    lv_obj_set_style_bg_color(btModeButton_, btModeAvailable ? lv_color_hex(0x4E8F45) : lv_color_hex(0x55606A), 0);
-    lv_obj_set_style_bg_opa(btModeButton_, LV_OPA_COVER, 0);
-    refreshBtModeButton();
     refreshEqLabels(state);
     if (activeView_ == View::Settings) {
+        refreshSettingsPairPage(state);
         refreshSettingsDiagnosticsPage(state);
     }
 }
@@ -2308,19 +2267,8 @@ void LvglUi::postCommand(const Command& command) {
 }
 
 void LvglUi::recordUiAction(const char* actionName) {
-    if (footerLabel_ == nullptr) {
-        return;
-    }
-
+    (void)actionName;
     uiActionCount_ += 1;
-
-    char text[64] = {};
-    std::snprintf(text,
-                  sizeof(text),
-                  "UI\nactions\n%u\n%s",
-                  static_cast<unsigned>(uiActionCount_),
-                  actionName == nullptr ? "tap" : actionName);
-    lv_label_set_text(footerLabel_, text);
 }
 
 AudioSource LvglUi::nextSelectableSource(const AudioSource source) const {
@@ -2336,37 +2284,8 @@ AudioSource LvglUi::nextSelectableSource(const AudioSource source) const {
     }
 }
 
-bt_protocol::BtMode LvglUi::nextBtMode(const bt_protocol::BtMode mode) const {
-    switch (mode) {
-        case bt_protocol::BtMode::Idle:
-            return bt_protocol::BtMode::Ready;
-        case bt_protocol::BtMode::Ready:
-            return bt_protocol::BtMode::Pairing;
-        case bt_protocol::BtMode::Pairing:
-        default:
-            return bt_protocol::BtMode::Idle;
-    }
-}
-
 void LvglUi::updateTouchStatusLabel() {
-    if (touchLabel_ == nullptr) {
-        return;
-    }
-
-    char text[64] = {};
-    if (touch_ == nullptr) {
-        std::snprintf(text, sizeof(text), "Touch: unavailable");
-    } else if (touchPressed_) {
-        std::snprintf(text,
-                      sizeof(text),
-                      "Touch: x=%u y=%u",
-                      static_cast<unsigned>(lastTouchX_),
-                      static_cast<unsigned>(lastTouchY_));
-    } else {
-        std::snprintf(text, sizeof(text), "Touch: ready");
-    }
-
-    setLabelTextIfChanged(touchLabel_, text);
+    // Touch state is reflected through interaction and the diagnostics page.
 }
 
 void LvglUi::applyVolumeDelta(const float deltaDb, const char* const actionName) {
