@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
 
 #include "board_pins.h"
 #include "driver/gpio.h"
@@ -9,6 +10,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 
 namespace {
 
@@ -34,6 +36,12 @@ constexpr uint16_t kTouchRawMaxX = 240;
 constexpr uint16_t kTouchRawMaxY = 320;
 constexpr uint16_t kTouchLogicalMaxX = board::touch::kSwapXY ? kTouchRawMaxY : kTouchRawMaxX;
 constexpr uint16_t kTouchLogicalMaxY = board::touch::kSwapXY ? kTouchRawMaxX : kTouchRawMaxY;
+constexpr uint16_t kTouchCalibrationMinSpan = 32;
+constexpr const char* kTouchCalibrationNamespace = "touch_cfg";
+constexpr const char* kTouchCalibrationKeyMinX = "min_x";
+constexpr const char* kTouchCalibrationKeyMaxX = "max_x";
+constexpr const char* kTouchCalibrationKeyMinY = "min_y";
+constexpr const char* kTouchCalibrationKeyMaxY = "max_y";
 
 bool isConfiguredPin(const int gpioNum) {
     return gpioNum >= 0;
@@ -41,6 +49,15 @@ bool isConfiguredPin(const int gpioNum) {
 
 bool isSupportedChipId(const uint8_t chipId) {
     return chipId == kFt6206ChipId || chipId == kFt6236ChipId || chipId == kFt6236uChipId;
+}
+
+bool calibrationLooksValid(const TouchCalibrationData& calibration) {
+    return calibration.maxX > calibration.minX &&
+           calibration.maxY > calibration.minY &&
+           (calibration.maxX - calibration.minX) >= kTouchCalibrationMinSpan &&
+           (calibration.maxY - calibration.minY) >= kTouchCalibrationMinSpan &&
+           calibration.maxX < kTouchLogicalMaxX &&
+           calibration.maxY < kTouchLogicalMaxY;
 }
 
 }  // namespace
@@ -68,14 +85,132 @@ bool Ft6206Touch::init() {
     if (!writeRegister(kRegThreshold, board::touch::kThreshold)) {
         return false;
     }
+    loadCalibration();
 
     initialized_ = true;
     ESP_LOGI(TAG, "FT6206 touch controller initialized%s", irqEnabled_ ? " with IRQ assist" : "");
-    // TODO(step 4): Add touch calibration/orientation tuning once the final UI is locked.
     return true;
 }
 
 bool Ft6206Touch::readPoint(TouchPoint* point) {
+    return readPointInternal(point, true);
+}
+
+bool Ft6206Touch::readRawPoint(TouchPoint* point) {
+    return readPointInternal(point, false);
+}
+
+bool Ft6206Touch::saveCalibration(const TouchCalibrationData& calibration) {
+    if (!calibrationLooksValid(calibration)) {
+        ESP_LOGW(TAG,
+                 "Rejecting invalid touch calibration min=(%u,%u) max=(%u,%u)",
+                 static_cast<unsigned>(calibration.minX),
+                 static_cast<unsigned>(calibration.minY),
+                 static_cast<unsigned>(calibration.maxX),
+                 static_cast<unsigned>(calibration.maxY));
+        return false;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kTouchCalibrationNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to open touch calibration namespace: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    err = nvs_set_u16(handle, kTouchCalibrationKeyMinX, calibration.minX);
+    if (err == ESP_OK) {
+        err = nvs_set_u16(handle, kTouchCalibrationKeyMaxX, calibration.maxX);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u16(handle, kTouchCalibrationKeyMinY, calibration.minY);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u16(handle, kTouchCalibrationKeyMaxY, calibration.maxY);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save touch calibration: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    calibration_ = calibration;
+    calibration_.valid = true;
+    ESP_LOGI(TAG,
+             "Touch calibration saved min=(%u,%u) max=(%u,%u)",
+             static_cast<unsigned>(calibration_.minX),
+             static_cast<unsigned>(calibration_.minY),
+             static_cast<unsigned>(calibration_.maxX),
+             static_cast<unsigned>(calibration_.maxY));
+    return true;
+}
+
+bool Ft6206Touch::hasCalibration() const {
+    return calibration_.valid;
+}
+
+bool Ft6206Touch::initialized() const {
+    return initialized_;
+}
+
+bool Ft6206Touch::loadCalibration() {
+    calibration_ = {};
+
+    nvs_handle_t handle = 0;
+    const esp_err_t openErr = nvs_open(kTouchCalibrationNamespace, NVS_READONLY, &handle);
+    if (openErr != ESP_OK) {
+        if (openErr != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(TAG, "Touch calibration load skipped: %s", esp_err_to_name(openErr));
+        }
+        return false;
+    }
+
+    TouchCalibrationData calibration {};
+    esp_err_t err = nvs_get_u16(handle, kTouchCalibrationKeyMinX, &calibration.minX);
+    if (err == ESP_OK) {
+        err = nvs_get_u16(handle, kTouchCalibrationKeyMaxX, &calibration.maxX);
+    }
+    if (err == ESP_OK) {
+        err = nvs_get_u16(handle, kTouchCalibrationKeyMinY, &calibration.minY);
+    }
+    if (err == ESP_OK) {
+        err = nvs_get_u16(handle, kTouchCalibrationKeyMaxY, &calibration.maxY);
+    }
+
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Touch calibration not found or incomplete");
+        return false;
+    }
+
+    calibration.valid = calibrationLooksValid(calibration);
+    if (!calibration.valid) {
+        ESP_LOGW(TAG,
+                 "Ignoring invalid saved touch calibration min=(%u,%u) max=(%u,%u)",
+                 static_cast<unsigned>(calibration.minX),
+                 static_cast<unsigned>(calibration.minY),
+                 static_cast<unsigned>(calibration.maxX),
+                 static_cast<unsigned>(calibration.maxY));
+        return false;
+    }
+
+    calibration_ = calibration;
+    ESP_LOGI(TAG,
+             "Loaded touch calibration min=(%u,%u) max=(%u,%u)",
+             static_cast<unsigned>(calibration_.minX),
+             static_cast<unsigned>(calibration_.minY),
+             static_cast<unsigned>(calibration_.maxX),
+             static_cast<unsigned>(calibration_.maxY));
+    return true;
+}
+
+bool Ft6206Touch::readPointInternal(TouchPoint* point, const bool applyCalibrationTransform) {
     if (point == nullptr) {
         ESP_LOGE(TAG, "readPoint called with null output pointer");
         return false;
@@ -115,6 +250,9 @@ bool Ft6206Touch::readPoint(TouchPoint* point) {
     const uint8_t id = static_cast<uint8_t>(buffer[0x05] >> 4);
 
     applyOrientation(&x, &y);
+    if (applyCalibrationTransform) {
+        applyCalibration(&x, &y);
+    }
 
     point->x = x;
     point->y = y;
@@ -122,10 +260,6 @@ bool Ft6206Touch::readPoint(TouchPoint* point) {
     point->touched = true;
     touchActive_ = true;
     return true;
-}
-
-bool Ft6206Touch::initialized() const {
-    return initialized_;
 }
 
 bool Ft6206Touch::configureReset() {
@@ -320,4 +454,27 @@ void Ft6206Touch::applyOrientation(uint16_t* x, uint16_t* y) const {
 
     *x = std::min<uint16_t>(*x, kTouchLogicalMaxX - 1U);
     *y = std::min<uint16_t>(*y, kTouchLogicalMaxY - 1U);
+}
+
+void Ft6206Touch::applyCalibration(uint16_t* x, uint16_t* y) const {
+    if (!calibration_.valid) {
+        return;
+    }
+
+    const float spanX = static_cast<float>(calibration_.maxX - calibration_.minX);
+    const float spanY = static_cast<float>(calibration_.maxY - calibration_.minY);
+    if (spanX < 1.0f || spanY < 1.0f) {
+        return;
+    }
+
+    const float normalizedX = (static_cast<float>(*x) - static_cast<float>(calibration_.minX)) / spanX;
+    const float normalizedY = (static_cast<float>(*y) - static_cast<float>(calibration_.minY)) / spanY;
+
+    const int mappedX = static_cast<int>(std::lround(
+        std::clamp(normalizedX, 0.0f, 1.0f) * static_cast<float>(kTouchLogicalMaxX - 1U)));
+    const int mappedY = static_cast<int>(std::lround(
+        std::clamp(normalizedY, 0.0f, 1.0f) * static_cast<float>(kTouchLogicalMaxY - 1U)));
+
+    *x = static_cast<uint16_t>(std::clamp(mappedX, 0, static_cast<int>(kTouchLogicalMaxX - 1U)));
+    *y = static_cast<uint16_t>(std::clamp(mappedY, 0, static_cast<int>(kTouchLogicalMaxY - 1U)));
 }

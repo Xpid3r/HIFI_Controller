@@ -6,11 +6,11 @@
 #include "AppState.h"
 #include "esp_timer.h"
 #include "lvgl.h"
+#include "touch/Ft6206Touch.h"
 
 class CommandBus;
 struct Command;
 class Display;
-class Ft6206Touch;
 
 class LvglUi {
 public:
@@ -39,6 +39,7 @@ private:
     static void onSettingsBackButtonClicked(lv_event_t* event);
     static void onSettingsPairButtonClicked(lv_event_t* event);
     static void onSettingsPairCancelButtonClicked(lv_event_t* event);
+    static void onSettingsCalibrationButtonClicked(lv_event_t* event);
     static void onEqToggleSwitchChanged(lv_event_t* event);
     static void onEqPresetDropdownChanged(lv_event_t* event);
     static void onEqSaveButtonClicked(lv_event_t* event);
@@ -60,6 +61,7 @@ private:
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
     void refreshSettingsPairPage(const AppState& state);
+    void refreshSettingsCalibrationPage();
     void refreshSettingsDiagnosticsPage(const AppState& state);
     void syncEqSlidersFromState(const AppState& state);
     void syncEqPresetDropdown(const AppState& state);
@@ -75,6 +77,10 @@ private:
     void updatePairingFlow(uint32_t nowMs);
     void cancelPairingFlow(const char* statusText, bool restoreSource, bool requestReadyMode);
     void setPairingOverlayVisible(bool visible);
+    void startCalibrationFlow();
+    void updateCalibrationFlow();
+    void cancelCalibrationFlow(const char* statusText);
+    void setCalibrationOverlayVisible(bool visible);
     void applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* actionName);
     [[nodiscard]] std::array<float, config::kEqBandCount> currentEqGainsForUi() const;
     [[nodiscard]] int volumeDbToSliderValue(float volumeDb) const;
@@ -135,6 +141,8 @@ private:
     lv_obj_t* settingsBackButton_ {nullptr};
     lv_obj_t* settingsPairButton_ {nullptr};
     lv_obj_t* settingsPairStatusLabel_ {nullptr};
+    lv_obj_t* settingsCalibrationButton_ {nullptr};
+    lv_obj_t* settingsCalibrationStatusLabel_ {nullptr};
     lv_obj_t* settingsDiagnosticsPage_ {nullptr};
     lv_obj_t* settingsDiagnosticsPrimaryLabel_ {nullptr};
     lv_obj_t* settingsDiagnosticsSecondaryLabel_ {nullptr};
@@ -142,12 +150,18 @@ private:
     lv_obj_t* pairingStatusLabel_ {nullptr};
     lv_obj_t* pairingSpinner_ {nullptr};
     lv_obj_t* pairingCancelButton_ {nullptr};
+    lv_obj_t* calibrationOverlay_ {nullptr};
+    lv_obj_t* calibrationInstructionLabel_ {nullptr};
+    lv_obj_t* calibrationProgressLabel_ {nullptr};
+    lv_obj_t* calibrationTargetOuter_ {nullptr};
+    lv_obj_t* calibrationTargetInner_ {nullptr};
     float volumePreviewDb_ {-24.0f};
     float lastVolumeCommandDb_ {-24.0f};
     std::array<float, config::kEqBandCount> eqPreviewGainDb_ {makeDefaultEqBandGains()};
     std::array<float, config::kEqBandCount> eqVisualGainDb_ {makeDefaultEqBandGains()};
     std::array<float, config::kEqBandCount> lastEqBandCommandDb_ {makeDefaultEqBandGains()};
     std::array<uint32_t, config::kEqBandCount> lastEqBandCommandMs_ {};
+    std::array<TouchPoint, 4> calibrationSamples_ {};
     std::array<bool, config::kEqBandCount> eqBandPreviewActive_ {};
     std::size_t selectedEqBandIndex_ {3};
     bool eqPresetDropdownSyncing_ {false};
@@ -160,13 +174,19 @@ private:
     uint32_t lastEqNavigationCueUpdateMs_ {0};
     uint32_t lastUiBackRequestCount_ {0};
     uint32_t pairingStartedMs_ {0};
+    uint32_t calibrationSampleSumX_ {0};
+    uint32_t calibrationSampleSumY_ {0};
     uint32_t uiActionCount_ {0};
+    uint16_t calibrationSampleCount_ {0};
     uint8_t lastEqNavigationCueMix_ {0};
+    uint8_t calibrationStepIndex_ {0};
     bool pairingActive_ {false};
     bool pairingConnectedAtStart_ {false};
     bool pairingObservedPairingState_ {false};
     bool pairingSourceSwitchPending_ {false};
     bool pairingModeRequested_ {false};
+    bool calibrationActive_ {false};
+    bool calibrationTouchDown_ {false};
     bool touchPressed_ {false};
     bool volumePreviewActive_ {false};
     bool initialized_ {false};

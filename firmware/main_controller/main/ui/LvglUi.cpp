@@ -46,6 +46,9 @@ constexpr int kSettingsPagePadding = 8;
 constexpr int kSettingsBackButtonWidth = 92;
 constexpr int kSettingsBackButtonHeight = 34;
 constexpr int kSettingsActionButtonHeight = 40;
+constexpr int kCalibrationTargetInset = 28;
+constexpr int kCalibrationTargetOuterSize = 28;
+constexpr int kCalibrationTargetInnerSize = 8;
 constexpr int kPairingCardWidth = 220;
 constexpr int kPairingCardHeight = 188;
 constexpr uint32_t kPairingTimeoutMs = 60000;
@@ -101,6 +104,12 @@ constexpr const char* kEqPresetOptions =
     "Zero\nBass Boost\nTreble Boost\nVocal\nLoudness\nV Shape\nCustom";
 constexpr uint32_t kEqNavigationPulsePeriodMs = config::kFrontPanelLedBreathPeriodMs;
 constexpr uint32_t kEqNavigationPulseUpdateIntervalMs = 33;
+constexpr std::array<const char*, 4> kCalibrationStepNames = {
+    "top-left",
+    "top-right",
+    "bottom-right",
+    "bottom-left",
+};
 
 bool floatEquals(const float left, const float right) {
     return left == right || (std::isnan(left) && std::isnan(right));
@@ -358,6 +367,55 @@ void setButtonDisabled(lv_obj_t* const button, const bool disabled) {
     }
 }
 
+lv_point_t calibrationTargetPosition(const std::size_t stepIndex, const int screenWidth, const int screenHeight) {
+    const lv_coord_t left = kCalibrationTargetInset;
+    const lv_coord_t right = screenWidth - kCalibrationTargetInset - kCalibrationTargetOuterSize;
+    const lv_coord_t top = kCalibrationTargetInset + 20;
+    const lv_coord_t bottom = screenHeight - kCalibrationTargetInset - kCalibrationTargetOuterSize;
+
+    switch (stepIndex) {
+        case 0:
+            return {left, top};
+        case 1:
+            return {right, top};
+        case 2:
+            return {right, bottom};
+        case 3:
+        default:
+            return {left, bottom};
+    }
+}
+
+bool extrapolateCalibrationBounds(const float rawLow,
+                                  const float rawHigh,
+                                  const float screenLow,
+                                  const float screenHigh,
+                                  const float fullHigh,
+                                  uint16_t* const outMin,
+                                  uint16_t* const outMax) {
+    if (outMin == nullptr || outMax == nullptr || rawHigh <= rawLow || screenHigh <= screenLow || fullHigh <= 0.0f) {
+        return false;
+    }
+
+    const float screenSpan = screenHigh - screenLow;
+    const float rawSpan = rawHigh - rawLow;
+    const float rawMin = rawLow - ((screenLow * rawSpan) / screenSpan);
+    const float rawMax = rawLow + (((fullHigh - screenLow) * rawSpan) / screenSpan);
+    if (rawMax <= rawMin) {
+        return false;
+    }
+
+    const int boundedMin = static_cast<int>(std::lround(std::clamp(rawMin, 0.0f, fullHigh)));
+    const int boundedMax = static_cast<int>(std::lround(std::clamp(rawMax, 0.0f, fullHigh)));
+    if (boundedMax <= boundedMin) {
+        return false;
+    }
+
+    *outMin = static_cast<uint16_t>(boundedMin);
+    *outMax = static_cast<uint16_t>(boundedMax);
+    return true;
+}
+
 }  // namespace
 
 bool LvglUi::init(Display* display, Ft6206Touch* touch, CommandBus* commandBus) {
@@ -482,6 +540,7 @@ uint32_t LvglUi::process() {
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     updateEqNavigationCueAnimation();
     updatePairingFlow(nowMs);
+    updateCalibrationFlow();
 
     if (activeView_ == View::Eq && (nowMs - lastEqInteractionMs_) >= kEqInactivityTimeoutMs) {
         navigateBackFromActiveView("EQ idle");
@@ -527,6 +586,12 @@ bool LvglUi::onDisplayTransferDone(void* const userContext) {
 void LvglUi::readTouch(lv_indev_t* indev, lv_indev_data_t* data) {
     auto* self = static_cast<LvglUi*>(lv_indev_get_user_data(indev));
     if (self == nullptr || self->touch_ == nullptr) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+
+    if (self->calibrationActive_) {
+        self->touchPressed_ = false;
         data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
@@ -688,6 +753,15 @@ void LvglUi::onSettingsPairCancelButtonClicked(lv_event_t* event) {
 
     self->cancelPairingFlow("Pairing cancelled.", true, true);
     self->recordUiAction("Pair stop");
+}
+
+void LvglUi::onSettingsCalibrationButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->startCalibrationFlow();
 }
 
 void LvglUi::onEqToggleSwitchChanged(lv_event_t* event) {
@@ -1470,7 +1544,23 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_text_color(settingsPairStatusLabel_, lv_color_hex(0xA9B7C4), 0);
     lv_obj_set_style_pad_top(settingsPairStatusLabel_, 8, 0);
 
-    addSettingsPlaceholderText(calibrationPage, "Placeholder for touch calibration tools.");
+    lv_obj_t* calibrationSection = lv_menu_section_create(calibrationPage);
+    settingsCalibrationButton_ = lv_button_create(calibrationSection);
+    lv_obj_set_width(settingsCalibrationButton_, LV_PCT(100));
+    lv_obj_set_height(settingsCalibrationButton_, kSettingsActionButtonHeight);
+    styleFlatControlButton(settingsCalibrationButton_, lv_color_hex(0x1A2A3A), lv_color_hex(0x3A5F84), 16);
+    lv_obj_add_event_cb(
+        settingsCalibrationButton_, &LvglUi::onSettingsCalibrationButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* calibrationButtonLabel = lv_label_create(settingsCalibrationButton_);
+    lv_label_set_text_static(calibrationButtonLabel, "Start calibration");
+    lv_obj_center(calibrationButtonLabel);
+
+    settingsCalibrationStatusLabel_ = lv_label_create(calibrationSection);
+    lv_obj_set_width(settingsCalibrationStatusLabel_, LV_PCT(100));
+    lv_label_set_long_mode(settingsCalibrationStatusLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(settingsCalibrationStatusLabel_, lv_color_hex(0xA9B7C4), 0);
+    lv_obj_set_style_pad_top(settingsCalibrationStatusLabel_, 8, 0);
+
     addSettingsPlaceholderText(displayPage, "Placeholder for brightness and front-panel lighting options.");
     addSettingsPlaceholderText(aboutPage, "Placeholder for firmware, board, and build information.");
 
@@ -1557,6 +1647,58 @@ bool LvglUi::createWidgets() {
     lv_label_set_text_static(pairingCancelLabel, "Cancel");
     lv_obj_center(pairingCancelLabel);
 
+    calibrationOverlay_ = lv_obj_create(settingsPanel_);
+    lv_obj_set_size(calibrationOverlay_, screenWidth, screenHeight);
+    lv_obj_align(calibrationOverlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(calibrationOverlay_, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(calibrationOverlay_, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(calibrationOverlay_, 0, 0);
+    lv_obj_set_style_radius(calibrationOverlay_, 0, 0);
+    lv_obj_set_style_pad_all(calibrationOverlay_, 0, 0);
+    lv_obj_clear_flag(calibrationOverlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(calibrationOverlay_, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t* calibrationTitle = lv_label_create(calibrationOverlay_);
+    lv_label_set_text_static(calibrationTitle, "Touch calibration");
+    lv_obj_set_style_text_color(calibrationTitle, lv_color_hex(0xF2F6FA), 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(calibrationTitle, &lv_font_montserrat_20, 0);
+#endif
+    lv_obj_align(calibrationTitle, LV_ALIGN_TOP_MID, 0, 16);
+
+    calibrationInstructionLabel_ = lv_label_create(calibrationOverlay_);
+    lv_obj_set_width(calibrationInstructionLabel_, screenWidth - 40);
+    lv_label_set_long_mode(calibrationInstructionLabel_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(calibrationInstructionLabel_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(calibrationInstructionLabel_, lv_color_hex(0xD7E2EC), 0);
+    lv_obj_align(calibrationInstructionLabel_, LV_ALIGN_TOP_MID, 0, 52);
+
+    calibrationProgressLabel_ = lv_label_create(calibrationOverlay_);
+    lv_obj_set_width(calibrationProgressLabel_, screenWidth - 40);
+    lv_obj_set_style_text_align(calibrationProgressLabel_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(calibrationProgressLabel_, lv_color_hex(0x8FD4FF), 0);
+    lv_obj_align(calibrationProgressLabel_, LV_ALIGN_BOTTOM_MID, 0, -16);
+
+    calibrationTargetOuter_ = lv_obj_create(calibrationOverlay_);
+    lv_obj_set_size(calibrationTargetOuter_, kCalibrationTargetOuterSize, kCalibrationTargetOuterSize);
+    lv_obj_set_style_radius(calibrationTargetOuter_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(calibrationTargetOuter_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(calibrationTargetOuter_, 3, 0);
+    lv_obj_set_style_border_color(calibrationTargetOuter_, lv_color_hex(0x8FD4FF), 0);
+    lv_obj_set_style_shadow_width(calibrationTargetOuter_, 0, 0);
+    lv_obj_set_style_pad_all(calibrationTargetOuter_, 0, 0);
+    lv_obj_clear_flag(calibrationTargetOuter_, LV_OBJ_FLAG_SCROLLABLE);
+
+    calibrationTargetInner_ = lv_obj_create(calibrationTargetOuter_);
+    lv_obj_set_size(calibrationTargetInner_, kCalibrationTargetInnerSize, kCalibrationTargetInnerSize);
+    lv_obj_center(calibrationTargetInner_);
+    lv_obj_set_style_radius(calibrationTargetInner_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(calibrationTargetInner_, lv_color_hex(0x3AA7D8), 0);
+    lv_obj_set_style_bg_opa(calibrationTargetInner_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(calibrationTargetInner_, 0, 0);
+    lv_obj_set_style_shadow_width(calibrationTargetInner_, 0, 0);
+    lv_obj_clear_flag(calibrationTargetInner_, LV_OBJ_FLAG_SCROLLABLE);
+
     setActiveView(View::Main);
     syncVolumeSliderFromState(lastState_);
 
@@ -1568,6 +1710,9 @@ void LvglUi::setActiveView(const View view) {
 
     if (previousView == View::Settings && view != View::Settings && pairingActive_) {
         cancelPairingFlow("Pairing cancelled.", true, true);
+    }
+    if (previousView == View::Settings && view != View::Settings && calibrationActive_) {
+        cancelCalibrationFlow("Calibration cancelled.");
     }
 
     activeView_ = view;
@@ -1601,6 +1746,7 @@ void LvglUi::setActiveView(const View view) {
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
             refreshSettingsPairPage(lastState_);
+            refreshSettingsCalibrationPage();
             refreshSettingsDiagnosticsPage(lastState_);
         } else {
             lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
@@ -1750,6 +1896,11 @@ void LvglUi::navigateBackFromActiveView(const char* const actionName) {
     }
 
     if (activeView_ == View::Settings) {
+        if (calibrationActive_) {
+            cancelCalibrationFlow("Calibration cancelled.");
+            recordUiAction(actionName == nullptr ? "Back" : actionName);
+            return;
+        }
         setActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
     }
@@ -1905,6 +2056,161 @@ void LvglUi::setPairingOverlayVisible(const bool visible) {
     }
 }
 
+void LvglUi::startCalibrationFlow() {
+    if (touch_ == nullptr || !touch_->initialized()) {
+        refreshSettingsCalibrationPage();
+        return;
+    }
+
+    calibrationActive_ = true;
+    calibrationTouchDown_ = false;
+    calibrationStepIndex_ = 0;
+    calibrationSampleSumX_ = 0;
+    calibrationSampleSumY_ = 0;
+    calibrationSampleCount_ = 0;
+    for (TouchPoint& sample : calibrationSamples_) {
+        sample = {};
+    }
+
+    setCalibrationOverlayVisible(true);
+    refreshSettingsCalibrationPage();
+    recordUiAction("Touch cal");
+}
+
+void LvglUi::updateCalibrationFlow() {
+    if (!calibrationActive_ || touch_ == nullptr || calibrationTargetOuter_ == nullptr ||
+        calibrationInstructionLabel_ == nullptr || calibrationProgressLabel_ == nullptr || display_ == nullptr) {
+        return;
+    }
+
+    if (lastState_.powerState != PowerState::Run) {
+        cancelCalibrationFlow("Calibration stopped.");
+        return;
+    }
+
+    const int screenWidth = display_->width();
+    const int screenHeight = display_->height();
+    const lv_point_t targetPosition = calibrationTargetPosition(calibrationStepIndex_, screenWidth, screenHeight);
+    lv_obj_set_pos(calibrationTargetOuter_, targetPosition.x, targetPosition.y);
+
+    char instructionText[96] = {};
+    char progressText[64] = {};
+    std::snprintf(instructionText,
+                  sizeof(instructionText),
+                  "Tap the %s target as accurately as you can.",
+                  kCalibrationStepNames[calibrationStepIndex_]);
+    std::snprintf(progressText,
+                  sizeof(progressText),
+                  "%u / 4  Back button cancels",
+                  static_cast<unsigned>(calibrationStepIndex_ + 1U));
+    setLabelTextIfChanged(calibrationInstructionLabel_, instructionText);
+    setLabelTextIfChanged(calibrationProgressLabel_, progressText);
+
+    TouchPoint rawPoint {};
+    if (!touch_->readRawPoint(&rawPoint)) {
+        return;
+    }
+
+    if (rawPoint.touched) {
+        calibrationTouchDown_ = true;
+        calibrationSampleSumX_ += rawPoint.x;
+        calibrationSampleSumY_ += rawPoint.y;
+        calibrationSampleCount_ = static_cast<uint16_t>(std::min<uint32_t>(calibrationSampleCount_ + 1U, 0xFFFFU));
+        return;
+    }
+
+    if (!calibrationTouchDown_) {
+        return;
+    }
+
+    calibrationTouchDown_ = false;
+    if (calibrationSampleCount_ == 0U) {
+        return;
+    }
+
+    TouchPoint& sample = calibrationSamples_[calibrationStepIndex_];
+    sample.x = static_cast<uint16_t>(calibrationSampleSumX_ / calibrationSampleCount_);
+    sample.y = static_cast<uint16_t>(calibrationSampleSumY_ / calibrationSampleCount_);
+    sample.touched = true;
+    calibrationSampleSumX_ = 0;
+    calibrationSampleSumY_ = 0;
+    calibrationSampleCount_ = 0;
+
+    if (calibrationStepIndex_ < 3U) {
+        calibrationStepIndex_ += 1U;
+        return;
+    }
+
+    const float rawLeft = (static_cast<float>(calibrationSamples_[0].x) + static_cast<float>(calibrationSamples_[3].x)) * 0.5f;
+    const float rawRight = (static_cast<float>(calibrationSamples_[1].x) + static_cast<float>(calibrationSamples_[2].x)) * 0.5f;
+    const float rawTop = (static_cast<float>(calibrationSamples_[0].y) + static_cast<float>(calibrationSamples_[1].y)) * 0.5f;
+    const float rawBottom = (static_cast<float>(calibrationSamples_[2].y) + static_cast<float>(calibrationSamples_[3].y)) * 0.5f;
+
+    TouchCalibrationData calibration {};
+    const bool haveXBounds = extrapolateCalibrationBounds(rawLeft,
+                                                          rawRight,
+                                                          static_cast<float>(kCalibrationTargetInset + (kCalibrationTargetOuterSize / 2)),
+                                                          static_cast<float>((screenWidth - 1) -
+                                                                             (kCalibrationTargetInset + (kCalibrationTargetOuterSize / 2))),
+                                                          static_cast<float>(screenWidth - 1),
+                                                          &calibration.minX,
+                                                          &calibration.maxX);
+    const bool haveYBounds = extrapolateCalibrationBounds(rawTop,
+                                                          rawBottom,
+                                                          static_cast<float>(kCalibrationTargetInset + 20 + (kCalibrationTargetOuterSize / 2)),
+                                                          static_cast<float>((screenHeight - 1) -
+                                                                             (kCalibrationTargetInset + (kCalibrationTargetOuterSize / 2))),
+                                                          static_cast<float>(screenHeight - 1),
+                                                          &calibration.minY,
+                                                          &calibration.maxY);
+    calibration.valid = haveXBounds && haveYBounds;
+
+    if (!calibration.valid || !touch_->saveCalibration(calibration)) {
+        cancelCalibrationFlow("Calibration failed. Try again.");
+        return;
+    }
+
+    calibrationActive_ = false;
+    calibrationStepIndex_ = 0;
+    setCalibrationOverlayVisible(false);
+    if (settingsCalibrationButton_ != nullptr) {
+        setButtonDisabled(settingsCalibrationButton_, false);
+    }
+    if (settingsCalibrationStatusLabel_ != nullptr) {
+        setLabelTextIfChanged(settingsCalibrationStatusLabel_, "Touch calibration saved.");
+    }
+}
+
+void LvglUi::cancelCalibrationFlow(const char* const statusText) {
+    calibrationActive_ = false;
+    calibrationTouchDown_ = false;
+    calibrationStepIndex_ = 0;
+    calibrationSampleSumX_ = 0;
+    calibrationSampleSumY_ = 0;
+    calibrationSampleCount_ = 0;
+    setCalibrationOverlayVisible(false);
+
+    if (settingsCalibrationButton_ != nullptr) {
+        setButtonDisabled(settingsCalibrationButton_, touch_ == nullptr || !touch_->initialized());
+    }
+    if (statusText != nullptr && settingsCalibrationStatusLabel_ != nullptr) {
+        setLabelTextIfChanged(settingsCalibrationStatusLabel_, statusText);
+    }
+}
+
+void LvglUi::setCalibrationOverlayVisible(const bool visible) {
+    if (calibrationOverlay_ == nullptr) {
+        return;
+    }
+
+    if (visible) {
+        lv_obj_clear_flag(calibrationOverlay_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(calibrationOverlay_);
+    } else {
+        lv_obj_add_flag(calibrationOverlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* const actionName) {
     eqBandPreviewActive_.fill(false);
     eqPreviewGainDb_ = gainsDb;
@@ -2011,6 +2317,28 @@ void LvglUi::refreshSettingsPairPage(const AppState& state) {
     if (pairingStatusLabel_ != nullptr) {
         setLabelTextIfChanged(pairingStatusLabel_, statusText);
     }
+}
+
+void LvglUi::refreshSettingsCalibrationPage() {
+    if (settingsCalibrationButton_ == nullptr || settingsCalibrationStatusLabel_ == nullptr) {
+        return;
+    }
+
+    const bool touchReady = touch_ != nullptr && touch_->initialized();
+    setButtonDisabled(settingsCalibrationButton_, !touchReady || calibrationActive_);
+
+    const char* statusText = "Use this to align touch input with the screen.";
+    if (!touchReady) {
+        statusText = "Touch controller unavailable.";
+    } else if (calibrationActive_) {
+        statusText = "Calibration is running. Tap each corner target in order.";
+    } else if (touch_->hasCalibration()) {
+        statusText = "Saved calibration is active. Start again to recalibrate.";
+    } else {
+        statusText = "No saved touch calibration yet. Start calibration to create one.";
+    }
+
+    setLabelTextIfChanged(settingsCalibrationStatusLabel_, statusText);
 }
 
 void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
@@ -2251,6 +2579,7 @@ void LvglUi::updateStateLabels(const AppState& state) {
     refreshEqLabels(state);
     if (activeView_ == View::Settings) {
         refreshSettingsPairPage(state);
+        refreshSettingsCalibrationPage();
         refreshSettingsDiagnosticsPage(state);
     }
 }
