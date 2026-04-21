@@ -140,6 +140,8 @@ private:
     lv_obj_t* settingsMenu_ {nullptr};
     lv_obj_t* settingsRootPage_ {nullptr};
     lv_obj_t* settingsBackButton_ {nullptr};
+    lv_obj_t* settingsBackArrowLabel_ {nullptr};
+    lv_obj_t* settingsHeaderTitleLabel_ {nullptr};
     lv_obj_t* settingsPairButton_ {nullptr};
     lv_obj_t* settingsPairStatusLabel_ {nullptr};
     lv_obj_t* settingsCalibrationButton_ {nullptr};

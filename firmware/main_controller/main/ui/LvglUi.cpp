@@ -1525,6 +1525,7 @@ bool LvglUi::createWidgets() {
         lv_obj_set_style_bg_opa(settingsHeader, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(settingsHeader, 1, 0);
         lv_obj_set_style_border_color(settingsHeader, lv_color_hex(0x27313B), 0);
+        lv_obj_set_style_pad_right(settingsHeader, kSettingsBackButtonWidth, 0);
     }
 
     settingsBackButton_ = lv_menu_get_main_header_back_button(settingsMenu_);
@@ -1536,12 +1537,24 @@ bool LvglUi::createWidgets() {
         lv_obj_set_flex_flow(settingsBackButton_, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(settingsBackButton_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_clean(settingsBackButton_);
-        lv_obj_t* settingsBackArrow = lv_label_create(settingsBackButton_);
-        lv_label_set_text_static(settingsBackArrow, LV_SYMBOL_LEFT);
-        lv_obj_set_style_pad_right(settingsBackArrow, 6, 0);
+        settingsBackArrowLabel_ = lv_label_create(settingsBackButton_);
+        lv_label_set_text_static(settingsBackArrowLabel_, LV_SYMBOL_LEFT);
+        lv_obj_set_style_pad_right(settingsBackArrowLabel_, 6, 0);
+        lv_obj_set_style_text_color(settingsBackArrowLabel_, lv_color_hex(0x2F7CFF), 0);
+        lv_obj_set_style_text_opa(settingsBackArrowLabel_, LV_OPA_COVER, 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+        lv_obj_set_style_text_font(settingsBackArrowLabel_, &lv_font_montserrat_20, 0);
+#endif
         lv_obj_t* settingsBackLabel = lv_label_create(settingsBackButton_);
         lv_label_set_text_static(settingsBackLabel, "Back");
         lv_obj_add_event_cb(settingsBackButton_, &LvglUi::onSettingsBackButtonClicked, LV_EVENT_CLICKED, this);
+    }
+    if (settingsHeader != nullptr) {
+        settingsHeaderTitleLabel_ = lv_obj_get_child(settingsHeader, 1);
+        if (settingsHeaderTitleLabel_ != nullptr) {
+            lv_obj_set_flex_grow(settingsHeaderTitleLabel_, 1);
+            lv_obj_set_style_text_align(settingsHeaderTitleLabel_, LV_TEXT_ALIGN_CENTER, 0);
+        }
     }
 
     settingsRootPage_ = lv_menu_page_create(settingsMenu_, "Settings");
@@ -1804,12 +1817,12 @@ void LvglUi::setActiveView(const View view) {
     }
 
     if (initialized_ && commandBus_ != nullptr) {
-        const bool eqWasActive = previousView == View::Eq;
-        const bool eqIsActive = view == View::Eq;
-        if (eqWasActive != eqIsActive) {
+        const bool navigationWasActive = previousView == View::Eq || previousView == View::Settings;
+        const bool navigationIsActive = view == View::Eq || view == View::Settings;
+        if (navigationWasActive != navigationIsActive) {
             Command command {};
             command.type = CommandType::SetUiEqScreenActive;
-            command.enabled = eqIsActive;
+            command.enabled = navigationIsActive;
             postCommand(command);
         }
     }
@@ -1915,7 +1928,14 @@ void LvglUi::noteEqInteraction() {
 }
 
 void LvglUi::updateEqNavigationCueAnimation() {
-    if (eqBackArrowLabel_ == nullptr || activeView_ != View::Eq) {
+    lv_obj_t* navigationArrowLabel = nullptr;
+    if (activeView_ == View::Eq) {
+        navigationArrowLabel = eqBackArrowLabel_;
+    } else if (activeView_ == View::Settings) {
+        navigationArrowLabel = settingsBackArrowLabel_;
+    }
+
+    if (navigationArrowLabel == nullptr) {
         return;
     }
 
@@ -1931,8 +1951,8 @@ void LvglUi::updateEqNavigationCueAnimation() {
     }
 
     const lv_color_t arrowColor = lv_color_mix(lv_color_hex(0x8EC6FF), lv_color_hex(0x1E5CFF), mix);
-    lv_obj_set_style_text_color(eqBackArrowLabel_, arrowColor, 0);
-    lv_obj_set_style_text_opa(eqBackArrowLabel_, mix, 0);
+    lv_obj_set_style_text_color(navigationArrowLabel, arrowColor, 0);
+    lv_obj_set_style_text_opa(navigationArrowLabel, mix, 0);
     lastEqNavigationCueMix_ = mix;
     lastEqNavigationCueUpdateMs_ = nowMs;
 }
@@ -1946,10 +1966,28 @@ void LvglUi::navigateBackFromActiveView(const char* const actionName) {
     }
 
     if (activeView_ == View::Settings) {
+        if (pairingActive_) {
+            cancelPairingFlow("Pairing cancelled.", true, true);
+            recordUiAction(actionName == nullptr ? "Back" : actionName);
+            return;
+        }
         if (calibrationActive_) {
             cancelCalibrationFlow("Calibration cancelled.");
             recordUiAction(actionName == nullptr ? "Back" : actionName);
             return;
+        }
+        if (settingsMenu_ != nullptr && settingsBackButton_ != nullptr &&
+            !lv_menu_back_button_is_root(settingsMenu_, settingsBackButton_)) {
+            lv_obj_send_event(settingsBackButton_, LV_EVENT_CLICKED, nullptr);
+            recordUiAction(actionName == nullptr ? "Back" : actionName);
+            return;
+        }
+
+        if (settingsMenu_ != nullptr) {
+            lv_menu_clear_history(settingsMenu_);
+            if (settingsRootPage_ != nullptr) {
+                lv_menu_set_page(settingsMenu_, settingsRootPage_);
+            }
         }
         setActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
