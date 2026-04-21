@@ -37,6 +37,23 @@ constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 12;
 constexpr int kMainSliderInset = 4;
+constexpr int kMainTopButtonY = 10;
+constexpr int kMainTopButtonSize = 34;
+constexpr int kMainValueTop = 44;
+constexpr int kMainNudgeButtonWidth = 36;
+constexpr int kMainNudgeButtonHeight = 36;
+constexpr int kMainValueButtonOffsetX = 74;
+constexpr int kMainSideButtonWidth = 56;
+constexpr int kMainSideButtonHeight = 48;
+constexpr int kMainSideButtonGap = 14;
+constexpr int kMainCenterSliderWidth = 152;
+constexpr int kMainCenterSliderTop = 96;
+constexpr int kMainSourceRowTop = 146;
+constexpr int kMainSourceSwitchWidth = 58;
+constexpr int kMainSourceSwitchHeight = 30;
+constexpr int kMainSourceLabelGap = 12;
+constexpr int kMainMetadataBottomInset = 12;
+constexpr int kSettingsPagePadding = 8;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
@@ -63,6 +80,7 @@ constexpr int kEqTitleButtonWidth = 30;
 constexpr int kEqTitleButtonHeight = 22;
 constexpr int kEqSliderMin = -120;
 constexpr int kEqSliderMax = 120;
+constexpr float kMainNudgeStepDb = 0.5f;
 constexpr float kEqNudgeStepDb = 0.5f;
 constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
                                                                          "2.5k", "6.3k", "16k"};
@@ -178,12 +196,6 @@ const char* bluetoothLinkText(const AppState& state) {
     return state.bluetooth.linkOnline ? "up" : "down";
 }
 
-bool bluetoothPlaybackControlsAvailable(const AppState& state) {
-    return state.powerState == PowerState::Run && state.selectedSource == AudioSource::Bluetooth &&
-           state.relay.btPowerEnabled && state.bluetooth.linkOnline &&
-           bt_protocol::isConnectedState(state.bluetooth.reportedState);
-}
-
 bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
     switch (state.bluetooth.playbackState) {
         case bt_protocol::BtPlaybackState::Playing:
@@ -197,10 +209,6 @@ bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
         default:
             return bt_protocol::BtMediaCommand::Play;
     }
-}
-
-const char* playPauseLabelFor(const AppState& state) {
-    return playPauseCommandFor(state) == bt_protocol::BtMediaCommand::Pause ? "Pause" : "Play";
 }
 
 const char* metadataTextOrDefault(const char* const text) {
@@ -247,6 +255,58 @@ void setLabelTextIfChanged(lv_obj_t* const label, const char* const text) {
     }
 
     lv_label_set_text(label, text);
+}
+
+void styleFlatControlButton(lv_obj_t* const button,
+                            const lv_color_t backgroundColor,
+                            const lv_color_t borderColor,
+                            const lv_coord_t radius) {
+    if (button == nullptr) {
+        return;
+    }
+
+    lv_obj_set_style_radius(button, radius, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_bg_color(button, backgroundColor, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_border_color(button, borderColor, 0);
+    lv_obj_set_style_text_color(button, lv_color_hex(0xEAF1F8), 0);
+}
+
+lv_obj_t* createSettingsMenuItem(lv_obj_t* const parent, const char* const icon, const char* const text) {
+    lv_obj_t* item = lv_menu_cont_create(parent);
+    if (item == nullptr) {
+        return nullptr;
+    }
+
+    if (icon != nullptr) {
+        lv_obj_t* image = lv_image_create(item);
+        lv_image_set_src(image, icon);
+    }
+
+    lv_obj_t* label = lv_label_create(item);
+    lv_label_set_text(label, text == nullptr ? "" : text);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_flex_grow(label, 1);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xEAF1F8), 0);
+    return item;
+}
+
+void addSettingsPlaceholderText(lv_obj_t* const page, const char* const text) {
+    if (page == nullptr) {
+        return;
+    }
+
+    lv_obj_t* section = lv_menu_section_create(page);
+    lv_obj_t* item = lv_menu_cont_create(section);
+    lv_obj_set_style_pad_ver(item, 10, 0);
+
+    lv_obj_t* label = lv_label_create(item);
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_text(label, text == nullptr ? "" : text);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xA9B7C4), 0);
 }
 
 }  // namespace
@@ -319,8 +379,8 @@ void LvglUi::updateState(const AppState& state) {
 
     if (state.uiBackRequestCount != lastUiBackRequestCount_) {
         lastUiBackRequestCount_ = state.uiBackRequestCount;
-        if (activeView_ == View::Eq) {
-            navigateBackFromEq("Panel");
+        if (activeView_ == View::Eq || activeView_ == View::Settings) {
+            navigateBackFromActiveView("Panel");
         }
     }
 
@@ -374,7 +434,7 @@ uint32_t LvglUi::process() {
 
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (activeView_ == View::Eq && (nowMs - lastEqInteractionMs_) >= kEqInactivityTimeoutMs) {
-        navigateBackFromEq("EQ idle");
+        navigateBackFromActiveView("EQ idle");
         lastEqInteractionMs_ = nowMs;
     }
 
@@ -451,6 +511,20 @@ void LvglUi::onSourceButtonClicked(lv_event_t* event) {
     command.source = self->nextSelectableSource(self->lastState_.selectedSource);
     self->postCommand(command);
     self->recordUiAction("Source");
+}
+
+void LvglUi::onSourceSwitchChanged(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr || self->mainSourceSwitch_ == nullptr || lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+
+    Command command {};
+    command.type = CommandType::SetSource;
+    command.source =
+        lv_obj_has_state(self->mainSourceSwitch_, LV_STATE_CHECKED) ? AudioSource::LineIn1 : AudioSource::Bluetooth;
+    self->postCommand(command);
+    self->recordUiAction(command.source == AudioSource::Bluetooth ? "Source BT" : "Source Line");
 }
 
 void LvglUi::onMuteButtonClicked(lv_event_t* event) {
@@ -530,6 +604,24 @@ void LvglUi::onBtNextButtonClicked(lv_event_t* event) {
     self->recordUiAction("Next");
 }
 
+void LvglUi::onMainVolumeNudgeButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    lv_obj_t* const button = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (button == nullptr) {
+        return;
+    }
+
+    if (button == self->mainVolumeMinusButton_) {
+        self->applyVolumeDelta(-kMainNudgeStepDb, "Vol -");
+    } else if (button == self->mainVolumePlusButton_) {
+        self->applyVolumeDelta(kMainNudgeStepDb, "Vol +");
+    }
+}
+
 void LvglUi::onEqButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -539,6 +631,37 @@ void LvglUi::onEqButtonClicked(lv_event_t* event) {
     self->noteEqInteraction();
     self->setActiveView(View::Eq);
     self->recordUiAction("EQ");
+}
+
+void LvglUi::onSettingsButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    if (self->settingsMenu_ != nullptr && self->settingsRootPage_ != nullptr) {
+        lv_menu_set_page(self->settingsMenu_, self->settingsRootPage_);
+    }
+
+    self->setActiveView(View::Settings);
+    self->recordUiAction("Settings");
+}
+
+void LvglUi::onSettingsBackButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr || self->settingsMenu_ == nullptr || self->settingsBackButton_ == nullptr) {
+        return;
+    }
+
+    lv_obj_t* const target = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (target == nullptr || target != self->settingsBackButton_) {
+        return;
+    }
+
+    if (lv_menu_back_button_is_root(self->settingsMenu_, self->settingsBackButton_)) {
+        self->setActiveView(View::Main);
+        self->recordUiAction("Back");
+    }
 }
 
 void LvglUi::onEqToggleSwitchChanged(lv_event_t* event) {
@@ -907,14 +1030,12 @@ bool LvglUi::createWidgets() {
 
     const int screenWidth = display_ != nullptr ? display_->width() : 320;
     const int screenHeight = display_ != nullptr ? display_->height() : 240;
-    const int cardWidth = screenWidth - (kScreenMargin * 2);
-    const int cardHeight = screenHeight - kCardTop - kScreenMargin;
-    const int statusLabelWidth = cardWidth - (kCardPadding * 2);
-    const int mainButtonWidth = (statusLabelWidth - (kMainButtonGap * 2)) / 3;
-    const int mainButtonRowTop = 80;
-    const int mainTransportRowTop = 118;
-    const int mainVolumeLabelTop = 156;
-    const int mainVolumeSliderTop = 176;
+    const int mainCenterX = screenWidth / 2;
+    const int mainSliderLeft = mainCenterX - (kMainCenterSliderWidth / 2);
+    const int mainSideButtonTop = kMainCenterSliderTop - ((kMainSideButtonHeight - kMainSliderHeight) / 2) - 2;
+    const int mainMuteButtonLeft = mainSliderLeft - kMainSideButtonGap - kMainSideButtonWidth;
+    const int mainEqButtonLeft = mainSliderLeft + kMainCenterSliderWidth + kMainSideButtonGap;
+    const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
     const int buttonColumnX = screenWidth - kScreenMargin - kButtonWidth;
       const int debugCardWidth = buttonColumnX - (kScreenMargin * 2);
       const int debugCardHeight = screenHeight - kCardTop - kScreenMargin;
@@ -942,135 +1063,130 @@ bool LvglUi::createWidgets() {
     lv_obj_set_scrollbar_mode(mainPanel_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_clear_flag(mainPanel_, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* title = lv_label_create(mainPanel_);
-    lv_label_set_text_static(title, "HIFI Controller");
-    lv_obj_set_style_text_font(title, LV_FONT_DEFAULT, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, kScreenMargin, kHeaderTop);
+    mainSettingsButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainSettingsButton_, kMainTopButtonSize, kMainTopButtonSize);
+    lv_obj_align(mainSettingsButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, kMainTopButtonY);
+    styleFlatControlButton(mainSettingsButton_, lv_color_hex(0x18212A), lv_color_hex(0x4A6175), 18);
+    lv_obj_add_event_cb(mainSettingsButton_, &LvglUi::onSettingsButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* settingsButtonLabel = lv_label_create(mainSettingsButton_);
+    lv_label_set_text_static(settingsButtonLabel, LV_SYMBOL_SETTINGS);
+    lv_obj_center(settingsButtonLabel);
 
-    lv_obj_t* subtitle = lv_label_create(mainPanel_);
-    lv_label_set_text_static(subtitle, "Main controls");
-    lv_obj_set_style_text_color(subtitle, lv_color_hex(0x9BA7B4), 0);
-    lv_obj_align_to(subtitle, title, LV_ALIGN_OUT_RIGHT_MID, kHeaderGap, 0);
+    mainVolumeLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainVolumeLabel_, 96);
+    lv_obj_align(mainVolumeLabel_, LV_ALIGN_TOP_MID, 0, kMainValueTop);
+    lv_obj_set_style_text_align(mainVolumeLabel_, LV_TEXT_ALIGN_CENTER, 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(mainVolumeLabel_, &lv_font_montserrat_20, 0);
+#endif
 
-    mainEqButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainEqButton_, 64, 30);
-    lv_obj_align(mainEqButton_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, 6);
-    lv_obj_set_style_radius(mainEqButton_, 16, 0);
-    lv_obj_set_style_shadow_width(mainEqButton_, 0, 0);
-    lv_obj_add_event_cb(mainEqButton_, &LvglUi::onEqButtonClicked, LV_EVENT_CLICKED, this);
+    mainVolumeMinusButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainVolumeMinusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
+    lv_obj_align(mainVolumeMinusButton_, LV_ALIGN_TOP_MID, -kMainValueButtonOffsetX, kMainValueTop - 4);
+    styleFlatControlButton(mainVolumeMinusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
+    lv_obj_add_event_cb(mainVolumeMinusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(mainVolumeMinusButton_,
+                        &LvglUi::onMainVolumeNudgeButtonClicked,
+                        LV_EVENT_LONG_PRESSED_REPEAT,
+                        this);
+    lv_obj_t* mainVolumeMinusLabel = lv_label_create(mainVolumeMinusButton_);
+    lv_label_set_text_static(mainVolumeMinusLabel, "-");
+    lv_obj_center(mainVolumeMinusLabel);
 
-    lv_obj_t* mainEqButtonLabel = lv_label_create(mainEqButton_);
-    lv_label_set_text_static(mainEqButtonLabel, "EQ");
-    lv_obj_center(mainEqButtonLabel);
+    mainVolumePlusButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainVolumePlusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
+    lv_obj_align(mainVolumePlusButton_, LV_ALIGN_TOP_MID, kMainValueButtonOffsetX, kMainValueTop - 4);
+    styleFlatControlButton(mainVolumePlusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
+    lv_obj_add_event_cb(mainVolumePlusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(mainVolumePlusButton_,
+                        &LvglUi::onMainVolumeNudgeButtonClicked,
+                        LV_EVENT_LONG_PRESSED_REPEAT,
+                        this);
+    lv_obj_t* mainVolumePlusLabel = lv_label_create(mainVolumePlusButton_);
+    lv_label_set_text_static(mainVolumePlusLabel, "+");
+    lv_obj_center(mainVolumePlusLabel);
 
-    lv_obj_t* mainCard = lv_obj_create(mainPanel_);
-    lv_obj_set_size(mainCard, cardWidth, cardHeight);
-    lv_obj_align(mainCard, LV_ALIGN_TOP_LEFT, kScreenMargin, kCardTop);
-    lv_obj_set_style_radius(mainCard, 18, 0);
-    lv_obj_set_style_border_width(mainCard, 1, 0);
-    lv_obj_set_style_border_color(mainCard, lv_color_hex(0x27313B), 0);
-    lv_obj_set_style_bg_color(mainCard, lv_color_hex(0x141D26), 0);
-    lv_obj_set_style_bg_opa(mainCard, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(mainCard, kCardPadding, 0);
-    lv_obj_set_scrollbar_mode(mainCard, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_clear_flag(mainCard, LV_OBJ_FLAG_SCROLLABLE);
-
-    mainStatusLabel_ = lv_label_create(mainCard);
-    lv_obj_set_width(mainStatusLabel_, statusLabelWidth);
-    lv_obj_align(mainStatusLabel_, LV_ALIGN_TOP_LEFT, 0, 0);
-
-    mainAudioLabel_ = lv_label_create(mainCard);
-    lv_obj_set_width(mainAudioLabel_, statusLabelWidth);
-    lv_obj_align(mainAudioLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing);
-    lv_label_set_long_mode(mainAudioLabel_, LV_LABEL_LONG_DOT);
-
-    mainBtLabel_ = lv_label_create(mainCard);
-    lv_obj_set_width(mainBtLabel_, statusLabelWidth);
-    lv_obj_align(mainBtLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 2);
-    lv_label_set_long_mode(mainBtLabel_, LV_LABEL_LONG_DOT);
-
-    mainArtistLabel_ = lv_label_create(mainCard);
-    lv_obj_set_width(mainArtistLabel_, statusLabelWidth);
-    lv_obj_align(mainArtistLabel_, LV_ALIGN_TOP_LEFT, 0, kMainStatusLineSpacing * 3);
-    lv_label_set_long_mode(mainArtistLabel_, LV_LABEL_LONG_DOT);
-
-    lv_obj_t* sourceButton = lv_button_create(mainCard);
-    lv_obj_set_size(sourceButton, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(sourceButton, LV_ALIGN_TOP_LEFT, 0, mainButtonRowTop);
-    lv_obj_set_style_radius(sourceButton, 20, 0);
-    lv_obj_set_style_shadow_width(sourceButton, 0, 0);
-    lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* sourceButtonLabel = lv_label_create(sourceButton);
-    lv_label_set_text_static(sourceButtonLabel, "Source");
-    lv_obj_center(sourceButtonLabel);
-
-    mainMuteButton_ = lv_button_create(mainCard);
-    lv_obj_set_size(mainMuteButton_, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(mainMuteButton_, LV_ALIGN_TOP_LEFT, mainButtonWidth + kMainButtonGap, mainButtonRowTop);
-    lv_obj_set_style_radius(mainMuteButton_, 20, 0);
-    lv_obj_set_style_shadow_width(mainMuteButton_, 0, 0);
+    mainMuteButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainMuteButton_, kMainSideButtonWidth, kMainSideButtonHeight);
+    lv_obj_align(mainMuteButton_, LV_ALIGN_TOP_LEFT, mainMuteButtonLeft, mainSideButtonTop);
+    styleFlatControlButton(mainMuteButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
     lv_obj_add_event_cb(mainMuteButton_, &LvglUi::onMuteButtonClicked, LV_EVENT_CLICKED, this);
-
     mainMuteButtonLabel_ = lv_label_create(mainMuteButton_);
     lv_label_set_text_static(mainMuteButtonLabel_, "Mute");
     lv_obj_center(mainMuteButtonLabel_);
 
-    lv_obj_t* debugButton = lv_button_create(mainCard);
-    lv_obj_set_size(debugButton, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(debugButton, LV_ALIGN_TOP_LEFT, (mainButtonWidth + kMainButtonGap) * 2, mainButtonRowTop);
-    lv_obj_set_style_radius(debugButton, 20, 0);
-    lv_obj_set_style_shadow_width(debugButton, 0, 0);
-    lv_obj_add_event_cb(debugButton, &LvglUi::onDebugButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* debugButtonLabel = lv_label_create(debugButton);
-    lv_label_set_text_static(debugButtonLabel, "Debug");
-    lv_obj_center(debugButtonLabel);
-
-    mainBtPrevButton_ = lv_button_create(mainCard);
-    lv_obj_set_size(mainBtPrevButton_, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(mainBtPrevButton_, LV_ALIGN_TOP_LEFT, 0, mainTransportRowTop);
-    lv_obj_set_style_radius(mainBtPrevButton_, 20, 0);
-    lv_obj_set_style_shadow_width(mainBtPrevButton_, 0, 0);
-    lv_obj_add_event_cb(mainBtPrevButton_, &LvglUi::onBtPrevButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* prevButtonLabel = lv_label_create(mainBtPrevButton_);
-    lv_label_set_text_static(prevButtonLabel, "Prev");
-    lv_obj_center(prevButtonLabel);
-
-    mainBtPlayPauseButton_ = lv_button_create(mainCard);
-    lv_obj_set_size(mainBtPlayPauseButton_, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(mainBtPlayPauseButton_, LV_ALIGN_TOP_LEFT, mainButtonWidth + kMainButtonGap, mainTransportRowTop);
-    lv_obj_set_style_radius(mainBtPlayPauseButton_, 20, 0);
-    lv_obj_set_style_shadow_width(mainBtPlayPauseButton_, 0, 0);
-    lv_obj_add_event_cb(mainBtPlayPauseButton_, &LvglUi::onBtPlayPauseButtonClicked, LV_EVENT_CLICKED, this);
-
-    mainBtPlayPauseButtonLabel_ = lv_label_create(mainBtPlayPauseButton_);
-    lv_label_set_text_static(mainBtPlayPauseButtonLabel_, "Play");
-    lv_obj_center(mainBtPlayPauseButtonLabel_);
-
-    mainBtNextButton_ = lv_button_create(mainCard);
-    lv_obj_set_size(mainBtNextButton_, mainButtonWidth, kMainButtonHeight);
-    lv_obj_align(mainBtNextButton_, LV_ALIGN_TOP_LEFT, (mainButtonWidth + kMainButtonGap) * 2, mainTransportRowTop);
-    lv_obj_set_style_radius(mainBtNextButton_, 20, 0);
-    lv_obj_set_style_shadow_width(mainBtNextButton_, 0, 0);
-    lv_obj_add_event_cb(mainBtNextButton_, &LvglUi::onBtNextButtonClicked, LV_EVENT_CLICKED, this);
-
-    lv_obj_t* nextButtonLabel = lv_label_create(mainBtNextButton_);
-    lv_label_set_text_static(nextButtonLabel, "Next");
-    lv_obj_center(nextButtonLabel);
-
-    mainVolumeLabel_ = lv_label_create(mainCard);
-    lv_obj_set_width(mainVolumeLabel_, statusLabelWidth);
-    lv_obj_align(mainVolumeLabel_, LV_ALIGN_TOP_LEFT, 0, mainVolumeLabelTop);
-
-    mainVolumeSlider_ = lv_slider_create(mainCard);
-    lv_obj_set_width(mainVolumeSlider_, statusLabelWidth - (kMainSliderInset * 2));
-    lv_obj_set_height(mainVolumeSlider_, kMainSliderHeight);
-    lv_obj_align(mainVolumeSlider_, LV_ALIGN_TOP_LEFT, kMainSliderInset, mainVolumeSliderTop);
+    mainVolumeSlider_ = lv_slider_create(mainPanel_);
+    lv_obj_set_size(mainVolumeSlider_, kMainCenterSliderWidth, kMainSliderHeight);
+    lv_obj_align(mainVolumeSlider_, LV_ALIGN_TOP_MID, 0, kMainCenterSliderTop);
     lv_slider_set_range(mainVolumeSlider_, 0, 100);
+    lv_obj_set_style_radius(mainVolumeSlider_, 8, 0);
+    lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x202B36), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0xEAF1F8), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_border_width(mainVolumeSlider_, 0, LV_PART_KNOB);
+    lv_obj_set_style_shadow_width(mainVolumeSlider_, 0, LV_PART_KNOB);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_VALUE_CHANGED, this);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_RELEASED, this);
+
+    mainEqButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainEqButton_, kMainSideButtonWidth, kMainSideButtonHeight);
+    lv_obj_align(mainEqButton_, LV_ALIGN_TOP_LEFT, mainEqButtonLeft, mainSideButtonTop);
+    styleFlatControlButton(mainEqButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
+    lv_obj_add_event_cb(mainEqButton_, &LvglUi::onEqButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* mainEqButtonLabel = lv_label_create(mainEqButton_);
+    lv_label_set_text_static(mainEqButtonLabel, "EQ");
+    lv_obj_center(mainEqButtonLabel);
+
+    mainSourceSwitch_ = lv_switch_create(mainPanel_);
+    lv_obj_set_size(mainSourceSwitch_, kMainSourceSwitchWidth, kMainSourceSwitchHeight);
+    lv_obj_align(mainSourceSwitch_, LV_ALIGN_TOP_MID, 0, kMainSourceRowTop);
+    lv_obj_set_style_bg_color(mainSourceSwitch_, lv_color_hex(0x202B36), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(mainSourceSwitch_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(mainSourceSwitch_, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(mainSourceSwitch_, lv_color_hex(0x4A6175), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(mainSourceSwitch_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(mainSourceSwitch_, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(mainSourceSwitch_, lv_color_hex(0xEAF1F8), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(mainSourceSwitch_, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_add_event_cb(mainSourceSwitch_, &LvglUi::onSourceSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+
+    mainSourceBtLabel_ = lv_label_create(mainPanel_);
+    lv_label_set_text_static(mainSourceBtLabel_, "BT");
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainSourceBtLabel_, &lv_font_montserrat_12, 0);
+#endif
+    lv_obj_align_to(mainSourceBtLabel_, mainSourceSwitch_, LV_ALIGN_OUT_LEFT_MID, -kMainSourceLabelGap, 0);
+
+    mainSourceLineLabel_ = lv_label_create(mainPanel_);
+    lv_label_set_text_static(mainSourceLineLabel_, "Line");
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainSourceLineLabel_, &lv_font_montserrat_12, 0);
+#endif
+    lv_obj_align_to(mainSourceLineLabel_, mainSourceSwitch_, LV_ALIGN_OUT_RIGHT_MID, kMainSourceLabelGap, 0);
+
+    mainMetadataClip_ = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainMetadataClip_, mainMetadataWidth, 20);
+    lv_obj_align(mainMetadataClip_, LV_ALIGN_BOTTOM_MID, 0, -kMainMetadataBottomInset);
+    lv_obj_set_style_bg_opa(mainMetadataClip_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(mainMetadataClip_, 0, 0);
+    lv_obj_set_style_radius(mainMetadataClip_, 0, 0);
+    lv_obj_set_style_pad_all(mainMetadataClip_, 0, 0);
+    lv_obj_set_scrollbar_mode(mainMetadataClip_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(mainMetadataClip_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(mainMetadataClip_, LV_OBJ_FLAG_HIDDEN);
+
+    mainMetadataLabel_ = lv_label_create(mainMetadataClip_);
+    lv_obj_set_width(mainMetadataLabel_, mainMetadataWidth);
+    lv_obj_align(mainMetadataLabel_, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_label_set_long_mode(mainMetadataLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(mainMetadataLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_color(mainMetadataLabel_, lv_color_hex(0xD2DDE8), 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainMetadataLabel_, &lv_font_montserrat_12, 0);
+#endif
 
     eqPanel_ = lv_obj_create(screen);
     lv_obj_set_size(eqPanel_, screenWidth, screenHeight);
@@ -1270,6 +1386,82 @@ bool LvglUi::createWidgets() {
     lv_label_set_text_static(eqSaveConfirmLabel, "Save");
     lv_obj_center(eqSaveConfirmLabel);
 
+    settingsPanel_ = lv_obj_create(screen);
+    lv_obj_set_size(settingsPanel_, screenWidth, screenHeight);
+    lv_obj_align(settingsPanel_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_opa(settingsPanel_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(settingsPanel_, 0, 0);
+    lv_obj_set_style_radius(settingsPanel_, 0, 0);
+    lv_obj_set_style_pad_all(settingsPanel_, 0, 0);
+    lv_obj_set_scrollbar_mode(settingsPanel_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(settingsPanel_, LV_OBJ_FLAG_SCROLLABLE);
+
+    settingsMenu_ = lv_menu_create(settingsPanel_);
+    lv_obj_set_size(settingsMenu_, screenWidth, screenHeight);
+    lv_obj_align(settingsMenu_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(settingsMenu_, lv_color_hex(0x0B1117), 0);
+    lv_obj_set_style_bg_opa(settingsMenu_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(settingsMenu_, 0, 0);
+    lv_obj_set_style_pad_all(settingsMenu_, 0, 0);
+    lv_menu_set_mode_root_back_button(settingsMenu_, LV_MENU_ROOT_BACK_BUTTON_ENABLED);
+    lv_menu_set_mode_header(settingsMenu_, LV_MENU_HEADER_TOP_FIXED);
+
+    lv_obj_t* settingsHeader = lv_menu_get_main_header(settingsMenu_);
+    if (settingsHeader != nullptr) {
+        lv_obj_set_style_bg_color(settingsHeader, lv_color_hex(0x141D26), 0);
+        lv_obj_set_style_bg_opa(settingsHeader, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(settingsHeader, 1, 0);
+        lv_obj_set_style_border_color(settingsHeader, lv_color_hex(0x27313B), 0);
+    }
+
+    settingsBackButton_ = lv_menu_get_main_header_back_button(settingsMenu_);
+    if (settingsBackButton_ != nullptr) {
+        styleFlatControlButton(settingsBackButton_, lv_color_hex(0x18212A), lv_color_hex(0x4A6175), 16);
+        lv_obj_add_event_cb(settingsBackButton_, &LvglUi::onSettingsBackButtonClicked, LV_EVENT_CLICKED, this);
+    }
+
+    settingsRootPage_ = lv_menu_page_create(settingsMenu_, "Settings");
+    lv_obj_set_style_bg_color(settingsRootPage_, lv_color_hex(0x0B1117), 0);
+    lv_obj_set_style_bg_opa(settingsRootPage_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(settingsRootPage_, 0, 0);
+    lv_obj_set_style_pad_hor(settingsRootPage_, kSettingsPagePadding, 0);
+
+    lv_obj_t* pairPage = lv_menu_page_create(settingsMenu_, "Pair device");
+    lv_obj_t* calibrationPage = lv_menu_page_create(settingsMenu_, "Touch calibration");
+    lv_obj_t* displayPage = lv_menu_page_create(settingsMenu_, "Display & lights");
+    lv_obj_t* diagnosticsPage = lv_menu_page_create(settingsMenu_, "Diagnostics");
+    lv_obj_t* aboutPage = lv_menu_page_create(settingsMenu_, "About / system");
+
+    const std::array<lv_obj_t*, 5> settingsPages = {pairPage, calibrationPage, displayPage, diagnosticsPage, aboutPage};
+    for (lv_obj_t* page : settingsPages) {
+        lv_obj_set_style_bg_color(page, lv_color_hex(0x0B1117), 0);
+        lv_obj_set_style_bg_opa(page, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(page, 0, 0);
+        lv_obj_set_style_pad_hor(page, kSettingsPagePadding, 0);
+    }
+
+    addSettingsPlaceholderText(pairPage, "Placeholder for Bluetooth pairing controls.");
+    addSettingsPlaceholderText(calibrationPage, "Placeholder for touch calibration tools.");
+    addSettingsPlaceholderText(displayPage, "Placeholder for brightness and front-panel lighting options.");
+    addSettingsPlaceholderText(diagnosticsPage, "Placeholder for runtime status, relays, temperatures, and Bluetooth diagnostics.");
+    addSettingsPlaceholderText(aboutPage, "Placeholder for firmware, board, and build information.");
+
+    lv_obj_t* settingsPrimarySection = lv_menu_section_create(settingsRootPage_);
+    lv_obj_t* settingsItem = createSettingsMenuItem(settingsPrimarySection, LV_SYMBOL_BLUETOOTH, "Pair device");
+    lv_menu_set_load_page_event(settingsMenu_, settingsItem, pairPage);
+    settingsItem = createSettingsMenuItem(settingsPrimarySection, LV_SYMBOL_EDIT, "Touch calibration");
+    lv_menu_set_load_page_event(settingsMenu_, settingsItem, calibrationPage);
+    settingsItem = createSettingsMenuItem(settingsPrimarySection, LV_SYMBOL_EYE_OPEN, "Display & lights");
+    lv_menu_set_load_page_event(settingsMenu_, settingsItem, displayPage);
+
+    lv_obj_t* settingsSecondarySection = lv_menu_section_create(settingsRootPage_);
+    settingsItem = createSettingsMenuItem(settingsSecondarySection, LV_SYMBOL_LIST, "Diagnostics");
+    lv_menu_set_load_page_event(settingsMenu_, settingsItem, diagnosticsPage);
+    settingsItem = createSettingsMenuItem(settingsSecondarySection, LV_SYMBOL_SETTINGS, "About / system");
+    lv_menu_set_load_page_event(settingsMenu_, settingsItem, aboutPage);
+
+    lv_menu_set_page(settingsMenu_, settingsRootPage_);
+
     debugPanel_ = lv_obj_create(screen);
     lv_obj_set_size(debugPanel_, screenWidth, screenHeight);
     lv_obj_align(debugPanel_, LV_ALIGN_TOP_LEFT, 0, 0);
@@ -1353,14 +1545,14 @@ bool LvglUi::createWidgets() {
     lv_obj_set_width(touchLabel_, debugStatusLabelWidth);
     lv_obj_align(touchLabel_, LV_ALIGN_TOP_LEFT, 0, kStatusLineSpacing * 9);
 
-    sourceButton = lv_button_create(debugPanel_);
+    lv_obj_t* sourceButton = lv_button_create(debugPanel_);
     lv_obj_set_size(sourceButton, kButtonWidth, kButtonHeight);
     lv_obj_align(sourceButton, LV_ALIGN_TOP_RIGHT, -kScreenMargin, buttonTop);
     lv_obj_set_style_radius(sourceButton, 20, 0);
     lv_obj_set_style_shadow_width(sourceButton, 0, 0);
     lv_obj_add_event_cb(sourceButton, &LvglUi::onSourceButtonClicked, LV_EVENT_CLICKED, this);
 
-    sourceButtonLabel = lv_label_create(sourceButton);
+    lv_obj_t* sourceButtonLabel = lv_label_create(sourceButton);
     lv_label_set_text_static(sourceButtonLabel, "Source");
     lv_obj_center(sourceButtonLabel);
 
@@ -1437,6 +1629,17 @@ void LvglUi::setActiveView(const View view) {
         } else {
             lv_obj_add_flag(eqPanel_, LV_OBJ_FLAG_HIDDEN);
             setEqSaveConfirmVisible(false);
+        }
+    }
+
+    if (settingsPanel_ != nullptr) {
+        if (view == View::Settings) {
+            lv_obj_clear_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
+            if (settingsMenu_ != nullptr && settingsRootPage_ != nullptr) {
+                lv_menu_set_page(settingsMenu_, settingsRootPage_);
+            }
+        } else {
+            lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
         }
     }
 
@@ -1582,14 +1785,18 @@ void LvglUi::updateEqNavigationCueAnimation() {
     lastEqNavigationCueUpdateMs_ = nowMs;
 }
 
-void LvglUi::navigateBackFromEq(const char* const actionName) {
-    if (activeView_ != View::Eq) {
+void LvglUi::navigateBackFromActiveView(const char* const actionName) {
+    if (activeView_ == View::Eq) {
+        setEqSaveConfirmVisible(false);
+        setActiveView(View::Main);
+        recordUiAction(actionName == nullptr ? "Back" : actionName);
         return;
     }
 
-    setEqSaveConfirmVisible(false);
-    setActiveView(View::Main);
-    recordUiAction(actionName == nullptr ? "Back" : actionName);
+    if (activeView_ == View::Settings) {
+        setActiveView(View::Main);
+        recordUiAction(actionName == nullptr ? "Back" : actionName);
+    }
 }
 
 void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* const actionName) {
@@ -1623,13 +1830,27 @@ void LvglUi::refreshMainVolumeLabel() {
     }
 
     char text[64] = {};
-    std::snprintf(text,
-                  sizeof(text),
-                  "Volume: %.1f dB%s%s",
-                  static_cast<double>(volumePreviewDb_),
-                  volumePreviewActive_ ? "  (UI)" : "",
-                  lastState_.audioClipWarning ? "   CLIP!" : "");
+    std::snprintf(
+        text, sizeof(text), "%.1f dB%s", static_cast<double>(volumePreviewDb_), lastState_.audioClipWarning ? " CLIP" : "");
     setLabelTextIfChanged(mainVolumeLabel_, text);
+}
+
+void LvglUi::refreshMainSourceSwitch(const AppState& state) {
+    if (mainSourceSwitch_ == nullptr || mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr) {
+        return;
+    }
+
+    const bool lineSelected = normalizeSelectableAudioSource(state.selectedSource) == AudioSource::LineIn1;
+    if (lineSelected) {
+        lv_obj_add_state(mainSourceSwitch_, LV_STATE_CHECKED);
+    } else {
+        lv_obj_remove_state(mainSourceSwitch_, LV_STATE_CHECKED);
+    }
+
+    lv_obj_set_style_text_color(
+        mainSourceBtLabel_, lineSelected ? lv_color_hex(0x6B7784) : lv_color_hex(0x8FD4FF), 0);
+    lv_obj_set_style_text_color(
+        mainSourceLineLabel_, lineSelected ? lv_color_hex(0xF0D29E) : lv_color_hex(0x6B7784), 0);
 }
 
 void LvglUi::refreshEqLabels(const AppState& state) {
@@ -1720,10 +1941,9 @@ void LvglUi::updateStateLabels(const AppState& state) {
     if (powerLabel_ == nullptr || sourceLabel_ == nullptr || audioLabel_ == nullptr || volumeLabel_ == nullptr ||
         temperatureLabel_ == nullptr || btLabel_ == nullptr || faultLabel_ == nullptr || relayLabel_ == nullptr ||
         frontPanelLabel_ == nullptr || touchLabel_ == nullptr || toneButton_ == nullptr || toneButtonLabel_ == nullptr ||
-        mainStatusLabel_ == nullptr || mainAudioLabel_ == nullptr || mainBtLabel_ == nullptr ||
-        mainArtistLabel_ == nullptr || mainVolumeLabel_ == nullptr || mainMuteButton_ == nullptr ||
-        mainMuteButtonLabel_ == nullptr || mainBtPrevButton_ == nullptr || mainBtPlayPauseButton_ == nullptr ||
-        mainBtPlayPauseButtonLabel_ == nullptr || mainBtNextButton_ == nullptr || mainEqButton_ == nullptr ||
+        mainVolumeLabel_ == nullptr || mainVolumeSlider_ == nullptr || mainMuteButton_ == nullptr ||
+        mainMuteButtonLabel_ == nullptr || mainEqButton_ == nullptr || mainSourceSwitch_ == nullptr ||
+        mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr || mainMetadataLabel_ == nullptr ||
         eqPanel_ == nullptr || eqToggleSwitch_ == nullptr || eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr ||
         btModeButton_ == nullptr || btModeButtonLabel_ == nullptr) {
         return;
@@ -1731,56 +1951,53 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     char text[96] = {};
 
-    std::snprintf(text, sizeof(text), "Pwr: %s   Src: %s", toString(state.powerState), toString(state.selectedSource));
-    setLabelTextIfChanged(mainStatusLabel_, text);
-
-    std::snprintf(text,
-                  sizeof(text),
-                  "BT: %s  %s  Pb:%s",
-                  bluetoothLinkText(state),
-                  bt_protocol::toString(state.bluetooth.reportedState),
-                  bt_protocol::toString(state.bluetooth.playbackState));
-    setLabelTextIfChanged(mainAudioLabel_, text);
-
-    std::snprintf(text, sizeof(text), "Track: %s", metadataTextOrDefault(state.bluetooth.title.data()));
-    setLabelTextIfChanged(mainBtLabel_, text);
-
-    std::snprintf(text, sizeof(text), "Artist: %s", metadataTextOrDefault(state.bluetooth.artist.data()));
-    setLabelTextIfChanged(mainArtistLabel_, text);
-
     if (!volumePreviewActive_) {
         volumePreviewDb_ = state.volumeDb;
     }
     refreshMainVolumeLabel();
-    lv_obj_set_style_text_color(mainVolumeLabel_, state.audioClipWarning ? lv_color_hex(0xF66E5B) : lv_color_hex(0xD3DEE8), 0);
+    lv_obj_set_style_text_color(mainVolumeLabel_,
+                                state.audioClipWarning ? lv_color_hex(0xF66E5B) : lv_color_hex(0xEAF1F8),
+                                0);
 
     const bool manualMuted = state.mute.state == MuteState::Muted;
     setLabelTextIfChanged(mainMuteButtonLabel_, manualMuted ? "Unmute" : "Mute");
-    lv_obj_set_style_bg_color(mainMuteButton_, manualMuted ? lv_color_hex(0xA63B2E) : lv_color_hex(0x3AA7D8), 0);
-    lv_obj_set_style_bg_opa(mainMuteButton_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(mainEqButton_, state.eqEnabled ? lv_color_hex(0x4E8F45) : lv_color_hex(0x3AA7D8), 0);
-    lv_obj_set_style_bg_opa(mainEqButton_, LV_OPA_COVER, 0);
+    styleFlatControlButton(mainMuteButton_,
+                           manualMuted ? lv_color_hex(0xA63B2E) : lv_color_hex(0x1A2530),
+                           manualMuted ? lv_color_hex(0xD86758) : lv_color_hex(0x314252),
+                           18);
+    styleFlatControlButton(mainEqButton_,
+                           state.eqEnabled ? lv_color_hex(0x29503A) : lv_color_hex(0x1A2530),
+                           state.eqEnabled ? lv_color_hex(0x6BC766) : lv_color_hex(0x314252),
+                           18);
+    refreshMainSourceSwitch(state);
 
-    const bool playbackControlsAvailable = bluetoothPlaybackControlsAvailable(state);
-    const lv_color_t playbackButtonColor =
-        playbackControlsAvailable ? lv_color_hex(0x4E8F45) : lv_color_hex(0x55606A);
-    const bool playbackButtonsDisabled = lv_obj_has_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
-    if (playbackControlsAvailable && playbackButtonsDisabled) {
-        lv_obj_clear_state(mainBtPrevButton_, LV_STATE_DISABLED);
-        lv_obj_clear_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
-        lv_obj_clear_state(mainBtNextButton_, LV_STATE_DISABLED);
-    } else if (!playbackControlsAvailable && !playbackButtonsDisabled) {
-        lv_obj_add_state(mainBtPrevButton_, LV_STATE_DISABLED);
-        lv_obj_add_state(mainBtPlayPauseButton_, LV_STATE_DISABLED);
-        lv_obj_add_state(mainBtNextButton_, LV_STATE_DISABLED);
+    const bool showMetadata = state.selectedSource == AudioSource::Bluetooth;
+    if (showMetadata) {
+        const bool hasArtist = state.bluetooth.artist[0] != '\0';
+        const bool hasTitle = state.bluetooth.title[0] != '\0';
+        if (hasArtist && hasTitle) {
+            std::snprintf(text,
+                          sizeof(text),
+                          "%s - %s",
+                          metadataTextOrDefault(state.bluetooth.artist.data()),
+                          metadataTextOrDefault(state.bluetooth.title.data()));
+        } else if (hasArtist) {
+            std::snprintf(text, sizeof(text), "%s", metadataTextOrDefault(state.bluetooth.artist.data()));
+        } else if (hasTitle) {
+            std::snprintf(text, sizeof(text), "%s", metadataTextOrDefault(state.bluetooth.title.data()));
+        } else {
+            std::snprintf(text, sizeof(text), "--");
+        }
+        setLabelTextIfChanged(mainMetadataLabel_, text);
+        if (mainMetadataClip_ != nullptr) {
+            lv_obj_clear_flag(mainMetadataClip_, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        setLabelTextIfChanged(mainMetadataLabel_, "");
+        if (mainMetadataClip_ != nullptr) {
+            lv_obj_add_flag(mainMetadataClip_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
-    lv_obj_set_style_bg_color(mainBtPrevButton_, playbackButtonColor, 0);
-    lv_obj_set_style_bg_color(mainBtPlayPauseButton_, playbackButtonColor, 0);
-    lv_obj_set_style_bg_color(mainBtNextButton_, playbackButtonColor, 0);
-    lv_obj_set_style_bg_opa(mainBtPrevButton_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(mainBtPlayPauseButton_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(mainBtNextButton_, LV_OPA_COVER, 0);
-    setLabelTextIfChanged(mainBtPlayPauseButtonLabel_, playPauseLabelFor(state));
 
     std::snprintf(text, sizeof(text), "Pwr: %s  Mute: %s", toString(state.powerState), toString(state.mute.state));
     setLabelTextIfChanged(powerLabel_, text);
@@ -1963,4 +2180,28 @@ void LvglUi::updateTouchStatusLabel() {
     }
 
     setLabelTextIfChanged(touchLabel_, text);
+}
+
+void LvglUi::applyVolumeDelta(const float deltaDb, const char* const actionName) {
+    const float currentVolumeDb = volumePreviewActive_ ? volumePreviewDb_ : lastState_.volumeDb;
+    const float nextVolumeDb =
+        std::clamp(currentVolumeDb + deltaDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    if (floatEquals(nextVolumeDb, currentVolumeDb)) {
+        return;
+    }
+
+    volumePreviewActive_ = true;
+    volumePreviewDb_ = nextVolumeDb;
+    if (mainVolumeSlider_ != nullptr) {
+        lv_slider_set_value(mainVolumeSlider_, volumeDbToSliderValue(nextVolumeDb), LV_ANIM_OFF);
+    }
+    refreshMainVolumeLabel();
+
+    Command command {};
+    command.type = CommandType::SetVolume;
+    command.volumeDb = nextVolumeDb;
+    postCommand(command);
+    lastVolumeCommandDb_ = nextVolumeDb;
+    lastVolumeCommandMs_ = esp_log_timestamp();
+    recordUiAction(actionName == nullptr ? "Volume" : actionName);
 }

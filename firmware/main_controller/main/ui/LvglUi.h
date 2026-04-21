@@ -22,6 +22,7 @@ private:
     enum class View : uint8_t {
         Main = 0,
         Eq,
+        Settings,
         Debug
     };
 
@@ -29,13 +30,17 @@ private:
     static bool onDisplayTransferDone(void* userContext);
     static void readTouch(lv_indev_t* indev, lv_indev_data_t* data);
     static void onSourceButtonClicked(lv_event_t* event);
+    static void onSourceSwitchChanged(lv_event_t* event);
     static void onMuteButtonClicked(lv_event_t* event);
     static void onToneButtonClicked(lv_event_t* event);
     static void onBtModeButtonClicked(lv_event_t* event);
     static void onBtPrevButtonClicked(lv_event_t* event);
     static void onBtPlayPauseButtonClicked(lv_event_t* event);
     static void onBtNextButtonClicked(lv_event_t* event);
+    static void onMainVolumeNudgeButtonClicked(lv_event_t* event);
     static void onEqButtonClicked(lv_event_t* event);
+    static void onSettingsButtonClicked(lv_event_t* event);
+    static void onSettingsBackButtonClicked(lv_event_t* event);
     static void onEqToggleSwitchChanged(lv_event_t* event);
     static void onEqPresetDropdownChanged(lv_event_t* event);
     static void onEqSaveButtonClicked(lv_event_t* event);
@@ -56,6 +61,7 @@ private:
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
     void refreshMainVolumeLabel();
+    void refreshMainSourceSwitch(const AppState& state);
     void syncEqSlidersFromState(const AppState& state);
     void syncEqPresetDropdown(const AppState& state);
     void refreshEqLabels(const AppState& state);
@@ -65,7 +71,7 @@ private:
     [[nodiscard]] bool eqCustomPresetDirty(const AppState& state) const;
     void noteEqInteraction();
     void updateEqNavigationCueAnimation();
-    void navigateBackFromEq(const char* actionName);
+    void navigateBackFromActiveView(const char* actionName);
     void applyEqPresetGains(const std::array<float, config::kEqBandCount>& gainsDb, const char* actionName);
     [[nodiscard]] std::array<float, config::kEqBandCount> currentEqGainsForUi() const;
     void refreshBtModeButton();
@@ -74,6 +80,7 @@ private:
     [[nodiscard]] int eqGainDbToSliderValue(float gainDb) const;
     [[nodiscard]] float sliderValueToEqGainDb(int sliderValue) const;
     void updateTouchStatusLabel();
+    void applyVolumeDelta(float deltaDb, const char* actionName);
     void postCommand(const Command& command);
     void recordUiAction(const char* actionName);
     AudioSource nextSelectableSource(AudioSource source) const;
@@ -89,15 +96,23 @@ private:
     void* drawBuffer2_ {nullptr};
     AppState lastState_ {};
     lv_obj_t* mainPanel_ {nullptr};
+    lv_obj_t* mainSettingsButton_ {nullptr};
     lv_obj_t* mainEqButton_ {nullptr};
     lv_obj_t* mainStatusLabel_ {nullptr};
     lv_obj_t* mainAudioLabel_ {nullptr};
     lv_obj_t* mainBtLabel_ {nullptr};
     lv_obj_t* mainArtistLabel_ {nullptr};
+    lv_obj_t* mainMetadataClip_ {nullptr};
+    lv_obj_t* mainMetadataLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};
     lv_obj_t* mainVolumeSlider_ {nullptr};
+    lv_obj_t* mainVolumeMinusButton_ {nullptr};
+    lv_obj_t* mainVolumePlusButton_ {nullptr};
     lv_obj_t* mainMuteButton_ {nullptr};
     lv_obj_t* mainMuteButtonLabel_ {nullptr};
+    lv_obj_t* mainSourceSwitch_ {nullptr};
+    lv_obj_t* mainSourceBtLabel_ {nullptr};
+    lv_obj_t* mainSourceLineLabel_ {nullptr};
     lv_obj_t* mainBtPrevButton_ {nullptr};
     lv_obj_t* mainBtPlayPauseButton_ {nullptr};
     lv_obj_t* mainBtPlayPauseButtonLabel_ {nullptr};
@@ -113,6 +128,10 @@ private:
     std::array<lv_obj_t*, config::kEqBandCount> eqBandSliders_ {};
     std::array<lv_obj_t*, config::kEqBandCount> eqBandTitleButtons_ {};
     std::array<lv_obj_t*, config::kEqBandCount> eqBandTitleLabels_ {};
+    lv_obj_t* settingsPanel_ {nullptr};
+    lv_obj_t* settingsMenu_ {nullptr};
+    lv_obj_t* settingsRootPage_ {nullptr};
+    lv_obj_t* settingsBackButton_ {nullptr};
     lv_obj_t* debugPanel_ {nullptr};
     lv_obj_t* powerLabel_ {nullptr};
     lv_obj_t* sourceLabel_ {nullptr};
