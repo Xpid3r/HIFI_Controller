@@ -1195,14 +1195,14 @@ bool LvglUi::createWidgets() {
     lv_obj_add_event_cb(mainSourceSwitch_, &LvglUi::onSourceSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
 
     mainSourceBtLabel_ = lv_label_create(mainPanel_);
-    lv_label_set_text_static(mainSourceBtLabel_, "BT");
+    lv_label_set_text_static(mainSourceBtLabel_, LV_SYMBOL_BLUETOOTH);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainSourceBtLabel_, &lv_font_montserrat_12, 0);
 #endif
     lv_obj_align_to(mainSourceBtLabel_, mainSourceSwitch_, LV_ALIGN_OUT_LEFT_MID, -kMainSourceLabelGap, 0);
 
     mainSourceLineLabel_ = lv_label_create(mainPanel_);
-    lv_label_set_text_static(mainSourceLineLabel_, "Line");
+    lv_label_set_text_static(mainSourceLineLabel_, LV_SYMBOL_AUDIO);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainSourceLineLabel_, &lv_font_montserrat_12, 0);
 #endif
