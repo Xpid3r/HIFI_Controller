@@ -61,10 +61,10 @@ constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr uint32_t kSettingsInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
 constexpr int kEqBackButtonWidth = 80;
-constexpr int kEqPresetX = 96;
-constexpr int kEqPresetWidth = 96;
-constexpr int kEqSaveButtonX = 198;
-constexpr int kEqSaveButtonWidth = 48;
+constexpr int kEqPresetX = 92;
+constexpr int kEqPresetWidth = 118;
+constexpr int kEqSaveButtonX = 212;
+constexpr int kEqSaveButtonWidth = 40;
 constexpr int kEqControlButtonX = 272;
 constexpr int kEqControlButtonWidth = 36;
 constexpr int kEqControlButtonHeight = 52;
@@ -355,6 +355,14 @@ void styleFlatControlButton(lv_obj_t* const button,
     lv_obj_set_style_border_width(button, 1, 0);
     lv_obj_set_style_border_color(button, borderColor, 0);
     lv_obj_set_style_text_color(button, lv_color_hex(0xEAF1F8), 0);
+}
+
+void closeDropdown(lv_obj_t* const dropdown) {
+    if (dropdown == nullptr) {
+        return;
+    }
+
+    lv_dropdown_close(dropdown);
 }
 
 lv_obj_t* createSettingsMenuItem(lv_obj_t* const parent, const char* const icon, const char* const text) {
@@ -1441,7 +1449,13 @@ bool LvglUi::createWidgets() {
         }
         lv_label_set_text(axisLabel, axisText);
         lv_obj_set_width(axisLabel, kEqAxisLabelWidth);
-        lv_obj_align(axisLabel, LV_ALIGN_TOP_LEFT, kEqAxisLabelX, eqAxisYForDb(markDb) - 8);
+        int axisYOffset = -8;
+        if (markDb > 0.0f) {
+            axisYOffset += 4;
+        } else if (markDb < 0.0f) {
+            axisYOffset -= 4;
+        }
+        lv_obj_align(axisLabel, LV_ALIGN_TOP_LEFT, kEqAxisLabelX, eqAxisYForDb(markDb) + axisYOffset);
         lv_obj_set_style_text_align(axisLabel, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_style_text_color(axisLabel, lv_color_hex(0x8FA0B2), 0);
         lv_obj_set_style_text_letter_space(axisLabel, -1, 0);
@@ -1814,6 +1828,9 @@ void LvglUi::setActiveView(const View view) {
     }
     if (previousView == View::Settings && view != View::Settings && calibrationActive_) {
         cancelCalibrationFlow("Calibration cancelled.");
+    }
+    if (previousView == View::Eq && view != View::Eq) {
+        closeDropdown(eqPresetDropdown_);
     }
 
     activeView_ = view;
