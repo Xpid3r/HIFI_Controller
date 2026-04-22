@@ -60,11 +60,11 @@ constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr uint32_t kSettingsInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
-constexpr int kEqPresetX = 82;
-constexpr int kEqPresetWidth = 120;
-constexpr int kEqSaveButtonX = 208;
-constexpr int kEqSaveButtonWidth = 54;
-constexpr int kEqBackArrowX = 286;
+constexpr int kEqBackButtonWidth = 80;
+constexpr int kEqPresetX = 96;
+constexpr int kEqPresetWidth = 96;
+constexpr int kEqSaveButtonX = 198;
+constexpr int kEqSaveButtonWidth = 48;
 constexpr int kEqControlButtonX = 272;
 constexpr int kEqControlButtonWidth = 36;
 constexpr int kEqControlButtonHeight = 52;
@@ -819,6 +819,16 @@ void LvglUi::onSettingsCalibrationButtonClicked(lv_event_t* event) {
     self->startCalibrationFlow();
 }
 
+void LvglUi::onEqBackButtonClicked(lv_event_t* event) {
+    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
+    if (self == nullptr) {
+        return;
+    }
+
+    self->noteEqInteraction();
+    self->navigateBackFromActiveView("Back");
+}
+
 void LvglUi::onEqToggleSwitchChanged(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr || self->eqToggleSwitch_ == nullptr) {
@@ -1329,9 +1339,29 @@ bool LvglUi::createWidgets() {
     lv_obj_set_scrollbar_mode(eqPanel_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_clear_flag(eqPanel_, LV_OBJ_FLAG_SCROLLABLE);
 
+    eqBackButton_ = lv_button_create(eqPanel_);
+    lv_obj_set_size(eqBackButton_, kEqBackButtonWidth, kSettingsBackButtonHeight);
+    lv_obj_align(eqBackButton_, LV_ALIGN_TOP_LEFT, kScreenMargin, kEqHeaderButtonY);
+    styleFlatControlButton(eqBackButton_, lv_color_hex(0x18212A), lv_color_hex(0x4A6175), 16);
+    lv_obj_set_style_pad_hor(eqBackButton_, 8, 0);
+    lv_obj_set_style_pad_ver(eqBackButton_, 4, 0);
+    lv_obj_set_flex_flow(eqBackButton_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(eqBackButton_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    eqBackArrowLabel_ = lv_label_create(eqBackButton_);
+    lv_label_set_text_static(eqBackArrowLabel_, LV_SYMBOL_LEFT);
+    lv_obj_set_style_pad_right(eqBackArrowLabel_, 6, 0);
+    lv_obj_set_style_text_color(eqBackArrowLabel_, lv_color_hex(0x2F7CFF), 0);
+    lv_obj_set_style_text_opa(eqBackArrowLabel_, LV_OPA_COVER, 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(eqBackArrowLabel_, &lv_font_montserrat_20, 0);
+#endif
+    lv_obj_t* eqBackLabel = lv_label_create(eqBackButton_);
+    lv_label_set_text_static(eqBackLabel, "Back");
+    lv_obj_add_event_cb(eqBackButton_, &LvglUi::onEqBackButtonClicked, LV_EVENT_CLICKED, this);
+
     eqToggleSwitch_ = lv_switch_create(eqPanel_);
     lv_obj_set_size(eqToggleSwitch_, 56, 30);
-    lv_obj_align(eqToggleSwitch_, LV_ALIGN_TOP_LEFT, kScreenMargin, kEqHeaderButtonY);
+    lv_obj_align(eqToggleSwitch_, LV_ALIGN_TOP_RIGHT, -kScreenMargin, kEqHeaderButtonY);
     lv_obj_add_event_cb(eqToggleSwitch_, &LvglUi::onEqToggleSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
     const lv_style_selector_t eqSwitchOnIndicatorSelector =
         static_cast<lv_style_selector_t>(static_cast<uint32_t>(LV_PART_INDICATOR) |
@@ -1365,15 +1395,6 @@ bool LvglUi::createWidgets() {
     lv_obj_t* eqSaveButtonLabel = lv_label_create(eqSaveButton_);
     lv_label_set_text_static(eqSaveButtonLabel, "Save");
     lv_obj_center(eqSaveButtonLabel);
-
-    eqBackArrowLabel_ = lv_label_create(eqPanel_);
-    lv_label_set_text_static(eqBackArrowLabel_, LV_SYMBOL_LEFT);
-    lv_obj_align(eqBackArrowLabel_, LV_ALIGN_TOP_LEFT, kEqBackArrowX, 9);
-    lv_obj_set_style_text_color(eqBackArrowLabel_, lv_color_hex(0x2F7CFF), 0);
-    lv_obj_set_style_text_opa(eqBackArrowLabel_, LV_OPA_COVER, 0);
-#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
-    lv_obj_set_style_text_font(eqBackArrowLabel_, &lv_font_montserrat_20, 0);
-#endif
 
     eqAdjustMinusButton_ = lv_button_create(eqPanel_);
     lv_obj_set_size(eqAdjustMinusButton_, kEqControlButtonWidth, kEqControlButtonHeight);

@@ -40,6 +40,7 @@ private:
     static void onSettingsPairButtonClicked(lv_event_t* event);
     static void onSettingsPairCancelButtonClicked(lv_event_t* event);
     static void onSettingsCalibrationButtonClicked(lv_event_t* event);
+    static void onEqBackButtonClicked(lv_event_t* event);
     static void onEqToggleSwitchChanged(lv_event_t* event);
     static void onEqPresetDropdownChanged(lv_event_t* event);
     static void onEqSaveButtonClicked(lv_event_t* event);
@@ -127,6 +128,7 @@ private:
     lv_obj_t* mainBtPlayPauseButtonLabel_ {nullptr};
     lv_obj_t* mainBtNextButton_ {nullptr};
     lv_obj_t* eqPanel_ {nullptr};
+    lv_obj_t* eqBackButton_ {nullptr};
     lv_obj_t* eqToggleSwitch_ {nullptr};
     lv_obj_t* eqPresetDropdown_ {nullptr};
     lv_obj_t* eqSaveButton_ {nullptr};
