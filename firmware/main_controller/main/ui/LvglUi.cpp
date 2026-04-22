@@ -45,6 +45,9 @@ constexpr int kMainSourceRowTop = 146;
 constexpr int kMainSourceSwitchWidth = 58;
 constexpr int kMainSourceSwitchHeight = 30;
 constexpr int kMainSourceLabelGap = 12;
+constexpr int kMainDeviceNameTop = 18;
+constexpr int kMainDeviceNameHeight = 18;
+constexpr int kMainDeviceNameGap = 8;
 constexpr int kMainMetadataBottomInset = 12;
 constexpr int kSettingsPagePadding = 8;
 constexpr int kSettingsBackButtonWidth = 92;
@@ -1190,6 +1193,8 @@ bool LvglUi::createWidgets() {
     const int mainSideButtonTop = kMainCenterSliderTop - ((kMainSideButtonHeight - kMainSliderHeight) / 2) - 2;
     const int mainMuteButtonLeft = mainSliderLeft - kMainSideButtonGap - kMainSideButtonWidth;
     const int mainEqButtonLeft = mainSliderLeft + kMainCenterSliderWidth + kMainSideButtonGap;
+    const int mainDeviceNameWidth =
+        screenWidth - ((kScreenMargin * 2) + kMainTopButtonSize + kMainDeviceNameGap);
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
 
     lv_theme_default_init(
@@ -1219,6 +1224,27 @@ bool LvglUi::createWidgets() {
     lv_obj_t* settingsButtonLabel = lv_label_create(mainSettingsButton_);
     lv_label_set_text_static(settingsButtonLabel, LV_SYMBOL_SETTINGS);
     lv_obj_center(settingsButtonLabel);
+
+    mainDeviceNameClip_ = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainDeviceNameClip_, mainDeviceNameWidth, kMainDeviceNameHeight);
+    lv_obj_align(mainDeviceNameClip_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainDeviceNameTop);
+    lv_obj_set_style_bg_opa(mainDeviceNameClip_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(mainDeviceNameClip_, 0, 0);
+    lv_obj_set_style_radius(mainDeviceNameClip_, 0, 0);
+    lv_obj_set_style_pad_all(mainDeviceNameClip_, 0, 0);
+    lv_obj_set_scrollbar_mode(mainDeviceNameClip_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(mainDeviceNameClip_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(mainDeviceNameClip_, LV_OBJ_FLAG_HIDDEN);
+
+    mainDeviceNameLabel_ = lv_label_create(mainDeviceNameClip_);
+    lv_obj_set_width(mainDeviceNameLabel_, mainDeviceNameWidth);
+    lv_obj_align(mainDeviceNameLabel_, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_label_set_long_mode(mainDeviceNameLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(mainDeviceNameLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_color(mainDeviceNameLabel_, lv_color_hex(0xB7C8D9), 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainDeviceNameLabel_, &lv_font_montserrat_12, 0);
+#endif
 
     mainVolumeLabel_ = lv_label_create(mainPanel_);
     lv_obj_set_width(mainVolumeLabel_, 96);
@@ -2746,8 +2772,9 @@ float LvglUi::sliderValueToEqGainDb(const int sliderValue) const {
 void LvglUi::updateStateLabels(const AppState& state) {
     if (mainVolumeLabel_ == nullptr || mainVolumeSlider_ == nullptr || mainMuteButton_ == nullptr ||
         mainMuteButtonLabel_ == nullptr || mainEqButton_ == nullptr || mainSourceSwitch_ == nullptr ||
-        mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr || mainMetadataLabel_ == nullptr ||
-        eqPanel_ == nullptr || eqToggleSwitch_ == nullptr || eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr) {
+        mainSourceBtLabel_ == nullptr || mainSourceLineLabel_ == nullptr || mainDeviceNameLabel_ == nullptr ||
+        mainMetadataLabel_ == nullptr || eqPanel_ == nullptr || eqToggleSwitch_ == nullptr ||
+        eqSaveButton_ == nullptr || eqBackArrowLabel_ == nullptr) {
         return;
     }
 
@@ -2776,36 +2803,27 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     const bool showMetadata = state.selectedSource == AudioSource::Bluetooth;
     if (showMetadata) {
-        const bool hasDeviceName = state.bluetooth.deviceName[0] != '\0';
+        std::snprintf(text, sizeof(text), "%s", metadataTextOrDefault(state.bluetooth.deviceName.data()));
+        setLabelTextIfChanged(mainDeviceNameLabel_, text);
+        if (mainDeviceNameClip_ != nullptr) {
+            lv_obj_clear_flag(mainDeviceNameClip_, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        setLabelTextIfChanged(mainDeviceNameLabel_, "");
+        if (mainDeviceNameClip_ != nullptr) {
+            lv_obj_add_flag(mainDeviceNameClip_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (showMetadata) {
         const bool hasArtist = state.bluetooth.artist[0] != '\0';
         const bool hasTitle = state.bluetooth.title[0] != '\0';
-        if (hasDeviceName && hasArtist && hasTitle) {
-            std::snprintf(text,
-                          sizeof(text),
-                          "%s | %s - %s",
-                          state.bluetooth.deviceName.data(),
-                          metadataTextOrDefault(state.bluetooth.artist.data()),
-                          metadataTextOrDefault(state.bluetooth.title.data()));
-        } else if (hasDeviceName && hasArtist) {
-            std::snprintf(text,
-                          sizeof(text),
-                          "%s | %s",
-                          state.bluetooth.deviceName.data(),
-                          metadataTextOrDefault(state.bluetooth.artist.data()));
-        } else if (hasDeviceName && hasTitle) {
-            std::snprintf(text,
-                          sizeof(text),
-                          "%s | %s",
-                          state.bluetooth.deviceName.data(),
-                          metadataTextOrDefault(state.bluetooth.title.data()));
-        } else if (hasArtist && hasTitle) {
+        if (hasArtist && hasTitle) {
             std::snprintf(text,
                           sizeof(text),
                           "%s - %s",
                           metadataTextOrDefault(state.bluetooth.artist.data()),
                           metadataTextOrDefault(state.bluetooth.title.data()));
-        } else if (hasDeviceName) {
-            std::snprintf(text, sizeof(text), "%s", state.bluetooth.deviceName.data());
         } else if (hasArtist) {
             std::snprintf(text, sizeof(text), "%s", metadataTextOrDefault(state.bluetooth.artist.data()));
         } else if (hasTitle) {

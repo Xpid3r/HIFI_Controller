@@ -112,6 +112,8 @@ private:
     lv_obj_t* mainAudioLabel_ {nullptr};
     lv_obj_t* mainBtLabel_ {nullptr};
     lv_obj_t* mainArtistLabel_ {nullptr};
+    lv_obj_t* mainDeviceNameClip_ {nullptr};
+    lv_obj_t* mainDeviceNameLabel_ {nullptr};
     lv_obj_t* mainMetadataClip_ {nullptr};
     lv_obj_t* mainMetadataLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};
