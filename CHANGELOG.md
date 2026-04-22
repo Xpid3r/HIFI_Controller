@@ -6,6 +6,15 @@ The entries below are reconstructed from git history for `0.1a` through `0.2c`.
 
 ## Unreleased
 
+## 0.2.7 - 2026-04-22
+- Replaced the older debug-leaning TFT home screen with a cleaner black main screen built around centered volume control, side mute / EQ actions, a compact Bluetooth / line source switch, and Bluetooth-only bottom metadata.
+- Added a dedicated Settings flow from the main screen with pages for pairing, touch calibration, diagnostics, and about/system information instead of relying on the old standalone debug screen.
+- Added a real Bluetooth pairing popup with spinner, cancel handling, and automatic timeout, and wired the pairing path into the existing Bluetooth mode/state flow.
+- Added a guided four-corner touch calibration flow and persisted calibrated FT6206 bounds so touch alignment can be corrected on-device.
+- Moved runtime diagnostics and build/system information into the Settings menu and removed the old debug screen after validating the new diagnostics layout on hardware.
+- Polished EQ and Settings navigation so both screens now share the same front-panel back behavior, pulsing back-arrow cue, `60 s` inactivity return, and more touch-friendly back controls.
+- Refined the EQ header layout and preset handling so the back button matches Settings visually, longer preset names fit cleanly, and an open preset dropdown is closed automatically before the UI returns to the main screen.
+
 ## 0.2.6 - 2026-04-20
 - Added a focused TFT/LVGL optimization pass after the EQ screen had settled into a usable baseline and the branch goal shifted toward display/touch responsiveness.
 - Reworked the TFT flush path so LVGL now uses queued asynchronous LCD DMA completion instead of the earlier effectively synchronous display flush.

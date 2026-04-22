@@ -3,7 +3,7 @@
 ## Overview
 This project is an ESP32-based hi-fi controller with:
 - LVGL touchscreen HMI
-- a main control screen with a separate debug/status view
+- a main control screen plus dedicated EQ and Settings views
 - a controller-owned `7`-band EQ screen with presets and a saved custom slot
 - source selection
 - standby and mute sequencing
@@ -240,12 +240,13 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The main screen now includes access to a dedicated EQ page with live bars, presets, and a saved custom slot.
+- The main screen also includes access to a Settings menu for Bluetooth pairing, touch calibration, diagnostics, and system/build information.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
+- The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and optional IRQ-assisted FT6206 touch on `GPIO48`.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
-- The debug screen still includes a `Tone 1s` button for a short DAC test tone during wired-audio bring-up.
 
 ### Intermittent bad-boot glitch investigation
 The longest and most difficult `0.2a` debug thread was an intermittent `Line In` startup failure that only appeared on some cold boots or live I2S restarts.
@@ -334,12 +335,13 @@ The front-panel LED policy is controller-owned:
 - LVGL bring-up works
 - touchscreen works
 - display is running in landscape orientation
-- the main UI now presents a simplified control screen with a separate debug view
+- the main UI now presents a simplified control screen with dedicated EQ and Settings flows
 - the display and backlight now turn fully off in `Standby`
 - the TFT backlight currently uses on/off control only on this hardware revision; saved brightness exists in settings, but true PWM dimming is intentionally disabled pending final hardware validation
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - the UI now includes a full controller-owned EQ screen with `7` bands, built-in presets, one saved custom preset slot, save confirmation, and inactivity timeout
+- the Settings menu now owns pairing, touch calibration, diagnostics, and about/system information on-device
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
