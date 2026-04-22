@@ -24,6 +24,7 @@ private:
     bool sendHeartbeat(TickType_t nowTicks);
     bool sendStatus();
     bool sendMetadata();
+    bool sendPeerInfo();
 
     BtModeStateMachine* stateMachine_ {nullptr};
     bool transportReady_ {false};

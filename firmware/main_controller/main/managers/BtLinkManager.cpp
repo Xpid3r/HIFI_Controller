@@ -96,6 +96,7 @@ void BtLinkManager::setPowered(const bool powered) {
         remoteState_ = bt_protocol::BtState::Idle;
         remoteSampleRateHz_ = 0;
         clearMetadata();
+        clearPeerInfo();
         lastRxTick_ = 0;
         lastTxTick_ = 0;
         heartbeatOverdue_ = false;
@@ -109,6 +110,7 @@ void BtLinkManager::setPowered(const bool powered) {
     remoteState_ = bt_protocol::BtState::Booting;
     remoteSampleRateHz_ = 0;
     clearMetadata();
+    clearPeerInfo();
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
     heartbeatOverdue_ = false;
@@ -303,6 +305,16 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
+        case bt_protocol::MessageType::PeerInfo: {
+            bt_protocol::PeerInfoPayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed BT peer info");
+                return;
+            }
+            updatePeerInfo(payload);
+            break;
+        }
+
         case bt_protocol::MessageType::SetMode:
         case bt_protocol::MessageType::MediaControl:
         case bt_protocol::MessageType::Fault:
@@ -350,6 +362,35 @@ void BtLinkManager::clearMetadata() {
     remoteArtist_.fill('\0');
 }
 
+void BtLinkManager::updatePeerInfo(const bt_protocol::PeerInfoPayload& payload) {
+    std::array<char, bt_protocol::kPeerNameBytes + 1U> nextPeerName {};
+    if (payload.connected != 0U) {
+        std::memcpy(nextPeerName.data(), payload.name, bt_protocol::kPeerNameBytes);
+    }
+
+    const bool linkChanged = !linkOnline_;
+    linkOnline_ = true;
+
+    const bool peerChanged = remotePeerName_ != nextPeerName;
+    if (!peerChanged) {
+        if (linkChanged) {
+            ESP_LOGI(TAG, "BT sidecar link -> online");
+            postLinkReport(linkOnline_, remoteState_);
+        }
+        return;
+    }
+
+    remotePeerName_ = nextPeerName;
+    if (linkChanged) {
+        ESP_LOGI(TAG, "BT sidecar link -> online");
+    }
+    postLinkReport(linkOnline_, remoteState_);
+}
+
+void BtLinkManager::clearPeerInfo() {
+    remotePeerName_.fill('\0');
+}
+
 void BtLinkManager::updateLinkStatus(const bool linkOnline,
                                      const bt_protocol::BtState state,
                                      const std::uint16_t sampleRateHz) {
@@ -364,6 +405,7 @@ void BtLinkManager::updateLinkStatus(const bool linkOnline,
 
     if (!linkOnline_ || !bt_protocol::isConnectedState(remoteState_)) {
         clearMetadata();
+        clearPeerInfo();
     }
 
     if (!linkChanged && !stateChanged && !sampleRateChanged) {
@@ -465,5 +507,6 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.btSampleRateHz = remoteSampleRateHz_;
     command.btTitle = remoteTitle_;
     command.btArtist = remoteArtist_;
+    command.btPeerName = remotePeerName_;
     (void)commandBus_->post(command, 0);
 }

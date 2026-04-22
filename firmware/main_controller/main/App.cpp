@@ -23,6 +23,7 @@ void clearBluetoothPresentation(BluetoothState* const state) {
     state->playbackState = bt_protocol::BtPlaybackState::Unknown;
     state->title.fill('\0');
     state->artist.fill('\0');
+    state->deviceName.fill('\0');
 }
 }
 
@@ -865,6 +866,7 @@ void App::handleCommand(const Command& command) {
                 state_.bluetooth.sampleRateHz = btSampleRateHz;
                 state_.bluetooth.title = command.btTitle;
                 state_.bluetooth.artist = command.btArtist;
+                state_.bluetooth.deviceName = command.btPeerName;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }

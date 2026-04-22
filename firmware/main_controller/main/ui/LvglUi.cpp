@@ -306,6 +306,7 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.bluetooth.playbackState == right.bluetooth.playbackState &&
            left.bluetooth.sampleRateHz == right.bluetooth.sampleRateHz &&
            left.bluetooth.title == right.bluetooth.title && left.bluetooth.artist == right.bluetooth.artist &&
+           left.bluetooth.deviceName == right.bluetooth.deviceName &&
            left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
            left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
            temperatureReadingEquals(left.temperatures.sensors[0], right.temperatures.sensors[0]) &&
@@ -2564,6 +2565,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     }
 
     char metadataText[96] = {};
+    char peerText[48] = {};
     char primaryText[512] = {};
     char secondaryText[320] = {};
     char faultText[32] = {};
@@ -2593,6 +2595,12 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
         std::snprintf(metadataText, sizeof(metadataText), "--");
     }
 
+    if (state.bluetooth.deviceName[0] != '\0') {
+        std::snprintf(peerText, sizeof(peerText), "%.44s", state.bluetooth.deviceName.data());
+    } else {
+        std::snprintf(peerText, sizeof(peerText), "--");
+    }
+
     if (!state.faults.any()) {
         std::snprintf(faultText, sizeof(faultText), "%s", "none");
     } else if (state.faults.has(FaultFlag::Overtemperature)) {
@@ -2612,7 +2620,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   "Audio: %s  sig=%s  peak=%u%%  tone=%s\n"
                   "Temps: %s / %s / %s C  fan=%s\n"
                   "Bluetooth: %s  st=%s  req=%s\n"
-                  "Playback: %s  sr=%u Hz\n"
+                  "Playback: %s  sr=%u Hz  peer=%s\n"
                   "Metadata: %s",
                   toString(state.powerState),
                   toString(state.mute.state),
@@ -2633,6 +2641,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   bt_protocol::toString(state.bluetooth.requestedMode),
                   bt_protocol::toString(state.bluetooth.playbackState),
                   static_cast<unsigned>(state.bluetooth.sampleRateHz),
+                  peerText,
                   metadataText);
     setLabelTextIfChanged(settingsDiagnosticsPrimaryLabel_, primaryText);
 
@@ -2742,7 +2751,7 @@ void LvglUi::updateStateLabels(const AppState& state) {
         return;
     }
 
-    char text[96] = {};
+    char text[160] = {};
 
     if (!volumePreviewActive_) {
         volumePreviewDb_ = sliderValueToVolumeDb(volumeDbToSliderValue(state.volumeDb));
@@ -2767,14 +2776,36 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     const bool showMetadata = state.selectedSource == AudioSource::Bluetooth;
     if (showMetadata) {
+        const bool hasDeviceName = state.bluetooth.deviceName[0] != '\0';
         const bool hasArtist = state.bluetooth.artist[0] != '\0';
         const bool hasTitle = state.bluetooth.title[0] != '\0';
-        if (hasArtist && hasTitle) {
+        if (hasDeviceName && hasArtist && hasTitle) {
+            std::snprintf(text,
+                          sizeof(text),
+                          "%s | %s - %s",
+                          state.bluetooth.deviceName.data(),
+                          metadataTextOrDefault(state.bluetooth.artist.data()),
+                          metadataTextOrDefault(state.bluetooth.title.data()));
+        } else if (hasDeviceName && hasArtist) {
+            std::snprintf(text,
+                          sizeof(text),
+                          "%s | %s",
+                          state.bluetooth.deviceName.data(),
+                          metadataTextOrDefault(state.bluetooth.artist.data()));
+        } else if (hasDeviceName && hasTitle) {
+            std::snprintf(text,
+                          sizeof(text),
+                          "%s | %s",
+                          state.bluetooth.deviceName.data(),
+                          metadataTextOrDefault(state.bluetooth.title.data()));
+        } else if (hasArtist && hasTitle) {
             std::snprintf(text,
                           sizeof(text),
                           "%s - %s",
                           metadataTextOrDefault(state.bluetooth.artist.data()),
                           metadataTextOrDefault(state.bluetooth.title.data()));
+        } else if (hasDeviceName) {
+            std::snprintf(text, sizeof(text), "%s", state.bluetooth.deviceName.data());
         } else if (hasArtist) {
             std::snprintf(text, sizeof(text), "%s", metadataTextOrDefault(state.bluetooth.artist.data()));
         } else if (hasTitle) {

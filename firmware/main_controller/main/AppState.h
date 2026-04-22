@@ -111,6 +111,7 @@ struct BluetoothState {
     std::uint16_t sampleRateHz {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> title {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> artist {};
+    std::array<char, bt_protocol::kPeerNameBytes + 1U> deviceName {};
     bool linkOnline {false};
 };
 

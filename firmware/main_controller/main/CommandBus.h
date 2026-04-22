@@ -40,6 +40,7 @@ struct Command {
     uint16_t btSampleRateHz {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> btTitle {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
+    std::array<char, bt_protocol::kPeerNameBytes + 1U> btPeerName {};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     uint8_t eqBandIndex {0};

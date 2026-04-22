@@ -9,10 +9,11 @@ namespace bt_protocol {
 
 constexpr std::uint8_t kMagic0 = 'B';
 constexpr std::uint8_t kMagic1 = 'T';
-constexpr std::uint16_t kProtocolVersion = 4;
+constexpr std::uint16_t kProtocolVersion = 5;
 constexpr std::size_t kMaxPayloadBytes = 64;
 constexpr std::size_t kMetadataTitleBytes = 24;
 constexpr std::size_t kMetadataArtistBytes = 24;
+constexpr std::size_t kPeerNameBytes = 32;
 
 enum class DeviceRole : std::uint8_t {
     MainController = 0,
@@ -58,6 +59,7 @@ enum class MessageType : std::uint8_t {
     SetMode,
     Status,
     Metadata,
+    PeerInfo,
     MediaControl,
     Fault,
 };
@@ -128,6 +130,13 @@ struct __attribute__((packed)) MetadataPayload {
     char artist[kMetadataArtistBytes] {};
 };
 
+struct __attribute__((packed)) PeerInfoPayload {
+    std::uint8_t connected {0};
+    std::uint8_t nameLength {0};
+    std::uint16_t reserved {0};
+    char name[kPeerNameBytes] {};
+};
+
 struct __attribute__((packed)) MediaControlPayload {
     BtMediaCommand command {BtMediaCommand::Play};
     std::uint8_t reserved0 {0};
@@ -151,6 +160,7 @@ static_assert(sizeof(HeartbeatPayload) == 8, "Unexpected heartbeat payload size"
 static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
 static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
 static_assert(sizeof(MetadataPayload) == 52, "Unexpected metadata payload size");
+static_assert(sizeof(PeerInfoPayload) == 36, "Unexpected peer info payload size");
 static_assert(sizeof(MediaControlPayload) == 4, "Unexpected media control payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {

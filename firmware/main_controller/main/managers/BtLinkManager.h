@@ -24,7 +24,9 @@ private:
     void handlePacket(const bt_protocol::DecodedPacket& packet);
     void updateRemoteState(bt_protocol::BtState state, std::uint16_t sampleRateHz);
     void updateMetadata(const bt_protocol::MetadataPayload& payload);
+    void updatePeerInfo(const bt_protocol::PeerInfoPayload& payload);
     void clearMetadata();
+    void clearPeerInfo();
     void updateLinkStatus(bool linkOnline, bt_protocol::BtState state, std::uint16_t sampleRateHz);
     bool sendPacket(bt_protocol::MessageType type, const void* payload, std::size_t payloadBytes);
     bool sendHello();
@@ -46,6 +48,7 @@ private:
     std::uint16_t remoteSampleRateHz_ {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> remoteTitle_ {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> remoteArtist_ {};
+    std::array<char, bt_protocol::kPeerNameBytes + 1U> remotePeerName_ {};
     TickType_t lastRxTick_ {0};
     TickType_t lastTxTick_ {0};
     TickType_t lastLogTick_ {0};

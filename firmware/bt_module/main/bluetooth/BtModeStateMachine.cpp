@@ -64,6 +64,12 @@ bt_protocol::MetadataPayload BtModeStateMachine::metadata() const {
     return payload;
 }
 
+bt_protocol::PeerInfoPayload BtModeStateMachine::peerInfo() const {
+    bt_protocol::PeerInfoPayload payload {};
+    classicBtService_.fillPeerInfoPayload(&payload);
+    return payload;
+}
+
 bool BtModeStateMachine::refreshReportedState() {
     return setState(classicBtService_.reportedState(requestedMode_));
 }

@@ -12,11 +12,14 @@
 #include "esp_bt_main.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 
 namespace {
 constexpr const char* TAG = "ClassicBt";
 constexpr const char* kDeviceName = "HIFI Controller";
+constexpr const char* kRememberedPeerNamespace = "bt_peer";
+constexpr const char* kRememberedPeerKey = "last";
 constexpr char kFixedPinCode[] = "1234";
 constexpr std::uint8_t kFixedPinLength = 4;
 constexpr std::uint8_t kMetadataAttributeMask = ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST;
@@ -84,6 +87,11 @@ struct SbcCodecDetail {
     std::uint8_t allocMethodMask {0};
     std::uint8_t minBitpool {0};
     std::uint8_t maxBitpool {0};
+};
+
+struct RememberedPeerRecord {
+    std::uint8_t address[6] {};
+    char name[bt_protocol::kPeerNameBytes + 1U] {};
 };
 
 const char* formatBdAddr(const std::uint8_t* address, char* buffer, const std::size_t bufferBytes) {
@@ -183,6 +191,38 @@ bool copyMetadataText(const std::uint8_t* source, const int sourceLength, std::a
     std::array<char, N> nextValue {};
     if (source != nullptr && sourceLength > 0) {
         const std::size_t bytesToCopy = std::min<std::size_t>(static_cast<std::size_t>(sourceLength), N - 1U);
+        std::memcpy(nextValue.data(), source, bytesToCopy);
+    }
+
+    if (*destination == nextValue) {
+        return false;
+    }
+
+    *destination = nextValue;
+    return true;
+}
+
+std::size_t boundedStringLength(const char* const text, const std::size_t maxBytes) {
+    if (text == nullptr) {
+        return 0;
+    }
+
+    std::size_t length = 0;
+    while (length < maxBytes && text[length] != '\0') {
+        ++length;
+    }
+    return length;
+}
+
+template <std::size_t N>
+bool copyPeerText(const char* const source, const std::size_t sourceLength, std::array<char, N>* destination) {
+    if (destination == nullptr) {
+        return false;
+    }
+
+    std::array<char, N> nextValue {};
+    if (source != nullptr && sourceLength > 0U) {
+        const std::size_t bytesToCopy = std::min<std::size_t>(sourceLength, N - 1U);
         std::memcpy(nextValue.data(), source, bytesToCopy);
     }
 
@@ -418,8 +458,13 @@ bool ClassicBtService::init() {
         sampleRateHz_ = 0;
         remoteAddress_.fill(0);
         remoteAddressValid_ = false;
+        remoteNameRequestPending_ = false;
         title_.fill('\0');
         artist_.fill('\0');
+        activePeerName_.fill('\0');
+        rememberedPeerAddress_.fill(0);
+        rememberedPeerName_.fill('\0');
+        rememberedPeerValid_ = false;
         changeRevision_ = 0;
         avrcTransactionLabel_ = 0;
         resetPcmPipelineLocked();
@@ -432,7 +477,12 @@ bool ClassicBtService::init() {
 #else
     ESP_LOGW(TAG, "BT controller modem sleep is DISABLED");
 #endif
-    return initializeStack();
+    if (!initializeStack()) {
+        return false;
+    }
+
+    (void)loadRememberedPeer();
+    return true;
 }
 
 void ClassicBtService::poll() {
@@ -534,6 +584,236 @@ void ClassicBtService::fillMetadataPayload(bt_protocol::MetadataPayload* payload
     std::memcpy(payload->title, title_.data(), bt_protocol::kMetadataTitleBytes);
     std::memcpy(payload->artist, artist_.data(), bt_protocol::kMetadataArtistBytes);
     portEXIT_CRITICAL(&lock_);
+}
+
+void ClassicBtService::fillPeerInfoPayload(bt_protocol::PeerInfoPayload* payload) const {
+    if (payload == nullptr) {
+        return;
+    }
+
+    portENTER_CRITICAL(&lock_);
+    *payload = bt_protocol::PeerInfoPayload {};
+    payload->connected = a2dpConnected_ ? 1U : 0U;
+    if (a2dpConnected_) {
+        payload->nameLength = static_cast<std::uint8_t>(std::strlen(activePeerName_.data()));
+        std::memcpy(payload->name, activePeerName_.data(), bt_protocol::kPeerNameBytes);
+    }
+    portEXIT_CRITICAL(&lock_);
+}
+
+bool ClassicBtService::loadRememberedPeer() {
+    nvs_handle_t handle = 0;
+    const esp_err_t openErr = nvs_open(kRememberedPeerNamespace, NVS_READONLY, &handle);
+    if (openErr == ESP_ERR_NVS_NOT_FOUND) {
+        return false;
+    }
+    if (openErr != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to open remembered-peer NVS namespace: %s", esp_err_to_name(openErr));
+        return false;
+    }
+
+    RememberedPeerRecord record {};
+    std::size_t recordBytes = sizeof(record);
+    const esp_err_t readErr = nvs_get_blob(handle, kRememberedPeerKey, &record, &recordBytes);
+    nvs_close(handle);
+    if (readErr == ESP_ERR_NVS_NOT_FOUND || recordBytes != sizeof(record)) {
+        return false;
+    }
+    if (readErr != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to read remembered peer from NVS: %s", esp_err_to_name(readErr));
+        return false;
+    }
+
+    portENTER_CRITICAL(&lock_);
+    std::memcpy(rememberedPeerAddress_.data(), record.address, rememberedPeerAddress_.size());
+    rememberedPeerName_.fill('\0');
+    std::memcpy(rememberedPeerName_.data(), record.name, bt_protocol::kPeerNameBytes);
+    rememberedPeerValid_ = true;
+    portEXIT_CRITICAL(&lock_);
+
+    char addressBuffer[18] {};
+    ESP_LOGI(TAG,
+             "Loaded remembered BT peer %s (%s)",
+             formatBdAddr(record.address, addressBuffer, sizeof(addressBuffer)),
+             record.name[0] != '\0' ? record.name : "name unknown");
+    return true;
+}
+
+void ClassicBtService::persistRememberedPeer() {
+    RememberedPeerRecord record {};
+
+    portENTER_CRITICAL(&lock_);
+    if (!rememberedPeerValid_) {
+        portEXIT_CRITICAL(&lock_);
+        return;
+    }
+    std::memcpy(record.address, rememberedPeerAddress_.data(), sizeof(record.address));
+    std::memcpy(record.name, rememberedPeerName_.data(), bt_protocol::kPeerNameBytes);
+    portEXIT_CRITICAL(&lock_);
+
+    nvs_handle_t handle = 0;
+    const esp_err_t openErr = nvs_open(kRememberedPeerNamespace, NVS_READWRITE, &handle);
+    if (openErr != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to open remembered-peer NVS namespace for save: %s", esp_err_to_name(openErr));
+        return;
+    }
+
+    esp_err_t err = nvs_set_blob(handle, kRememberedPeerKey, &record, sizeof(record));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to persist remembered BT peer: %s", esp_err_to_name(err));
+    }
+}
+
+bool ClassicBtService::populateRememberedPeerFromBondListIfUnset() {
+    portENTER_CRITICAL(&lock_);
+    const bool alreadyRemembered = rememberedPeerValid_;
+    portEXIT_CRITICAL(&lock_);
+    if (alreadyRemembered) {
+        return false;
+    }
+
+    int deviceCount = esp_bt_gap_get_bond_device_num();
+    if (deviceCount != 1) {
+        return false;
+    }
+
+    esp_bd_addr_t bondedDevice {};
+    int requestedCount = 1;
+    const esp_err_t err = esp_bt_gap_get_bond_device_list(&requestedCount, &bondedDevice);
+    if (err != ESP_OK || requestedCount != 1) {
+        ESP_LOGW(TAG, "Failed to query bonded BT devices for reconnect fallback: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    rememberPeer(bondedDevice, nullptr, 0);
+
+    char addressBuffer[18] {};
+    ESP_LOGI(TAG,
+             "Adopted the only bonded BT peer %s as the remembered reconnect target",
+             formatBdAddr(bondedDevice, addressBuffer, sizeof(addressBuffer)));
+    return true;
+}
+
+void ClassicBtService::rememberPeer(const std::uint8_t* const address,
+                                    const char* const name,
+                                    const std::size_t nameLength) {
+    if (address == nullptr) {
+        return;
+    }
+
+    std::array<std::uint8_t, 6> nextAddress {};
+    std::array<char, bt_protocol::kPeerNameBytes + 1U> nextName {};
+    std::memcpy(nextAddress.data(), address, nextAddress.size());
+
+    portENTER_CRITICAL(&lock_);
+    const bool samePeer = rememberedPeerValid_ && rememberedPeerAddress_ == nextAddress;
+    if (samePeer) {
+        nextName = rememberedPeerName_;
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (name != nullptr && nameLength > 0U) {
+        (void)copyPeerText(name, nameLength, &nextName);
+    }
+
+    bool persist = false;
+    bool activeNameChanged = false;
+    portENTER_CRITICAL(&lock_);
+    const bool addressChanged = !rememberedPeerValid_ || rememberedPeerAddress_ != nextAddress;
+    const bool nameChanged = !rememberedPeerValid_ || rememberedPeerName_ != nextName;
+    if (addressChanged || nameChanged) {
+        rememberedPeerAddress_ = nextAddress;
+        rememberedPeerName_ = nextName;
+        rememberedPeerValid_ = true;
+        persist = true;
+    }
+    if (remoteAddressValid_ && remoteAddress_ == nextAddress && activePeerName_ != nextName) {
+        activePeerName_ = nextName;
+        activeNameChanged = true;
+        markChangedLocked();
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (persist) {
+        persistRememberedPeer();
+    }
+
+    if (persist || activeNameChanged) {
+        char addressBuffer[18] {};
+        ESP_LOGI(TAG,
+                 "Remembered BT peer %s (%s)",
+                 formatBdAddr(nextAddress.data(), addressBuffer, sizeof(addressBuffer)),
+                 nextName[0] != '\0' ? nextName.data() : "name unknown");
+    }
+}
+
+void ClassicBtService::requestReconnectToRememberedPeer() {
+    populateRememberedPeerFromBondListIfUnset();
+
+    std::array<std::uint8_t, 6> rememberedAddress {};
+    bool canReconnect = false;
+
+    portENTER_CRITICAL(&lock_);
+    canReconnect = stackReady_ && !faulted_ && requestedMode_ == bt_protocol::BtMode::Ready && !a2dpConnected_ &&
+                   rememberedPeerValid_;
+    if (canReconnect) {
+        rememberedAddress = rememberedPeerAddress_;
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (!canReconnect) {
+        return;
+    }
+
+    const esp_err_t err = esp_a2d_sink_connect(rememberedAddress.data());
+    if (err != ESP_OK) {
+        char addressBuffer[18] {};
+        ESP_LOGW(TAG,
+                 "Auto-reconnect request to %s failed: %s",
+                 formatBdAddr(rememberedAddress.data(), addressBuffer, sizeof(addressBuffer)),
+                 esp_err_to_name(err));
+        return;
+    }
+
+    char addressBuffer[18] {};
+    ESP_LOGI(TAG,
+             "Requested auto-reconnect to remembered BT peer %s",
+             formatBdAddr(rememberedAddress.data(), addressBuffer, sizeof(addressBuffer)));
+}
+
+void ClassicBtService::requestRemoteName() {
+    std::array<std::uint8_t, 6> remoteAddress {};
+    bool canRequest = false;
+
+    portENTER_CRITICAL(&lock_);
+    canRequest = stackReady_ && !faulted_ && remoteAddressValid_ && (a2dpConnected_ || avrcConnected_) &&
+                 !remoteNameRequestPending_;
+    if (canRequest) {
+        remoteAddress = remoteAddress_;
+        remoteNameRequestPending_ = true;
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (!canRequest) {
+        return;
+    }
+
+    const esp_err_t err = esp_bt_gap_read_remote_name(remoteAddress.data());
+    if (err != ESP_OK) {
+        portENTER_CRITICAL(&lock_);
+        remoteNameRequestPending_ = false;
+        portEXIT_CRITICAL(&lock_);
+
+        char addressBuffer[18] {};
+        ESP_LOGW(TAG,
+                 "Failed to request remote BT name for %s: %s",
+                 formatBdAddr(remoteAddress.data(), addressBuffer, sizeof(addressBuffer)),
+                 esp_err_to_name(err));
+    }
 }
 
 void ClassicBtService::gapCallback(const esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* param) {
@@ -924,6 +1204,10 @@ void ClassicBtService::handleGapEvent(const esp_bt_gap_cb_event_t event, esp_bt_
     switch (event) {
         case ESP_BT_GAP_AUTH_CMPL_EVT:
             if (param->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
+                rememberPeer(param->auth_cmpl.bda,
+                             reinterpret_cast<const char*>(param->auth_cmpl.device_name),
+                             boundedStringLength(reinterpret_cast<const char*>(param->auth_cmpl.device_name),
+                                                 ESP_BT_GAP_MAX_BDNAME_LEN));
                 ESP_LOGI(TAG,
                          "Pairing complete with %s (%s)",
                          formatBdAddr(param->auth_cmpl.bda, addressBuffer, sizeof(addressBuffer)),
@@ -933,6 +1217,27 @@ void ClassicBtService::handleGapEvent(const esp_bt_gap_cb_event_t event, esp_bt_
                          "Pairing failed with %s: status=%d",
                          formatBdAddr(param->auth_cmpl.bda, addressBuffer, sizeof(addressBuffer)),
                          static_cast<int>(param->auth_cmpl.stat));
+            }
+            break;
+
+        case ESP_BT_GAP_READ_REMOTE_NAME_EVT:
+            portENTER_CRITICAL(&lock_);
+            remoteNameRequestPending_ = false;
+            portEXIT_CRITICAL(&lock_);
+            if (param->read_rmt_name.stat == ESP_BT_STATUS_SUCCESS) {
+                rememberPeer(param->read_rmt_name.bda,
+                             reinterpret_cast<const char*>(param->read_rmt_name.rmt_name),
+                             boundedStringLength(reinterpret_cast<const char*>(param->read_rmt_name.rmt_name),
+                                                 ESP_BT_GAP_MAX_BDNAME_LEN));
+                ESP_LOGI(TAG,
+                         "Remote name for %s -> %s",
+                         formatBdAddr(param->read_rmt_name.bda, addressBuffer, sizeof(addressBuffer)),
+                         reinterpret_cast<const char*>(param->read_rmt_name.rmt_name));
+            } else {
+                ESP_LOGW(TAG,
+                         "Remote-name lookup failed for %s: status=%d",
+                         formatBdAddr(param->read_rmt_name.bda, addressBuffer, sizeof(addressBuffer)),
+                         static_cast<int>(param->read_rmt_name.stat));
             }
             break;
 
@@ -1038,6 +1343,10 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                     playbackState_ = bt_protocol::BtPlaybackState::Stopped;
                     std::memcpy(remoteAddress_.data(), param->conn_stat.remote_bda, remoteAddress_.size());
                     remoteAddressValid_ = true;
+                    activePeerName_.fill('\0');
+                    if (rememberedPeerValid_ && rememberedPeerAddress_ == remoteAddress_) {
+                        activePeerName_ = rememberedPeerName_;
+                    }
                     markChangedLocked();
                     connectionChanged = true;
                     break;
@@ -1070,6 +1379,8 @@ void ClassicBtService::handleA2dpEvent(const esp_a2d_cb_event_t event, esp_a2d_c
                      static_cast<unsigned>(param->conn_stat.disc_rsn));
 #endif
             if (connectionChanged && param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
+                rememberPeer(param->conn_stat.remote_bda, nullptr, 0);
+                requestRemoteName();
                 requestMetadata();
                 if constexpr (kEnableAvrcPlayStatusQuery) {
                     requestPlayStatus();
@@ -1236,6 +1547,9 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
             if (avrcConnected_) {
                 std::memcpy(remoteAddress_.data(), param->conn_stat.remote_bda, remoteAddress_.size());
                 remoteAddressValid_ = true;
+                if (rememberedPeerValid_ && rememberedPeerAddress_ == remoteAddress_) {
+                    activePeerName_ = rememberedPeerName_;
+                }
                 if (!a2dpConnected_) {
                     playbackState_ = bt_protocol::BtPlaybackState::Stopped;
                 }
@@ -1255,6 +1569,8 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
                      formatBdAddr(param->conn_stat.remote_bda, addressBuffer, sizeof(addressBuffer)));
 
             if (param->conn_stat.connected) {
+                rememberPeer(param->conn_stat.remote_bda, nullptr, 0);
+                requestRemoteName();
                 const std::uint8_t label = nextTransactionLabel();
                 const esp_err_t err = esp_avrc_ct_send_get_rn_capabilities_cmd(label);
                 if (err != ESP_OK) {
@@ -1398,6 +1714,8 @@ void ClassicBtService::applyPendingMode() {
     }
     if (applied && requestedMode == bt_protocol::BtMode::Idle) {
         requestDisconnectForIdle();
+    } else if (applied && requestedMode == bt_protocol::BtMode::Ready) {
+        requestReconnectToRememberedPeer();
     }
 
     portENTER_CRITICAL(&lock_);
@@ -1532,9 +1850,11 @@ void ClassicBtService::clearConnectionStateLocked() {
     audioStreaming_ = false;
     avrcConnected_ = false;
     disconnectRequested_ = false;
+    remoteNameRequestPending_ = false;
     sampleRateHz_ = 0;
     remoteAddress_.fill(0);
     remoteAddressValid_ = false;
+    activePeerName_.fill('\0');
     clearPlaybackDetailsLocked();
 }
 
