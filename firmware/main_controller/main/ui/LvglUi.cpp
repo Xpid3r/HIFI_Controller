@@ -45,10 +45,10 @@ constexpr int kMainSourceRowTop = 146;
 constexpr int kMainSourceSwitchWidth = 58;
 constexpr int kMainSourceSwitchHeight = 30;
 constexpr int kMainSourceLabelGap = 12;
-constexpr int kMainDeviceNameTop = 18;
+constexpr int kMainDeviceNameTop = 2;
 constexpr int kMainDeviceNameHeight = 18;
 constexpr int kMainDeviceNameGap = 8;
-constexpr int kMainMetadataBottomInset = 12;
+constexpr int kMainMetadataBottomInset = 2;
 constexpr int kSettingsPagePadding = 8;
 constexpr int kSettingsBackButtonWidth = 92;
 constexpr int kSettingsBackButtonHeight = 34;
@@ -1193,8 +1193,8 @@ bool LvglUi::createWidgets() {
     const int mainSideButtonTop = kMainCenterSliderTop - ((kMainSideButtonHeight - kMainSliderHeight) / 2) - 2;
     const int mainMuteButtonLeft = mainSliderLeft - kMainSideButtonGap - kMainSideButtonWidth;
     const int mainEqButtonLeft = mainSliderLeft + kMainCenterSliderWidth + kMainSideButtonGap;
-    const int mainDeviceNameWidth =
-        screenWidth - ((kScreenMargin * 2) + kMainTopButtonSize + kMainDeviceNameGap);
+    const int mainTopReservedWidth = kMainTopButtonSize + kMainDeviceNameGap;
+    const int mainDeviceNameWidth = screenWidth - ((kScreenMargin * 2) + (mainTopReservedWidth * 2));
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
 
     lv_theme_default_init(
@@ -1227,7 +1227,7 @@ bool LvglUi::createWidgets() {
 
     mainDeviceNameClip_ = lv_obj_create(mainPanel_);
     lv_obj_set_size(mainDeviceNameClip_, mainDeviceNameWidth, kMainDeviceNameHeight);
-    lv_obj_align(mainDeviceNameClip_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainDeviceNameTop);
+    lv_obj_align(mainDeviceNameClip_, LV_ALIGN_TOP_MID, 0, kMainDeviceNameTop);
     lv_obj_set_style_bg_opa(mainDeviceNameClip_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(mainDeviceNameClip_, 0, 0);
     lv_obj_set_style_radius(mainDeviceNameClip_, 0, 0);
@@ -1238,9 +1238,9 @@ bool LvglUi::createWidgets() {
 
     mainDeviceNameLabel_ = lv_label_create(mainDeviceNameClip_);
     lv_obj_set_width(mainDeviceNameLabel_, mainDeviceNameWidth);
-    lv_obj_align(mainDeviceNameLabel_, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(mainDeviceNameLabel_, LV_ALIGN_CENTER, 0, 0);
     lv_label_set_long_mode(mainDeviceNameLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_align(mainDeviceNameLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_align(mainDeviceNameLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(mainDeviceNameLabel_, lv_color_hex(0xB7C8D9), 0);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainDeviceNameLabel_, &lv_font_montserrat_12, 0);
@@ -1356,9 +1356,9 @@ bool LvglUi::createWidgets() {
 
     mainMetadataLabel_ = lv_label_create(mainMetadataClip_);
     lv_obj_set_width(mainMetadataLabel_, mainMetadataWidth);
-    lv_obj_align(mainMetadataLabel_, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(mainMetadataLabel_, LV_ALIGN_CENTER, 0, 0);
     lv_label_set_long_mode(mainMetadataLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_align(mainMetadataLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_align(mainMetadataLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(mainMetadataLabel_, lv_color_hex(0xD2DDE8), 0);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainMetadataLabel_, &lv_font_montserrat_12, 0);
