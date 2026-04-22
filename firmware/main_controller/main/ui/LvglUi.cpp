@@ -48,6 +48,9 @@ constexpr int kMainSourceLabelGap = 12;
 constexpr int kMainDeviceNameTop = 2;
 constexpr int kMainDeviceNameHeight = 18;
 constexpr int kMainDeviceNameGap = 8;
+constexpr int kMainMetadataHeight = 20;
+constexpr int kMainProgressHeight = 10;
+constexpr int kMainProgressBottomGap = 6;
 constexpr int kMainMetadataBottomInset = 2;
 constexpr int kSettingsPagePadding = 8;
 constexpr int kSettingsBackButtonWidth = 92;
@@ -308,8 +311,12 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.bluetooth.reportedState == right.bluetooth.reportedState &&
            left.bluetooth.playbackState == right.bluetooth.playbackState &&
            left.bluetooth.sampleRateHz == right.bluetooth.sampleRateHz &&
+           left.bluetooth.trackPositionMs == right.bluetooth.trackPositionMs &&
+           left.bluetooth.trackLengthMs == right.bluetooth.trackLengthMs &&
            left.bluetooth.title == right.bluetooth.title && left.bluetooth.artist == right.bluetooth.artist &&
            left.bluetooth.deviceName == right.bluetooth.deviceName &&
+           left.bluetooth.trackPositionKnown == right.bluetooth.trackPositionKnown &&
+           left.bluetooth.trackLengthKnown == right.bluetooth.trackLengthKnown &&
            left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
            left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
            temperatureReadingEquals(left.temperatures.sensors[0], right.temperatures.sensors[0]) &&
@@ -591,6 +598,7 @@ uint32_t LvglUi::process() {
 
     uint32_t nextDelayMs = lv_timer_handler();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    refreshBtProgressBar(lastState_, nowMs);
     updateEqNavigationCueAnimation();
     updatePairingFlow(nowMs);
     updateCalibrationFlow();
@@ -1196,6 +1204,7 @@ bool LvglUi::createWidgets() {
     const int mainTopReservedWidth = kMainTopButtonSize + kMainDeviceNameGap;
     const int mainDeviceNameWidth = screenWidth - ((kScreenMargin * 2) + (mainTopReservedWidth * 2));
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
+    const int mainProgressWidth = screenWidth - ((kScreenMargin + 8) * 2);
 
     lv_theme_default_init(
         lvDisplay_, lv_color_hex(0xDF8F22), lv_color_hex(0x3AA7D8), true, LV_FONT_DEFAULT);
@@ -1343,8 +1352,26 @@ bool LvglUi::createWidgets() {
 #endif
     lv_obj_align_to(mainSourceLineLabel_, mainSourceSwitch_, LV_ALIGN_OUT_RIGHT_MID, kMainSourceLabelGap, 0);
 
+    mainProgressBar_ = lv_bar_create(mainPanel_);
+    lv_obj_set_size(mainProgressBar_, mainProgressWidth, kMainProgressHeight);
+    lv_obj_align(mainProgressBar_,
+                 LV_ALIGN_BOTTOM_MID,
+                 0,
+                 -(kMainMetadataBottomInset + kMainMetadataHeight + kMainProgressBottomGap));
+    lv_bar_set_range(mainProgressBar_, 0, 100);
+    lv_obj_set_style_radius(mainProgressBar_, kMainProgressHeight / 2, 0);
+    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x1E2A35), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(mainProgressBar_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(mainProgressBar_, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0xD8891A), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(mainProgressBar_, lv_color_hex(0xE8C565), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainProgressBar_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+
     mainMetadataClip_ = lv_obj_create(mainPanel_);
-    lv_obj_set_size(mainMetadataClip_, mainMetadataWidth, 20);
+    lv_obj_set_size(mainMetadataClip_, mainMetadataWidth, kMainMetadataHeight);
     lv_obj_align(mainMetadataClip_, LV_ALIGN_BOTTOM_MID, 0, -kMainMetadataBottomInset);
     lv_obj_set_style_bg_opa(mainMetadataClip_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(mainMetadataClip_, 0, 0);
@@ -2592,6 +2619,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
 
     char metadataText[96] = {};
     char peerText[48] = {};
+    char progressText[48] = {};
     char primaryText[512] = {};
     char secondaryText[320] = {};
     char faultText[32] = {};
@@ -2627,6 +2655,16 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
         std::snprintf(peerText, sizeof(peerText), "--");
     }
 
+    if (state.bluetooth.trackPositionKnown && state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U) {
+        std::snprintf(progressText,
+                      sizeof(progressText),
+                      "%lu/%lu ms",
+                      static_cast<unsigned long>(state.bluetooth.trackPositionMs),
+                      static_cast<unsigned long>(state.bluetooth.trackLengthMs));
+    } else {
+        std::snprintf(progressText, sizeof(progressText), "--");
+    }
+
     if (!state.faults.any()) {
         std::snprintf(faultText, sizeof(faultText), "%s", "none");
     } else if (state.faults.has(FaultFlag::Overtemperature)) {
@@ -2647,6 +2685,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   "Temps: %s / %s / %s C  fan=%s\n"
                   "Bluetooth: %s  st=%s  req=%s\n"
                   "Playback: %s  sr=%u Hz  peer=%s\n"
+                  "Progress: %s\n"
                   "Metadata: %s",
                   toString(state.powerState),
                   toString(state.mute.state),
@@ -2668,6 +2707,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   bt_protocol::toString(state.bluetooth.playbackState),
                   static_cast<unsigned>(state.bluetooth.sampleRateHz),
                   peerText,
+                  progressText,
                   metadataText);
     setLabelTextIfChanged(settingsDiagnosticsPrimaryLabel_, primaryText);
 
@@ -2759,6 +2799,53 @@ float LvglUi::sliderValueToVolumeDb(const int sliderValue) const {
     return config::kVolumeMinDb + (static_cast<float>(clampedValue) * kMainNudgeStepDb);
 }
 
+uint32_t LvglUi::estimatedBtTrackPositionMs(const AppState& state, const uint32_t nowMs) const {
+    if (!state.bluetooth.trackPositionKnown) {
+        return 0U;
+    }
+
+    uint32_t positionMs = state.bluetooth.trackPositionMs;
+    if (state.bluetooth.trackLengthKnown) {
+        positionMs = std::min(positionMs, state.bluetooth.trackLengthMs);
+    }
+
+    if (state.bluetooth.playbackState == bt_protocol::BtPlaybackState::Playing &&
+        state.bluetooth.progressUpdatedAtMs > 0U && nowMs > state.bluetooth.progressUpdatedAtMs) {
+        positionMs += (nowMs - state.bluetooth.progressUpdatedAtMs);
+    }
+
+    if (state.bluetooth.trackLengthKnown) {
+        positionMs = std::min(positionMs, state.bluetooth.trackLengthMs);
+    }
+    return positionMs;
+}
+
+void LvglUi::refreshBtProgressBar(const AppState& state, const uint32_t nowMs) {
+    if (mainProgressBar_ == nullptr) {
+        return;
+    }
+
+    const bool showProgressBar =
+        state.selectedSource == AudioSource::Bluetooth && state.relay.btPowerEnabled &&
+        state.bluetooth.linkOnline && bt_protocol::isConnectedState(state.bluetooth.reportedState) &&
+        state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U;
+    if (!showProgressBar) {
+        lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    lv_obj_clear_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+
+    const std::uint32_t trackLengthMs = std::max<std::uint32_t>(state.bluetooth.trackLengthMs, 1U);
+    const int maxProgressValue = static_cast<int>(std::min<std::uint32_t>(trackLengthMs, 0x7FFFFFFFU));
+    lv_bar_set_range(mainProgressBar_, 0, maxProgressValue);
+
+    const std::uint32_t positionMs =
+        state.bluetooth.trackPositionKnown ? estimatedBtTrackPositionMs(state, nowMs) : 0U;
+    const int progressValue = static_cast<int>(std::min<std::uint32_t>(positionMs, trackLengthMs));
+    lv_bar_set_value(mainProgressBar_, progressValue, LV_ANIM_OFF);
+}
+
 int LvglUi::eqGainDbToSliderValue(const float gainDb) const {
     const float clampedGainDb = std::clamp(gainDb, config::kEqBandMinDb, config::kEqBandMaxDb);
     return static_cast<int>(std::lround(clampedGainDb * 10.0f));
@@ -2841,6 +2928,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
             lv_obj_add_flag(mainMetadataClip_, LV_OBJ_FLAG_HIDDEN);
         }
     }
+
+    refreshBtProgressBar(state, static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS));
 
     refreshEqLabels(state);
     if (activeView_ == View::Settings) {

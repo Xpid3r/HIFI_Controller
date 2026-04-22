@@ -9,7 +9,7 @@ namespace bt_protocol {
 
 constexpr std::uint8_t kMagic0 = 'B';
 constexpr std::uint8_t kMagic1 = 'T';
-constexpr std::uint16_t kProtocolVersion = 5;
+constexpr std::uint16_t kProtocolVersion = 6;
 constexpr std::size_t kMaxPayloadBytes = 64;
 constexpr std::size_t kMetadataTitleBytes = 24;
 constexpr std::size_t kMetadataArtistBytes = 24;
@@ -60,6 +60,7 @@ enum class MessageType : std::uint8_t {
     Status,
     Metadata,
     PeerInfo,
+    Progress,
     MediaControl,
     Fault,
 };
@@ -72,6 +73,12 @@ enum class StatusFlags : std::uint8_t {
     Faulted = 1U << 3,
 };
 
+enum class ProgressFlags : std::uint8_t {
+    None = 0,
+    PositionKnown = 1U << 0,
+    LengthKnown = 1U << 1,
+};
+
 constexpr StatusFlags operator|(const StatusFlags left, const StatusFlags right) {
     return static_cast<StatusFlags>(static_cast<std::uint8_t>(left) | static_cast<std::uint8_t>(right));
 }
@@ -81,6 +88,18 @@ constexpr std::uint8_t toMask(const StatusFlags flag) {
 }
 
 constexpr bool hasFlag(const std::uint8_t flags, const StatusFlags flag) {
+    return (flags & toMask(flag)) != 0U;
+}
+
+constexpr ProgressFlags operator|(const ProgressFlags left, const ProgressFlags right) {
+    return static_cast<ProgressFlags>(static_cast<std::uint8_t>(left) | static_cast<std::uint8_t>(right));
+}
+
+constexpr std::uint8_t toMask(const ProgressFlags flag) {
+    return static_cast<std::uint8_t>(flag);
+}
+
+constexpr bool hasFlag(const std::uint8_t flags, const ProgressFlags flag) {
     return (flags & toMask(flag)) != 0U;
 }
 
@@ -137,6 +156,14 @@ struct __attribute__((packed)) PeerInfoPayload {
     char name[kPeerNameBytes] {};
 };
 
+struct __attribute__((packed)) ProgressPayload {
+    std::uint8_t flags {0};
+    std::uint8_t reserved0 {0};
+    std::uint16_t reserved1 {0};
+    std::uint32_t positionMs {0};
+    std::uint32_t lengthMs {0};
+};
+
 struct __attribute__((packed)) MediaControlPayload {
     BtMediaCommand command {BtMediaCommand::Play};
     std::uint8_t reserved0 {0};
@@ -161,6 +188,7 @@ static_assert(sizeof(StatusPayload) == 8, "Unexpected status payload size");
 static_assert(sizeof(SetModePayload) == 4, "Unexpected mode payload size");
 static_assert(sizeof(MetadataPayload) == 52, "Unexpected metadata payload size");
 static_assert(sizeof(PeerInfoPayload) == 36, "Unexpected peer info payload size");
+static_assert(sizeof(ProgressPayload) == 12, "Unexpected progress payload size");
 static_assert(sizeof(MediaControlPayload) == 4, "Unexpected media control payload size");
 
 constexpr std::size_t encodedPacketSize(const std::size_t payloadBytes) {

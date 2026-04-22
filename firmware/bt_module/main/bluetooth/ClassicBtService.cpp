@@ -36,6 +36,10 @@ constexpr std::uint32_t kPcmDeglitchBurstMagnitudePermille = 180U;
 constexpr std::uint32_t kPcmDeglitchBurstDeltaPermille = 90U;
 constexpr std::uint32_t kPcmDeglitchBurstEnvelopeRatio = 2U;
 constexpr bool kEnableAvrcPlayStatusQuery = true;
+constexpr std::uint32_t kAvrcUnknownPositionMs = 0xFFFFFFFFU;
+constexpr std::uint32_t kPlayStatusPollIntervalMs = 1000U;
+constexpr std::uint32_t kPlayStatusRequestTimeoutMs = 1500U;
+constexpr std::uint32_t kPlayPositionNotificationIntervalSeconds = 1U;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
 constexpr bool kSupportsAvrcPlayStatusQuery = true;
 constexpr std::uint8_t kSbcFreq16k = ESP_A2D_SBC_CIE_SF_16K;
@@ -200,6 +204,14 @@ bool copyMetadataText(const std::uint8_t* source, const int sourceLength, std::a
 
     *destination = nextValue;
     return true;
+}
+
+bool positionIsKnown(const std::uint32_t positionMs) {
+    return positionMs != kAvrcUnknownPositionMs;
+}
+
+bool trackLengthIsKnown(const std::uint32_t lengthMs) {
+    return lengthMs != 0U && lengthMs != kAvrcUnknownPositionMs;
 }
 
 std::size_t boundedStringLength(const char* const text, const std::size_t maxBytes) {
@@ -456,6 +468,8 @@ bool ClassicBtService::init() {
         requestedMode_ = bt_protocol::BtMode::Idle;
         playbackState_ = bt_protocol::BtPlaybackState::Unknown;
         sampleRateHz_ = 0;
+        trackPositionMs_ = 0;
+        trackLengthMs_ = 0;
         remoteAddress_.fill(0);
         remoteAddressValid_ = false;
         remoteNameRequestPending_ = false;
@@ -465,7 +479,12 @@ bool ClassicBtService::init() {
         rememberedPeerAddress_.fill(0);
         rememberedPeerName_.fill('\0');
         rememberedPeerValid_ = false;
+        trackPositionKnown_ = false;
+        trackLengthKnown_ = false;
+        playStatusRequestPending_ = false;
         changeRevision_ = 0;
+        lastPlayStatusRequestMs_ = 0;
+        lastPlayStatusUpdateMs_ = 0;
         avrcTransactionLabel_ = 0;
         resetPcmPipelineLocked();
         portEXIT_CRITICAL(&lock_);
@@ -487,6 +506,8 @@ bool ClassicBtService::init() {
 
 void ClassicBtService::poll() {
     applyPendingMode();
+    const std::uint32_t nowMs = esp_log_timestamp();
+    servicePlayStatusPolling(nowMs);
 }
 
 void ClassicBtService::setRequestedMode(const bt_protocol::BtMode mode) {
@@ -522,6 +543,39 @@ bool ClassicBtService::sendMediaCommand(const bt_protocol::BtMediaCommand comman
 
     ESP_LOGI(TAG, "AVRCP passthrough -> %s", bt_protocol::toString(command));
     return true;
+}
+
+void ClassicBtService::servicePlayStatusPolling(const std::uint32_t nowMs) {
+    bool shouldPoll = false;
+    std::uint32_t lastRequestMs = 0;
+    bool requestPending = false;
+    bt_protocol::BtPlaybackState playbackState = bt_protocol::BtPlaybackState::Unknown;
+
+    portENTER_CRITICAL(&lock_);
+    shouldPoll = initialized_ && stackReady_ && !faulted_ && avrcConnected_ && a2dpConnected_;
+    lastRequestMs = lastPlayStatusRequestMs_;
+    requestPending = playStatusRequestPending_;
+    playbackState = playbackState_;
+    if (requestPending && (nowMs - lastPlayStatusRequestMs_) >= kPlayStatusRequestTimeoutMs) {
+        playStatusRequestPending_ = false;
+        requestPending = false;
+    }
+    portEXIT_CRITICAL(&lock_);
+
+    if (!shouldPoll) {
+        return;
+    }
+
+    const bool playing = playbackState == bt_protocol::BtPlaybackState::Playing;
+    if (!playing) {
+        return;
+    }
+
+    if (requestPending || (nowMs - lastRequestMs) < kPlayStatusPollIntervalMs) {
+        return;
+    }
+
+    requestPlayStatus();
 }
 
 bt_protocol::BtState ClassicBtService::reportedState(const bt_protocol::BtMode requestedMode) const {
@@ -597,6 +651,24 @@ void ClassicBtService::fillPeerInfoPayload(bt_protocol::PeerInfoPayload* payload
     if (a2dpConnected_) {
         payload->nameLength = static_cast<std::uint8_t>(std::strlen(activePeerName_.data()));
         std::memcpy(payload->name, activePeerName_.data(), bt_protocol::kPeerNameBytes);
+    }
+    portEXIT_CRITICAL(&lock_);
+}
+
+void ClassicBtService::fillProgressPayload(bt_protocol::ProgressPayload* payload) const {
+    if (payload == nullptr) {
+        return;
+    }
+
+    portENTER_CRITICAL(&lock_);
+    *payload = bt_protocol::ProgressPayload {};
+    if (trackPositionKnown_) {
+        payload->flags |= bt_protocol::toMask(bt_protocol::ProgressFlags::PositionKnown);
+        payload->positionMs = trackPositionMs_;
+    }
+    if (trackLengthKnown_) {
+        payload->flags |= bt_protocol::toMask(bt_protocol::ProgressFlags::LengthKnown);
+        payload->lengthMs = trackLengthMs_;
     }
     portEXIT_CRITICAL(&lock_);
 }
@@ -1607,6 +1679,10 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
                 registerNotification(ESP_AVRC_RN_TRACK_CHANGE);
             }
             if (esp_avrc_rn_evt_bit_mask_operation(
+                    ESP_AVRC_BIT_MASK_OP_TEST, &events, ESP_AVRC_RN_PLAY_POS_CHANGED)) {
+                registerNotification(ESP_AVRC_RN_PLAY_POS_CHANGED);
+            }
+            if (esp_avrc_rn_evt_bit_mask_operation(
                     ESP_AVRC_BIT_MASK_OP_TEST, &events, ESP_AVRC_RN_NOW_PLAYING_CHANGE)) {
                 registerNotification(ESP_AVRC_RN_NOW_PLAYING_CHANGE);
             }
@@ -1616,13 +1692,18 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
         case ESP_AVRC_CT_CHANGE_NOTIFY_EVT:
             ESP_LOGI(TAG, "AVRCP notify -> %u", static_cast<unsigned>(param->change_ntf.event_id));
             switch (param->change_ntf.event_id) {
-                case ESP_AVRC_RN_PLAY_STATUS_CHANGE:
+                case ESP_AVRC_RN_PLAY_STATUS_CHANGE: {
+                    const bt_protocol::BtPlaybackState nextPlaybackState =
+                        playbackStateFromEsp(param->change_ntf.event_parameter.playback);
                     portENTER_CRITICAL(&lock_);
-                    playbackState_ = playbackStateFromEsp(param->change_ntf.event_parameter.playback);
-                    markChangedLocked();
+                    if (playbackState_ != nextPlaybackState) {
+                        playbackState_ = nextPlaybackState;
+                        markChangedLocked();
+                    }
                     portEXIT_CRITICAL(&lock_);
                     registerNotification(ESP_AVRC_RN_PLAY_STATUS_CHANGE);
                     break;
+                }
 
                 case ESP_AVRC_RN_TRACK_CHANGE:
                 case ESP_AVRC_RN_NOW_PLAYING_CHANGE:
@@ -1633,6 +1714,23 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
                     registerNotification(static_cast<std::uint8_t>(param->change_ntf.event_id));
                     break;
 
+                case ESP_AVRC_RN_PLAY_POS_CHANGED: {
+                    const std::uint32_t playPositionMs = param->change_ntf.event_parameter.play_pos;
+                    portENTER_CRITICAL(&lock_);
+                    if (positionIsKnown(playPositionMs)) {
+                        const std::uint32_t clampedPositionMs =
+                            trackLengthKnown_ ? std::min(playPositionMs, trackLengthMs_) : playPositionMs;
+                        if (!trackPositionKnown_ || trackPositionMs_ != clampedPositionMs) {
+                            trackPositionMs_ = clampedPositionMs;
+                            trackPositionKnown_ = true;
+                            markChangedLocked();
+                        }
+                    }
+                    portEXIT_CRITICAL(&lock_);
+                    registerNotification(ESP_AVRC_RN_PLAY_POS_CHANGED);
+                    break;
+                }
+
                 default:
                     break;
             }
@@ -1641,13 +1739,44 @@ void ClassicBtService::handleAvrcEvent(const esp_avrc_ct_cb_event_t event, esp_a
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
         case ESP_AVRC_CT_PLAY_STATUS_RSP_EVT:
             if constexpr (kEnableAvrcPlayStatusQuery) {
+                const std::uint32_t nowMs = esp_log_timestamp();
+                const bt_protocol::BtPlaybackState nextPlaybackState =
+                    playbackStateFromEsp(param->play_status_rsp.play_status);
+                const bool nextTrackPositionKnown = positionIsKnown(param->play_status_rsp.song_position);
+                const bool nextTrackLengthKnown = trackLengthIsKnown(param->play_status_rsp.song_length);
+                const std::uint32_t nextTrackLengthMs = nextTrackLengthKnown ? param->play_status_rsp.song_length : 0U;
+                const std::uint32_t nextTrackPositionMs =
+                    nextTrackPositionKnown
+                        ? std::min(param->play_status_rsp.song_position,
+                                   nextTrackLengthKnown ? nextTrackLengthMs : param->play_status_rsp.song_position)
+                        : 0U;
                 portENTER_CRITICAL(&lock_);
-                playbackState_ = playbackStateFromEsp(param->play_status_rsp.play_status);
-                markChangedLocked();
+                bool changed = false;
+                playStatusRequestPending_ = false;
+                lastPlayStatusUpdateMs_ = nowMs;
+                if (playbackState_ != nextPlaybackState) {
+                    playbackState_ = nextPlaybackState;
+                    changed = true;
+                }
+                if (trackPositionKnown_ != nextTrackPositionKnown ||
+                    (nextTrackPositionKnown && trackPositionMs_ != nextTrackPositionMs)) {
+                    trackPositionKnown_ = nextTrackPositionKnown;
+                    trackPositionMs_ = nextTrackPositionMs;
+                    changed = true;
+                }
+                if (trackLengthKnown_ != nextTrackLengthKnown ||
+                    (nextTrackLengthKnown && trackLengthMs_ != nextTrackLengthMs)) {
+                    trackLengthKnown_ = nextTrackLengthKnown;
+                    trackLengthMs_ = nextTrackLengthMs;
+                    changed = true;
+                }
+                if (changed) {
+                    markChangedLocked();
+                }
                 portEXIT_CRITICAL(&lock_);
                 ESP_LOGI(TAG,
                          "AVRCP play status -> %s pos=%lu len=%lu",
-                         bt_protocol::toString(playbackStateFromEsp(param->play_status_rsp.play_status)),
+                         bt_protocol::toString(nextPlaybackState),
                          static_cast<unsigned long>(param->play_status_rsp.song_position),
                          static_cast<unsigned long>(param->play_status_rsp.song_length));
             }
@@ -1803,7 +1932,13 @@ void ClassicBtService::requestPlayStatus() {
     const esp_err_t err = esp_avrc_ct_send_get_play_status_cmd(nextTransactionLabel());
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to request AVRCP play status: %s", esp_err_to_name(err));
+        return;
     }
+
+    portENTER_CRITICAL(&lock_);
+    playStatusRequestPending_ = true;
+    lastPlayStatusRequestMs_ = esp_log_timestamp();
+    portEXIT_CRITICAL(&lock_);
 #endif
 }
 
@@ -1815,7 +1950,9 @@ void ClassicBtService::registerNotification(const std::uint8_t eventId) {
         return;
     }
 
-    const esp_err_t err = esp_avrc_ct_send_register_notification_cmd(nextTransactionLabel(), eventId, 0);
+    const std::uint32_t eventParameter =
+        eventId == ESP_AVRC_RN_PLAY_POS_CHANGED ? kPlayPositionNotificationIntervalSeconds : 0U;
+    const esp_err_t err = esp_avrc_ct_send_register_notification_cmd(nextTransactionLabel(), eventId, eventParameter);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to register AVRCP notification %u: %s", static_cast<unsigned>(eventId), esp_err_to_name(err));
     }
@@ -1860,6 +1997,13 @@ void ClassicBtService::clearConnectionStateLocked() {
 
 void ClassicBtService::clearPlaybackDetailsLocked() {
     playbackState_ = bt_protocol::BtPlaybackState::Unknown;
+    trackPositionMs_ = 0;
+    trackLengthMs_ = 0;
+    trackPositionKnown_ = false;
+    trackLengthKnown_ = false;
+    playStatusRequestPending_ = false;
+    lastPlayStatusRequestMs_ = 0;
+    lastPlayStatusUpdateMs_ = 0;
     title_.fill('\0');
     artist_.fill('\0');
 }

@@ -58,6 +58,7 @@ private:
     void updateStateLabels(const AppState& state);
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
+    void refreshBtProgressBar(const AppState& state, uint32_t nowMs);
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
@@ -88,6 +89,7 @@ private:
     [[nodiscard]] std::array<float, config::kEqBandCount> currentEqGainsForUi() const;
     [[nodiscard]] int volumeDbToSliderValue(float volumeDb) const;
     [[nodiscard]] float sliderValueToVolumeDb(int sliderValue) const;
+    [[nodiscard]] uint32_t estimatedBtTrackPositionMs(const AppState& state, uint32_t nowMs) const;
     [[nodiscard]] int eqGainDbToSliderValue(float gainDb) const;
     [[nodiscard]] float sliderValueToEqGainDb(int sliderValue) const;
     void updateTouchStatusLabel();
@@ -114,6 +116,7 @@ private:
     lv_obj_t* mainArtistLabel_ {nullptr};
     lv_obj_t* mainDeviceNameClip_ {nullptr};
     lv_obj_t* mainDeviceNameLabel_ {nullptr};
+    lv_obj_t* mainProgressBar_ {nullptr};
     lv_obj_t* mainMetadataClip_ {nullptr};
     lv_obj_t* mainMetadataLabel_ {nullptr};
     lv_obj_t* mainVolumeLabel_ {nullptr};

@@ -40,6 +40,8 @@ const char* toString(const MessageType type) {
             return "Metadata";
         case MessageType::PeerInfo:
             return "PeerInfo";
+        case MessageType::Progress:
+            return "Progress";
         case MessageType::MediaControl:
             return "MediaControl";
         case MessageType::Fault:

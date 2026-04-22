@@ -21,9 +21,14 @@ void clearBluetoothPresentation(BluetoothState* const state) {
     }
 
     state->playbackState = bt_protocol::BtPlaybackState::Unknown;
+    state->trackPositionMs = 0;
+    state->trackLengthMs = 0;
+    state->progressUpdatedAtMs = 0;
     state->title.fill('\0');
     state->artist.fill('\0');
     state->deviceName.fill('\0');
+    state->trackPositionKnown = false;
+    state->trackLengthKnown = false;
 }
 }
 
@@ -860,10 +865,23 @@ void App::handleCommand(const Command& command) {
             bool relayMuteRequired = true;
             const uint16_t btSampleRateHz = command.btSampleRateHz;
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                const bool progressChanged = state_.bluetooth.trackPositionMs != command.btTrackPositionMs ||
+                                             state_.bluetooth.trackLengthMs != command.btTrackLengthMs ||
+                                             state_.bluetooth.trackPositionKnown != command.btTrackPositionKnown ||
+                                             state_.bluetooth.trackLengthKnown != command.btTrackLengthKnown;
                 state_.bluetooth.linkOnline = command.linkOnline;
                 state_.bluetooth.reportedState = command.btState;
                 state_.bluetooth.playbackState = command.btPlaybackState;
                 state_.bluetooth.sampleRateHz = btSampleRateHz;
+                state_.bluetooth.trackPositionMs = command.btTrackPositionMs;
+                state_.bluetooth.trackLengthMs = command.btTrackLengthMs;
+                state_.bluetooth.trackPositionKnown = command.btTrackPositionKnown;
+                state_.bluetooth.trackLengthKnown = command.btTrackLengthKnown;
+                if (!(command.btTrackPositionKnown || command.btTrackLengthKnown)) {
+                    state_.bluetooth.progressUpdatedAtMs = 0U;
+                } else if (progressChanged) {
+                    state_.bluetooth.progressUpdatedAtMs = esp_log_timestamp();
+                }
                 state_.bluetooth.title = command.btTitle;
                 state_.bluetooth.artist = command.btArtist;
                 state_.bluetooth.deviceName = command.btPeerName;

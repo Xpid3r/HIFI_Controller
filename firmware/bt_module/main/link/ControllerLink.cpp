@@ -87,6 +87,7 @@ void ControllerLink::poll() {
             lastStatusTxTick_ = nowTicks;
             (void)sendMetadata();
             (void)sendPeerInfo();
+            (void)sendProgress();
         }
     }
 
@@ -99,6 +100,7 @@ void ControllerLink::poll() {
         (void)sendStatus();
         (void)sendMetadata();
         (void)sendPeerInfo();
+        (void)sendProgress();
     }
 
     if ((nowTicks - lastHeartbeatTxTick_) >= kHeartbeatIntervalTicks) {
@@ -205,6 +207,7 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
             (void)sendStatus();
             (void)sendMetadata();
             (void)sendPeerInfo();
+            (void)sendProgress();
             break;
         }
 
@@ -244,6 +247,7 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
                 (void)sendStatus();
                 (void)sendMetadata();
                 (void)sendPeerInfo();
+                (void)sendProgress();
             }
             break;
         }
@@ -266,6 +270,7 @@ void ControllerLink::handlePacket(const bt_protocol::DecodedPacket& packet) {
 
         case bt_protocol::MessageType::Metadata:
         case bt_protocol::MessageType::PeerInfo:
+        case bt_protocol::MessageType::Progress:
         case bt_protocol::MessageType::Fault:
             ESP_LOGI(TAG, "Controller sent %s (not handled yet)", bt_protocol::toString(packet.header.type));
             break;
@@ -347,4 +352,12 @@ bool ControllerLink::sendPeerInfo() {
         payload = stateMachine_->peerInfo();
     }
     return sendPacket(bt_protocol::MessageType::PeerInfo, &payload, sizeof(payload));
+}
+
+bool ControllerLink::sendProgress() {
+    bt_protocol::ProgressPayload payload {};
+    if (stateMachine_ != nullptr) {
+        payload = stateMachine_->progress();
+    }
+    return sendPacket(bt_protocol::MessageType::Progress, &payload, sizeof(payload));
 }

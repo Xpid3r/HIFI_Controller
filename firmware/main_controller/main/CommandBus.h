@@ -38,9 +38,13 @@ struct Command {
     bt_protocol::BtPlaybackState btPlaybackState {bt_protocol::BtPlaybackState::Unknown};
     bt_protocol::BtMediaCommand btMediaCommand {bt_protocol::BtMediaCommand::Play};
     uint16_t btSampleRateHz {0};
+    uint32_t btTrackPositionMs {0};
+    uint32_t btTrackLengthMs {0};
     std::array<char, bt_protocol::kMetadataTitleBytes + 1U> btTitle {};
     std::array<char, bt_protocol::kMetadataArtistBytes + 1U> btArtist {};
     std::array<char, bt_protocol::kPeerNameBytes + 1U> btPeerName {};
+    bool btTrackPositionKnown {false};
+    bool btTrackLengthKnown {false};
     MuteState muteState {MuteState::AutoMuted};
     float volumeDb {0.0f};
     uint8_t eqBandIndex {0};

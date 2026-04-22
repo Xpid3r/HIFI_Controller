@@ -70,6 +70,12 @@ bt_protocol::PeerInfoPayload BtModeStateMachine::peerInfo() const {
     return payload;
 }
 
+bt_protocol::ProgressPayload BtModeStateMachine::progress() const {
+    bt_protocol::ProgressPayload payload {};
+    classicBtService_.fillProgressPayload(&payload);
+    return payload;
+}
+
 bool BtModeStateMachine::refreshReportedState() {
     return setState(classicBtService_.reportedState(requestedMode_));
 }

@@ -25,6 +25,7 @@ private:
     bool sendStatus();
     bool sendMetadata();
     bool sendPeerInfo();
+    bool sendProgress();
 
     BtModeStateMachine* stateMachine_ {nullptr};
     bool transportReady_ {false};

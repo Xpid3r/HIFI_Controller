@@ -97,6 +97,7 @@ void BtLinkManager::setPowered(const bool powered) {
         remoteSampleRateHz_ = 0;
         clearMetadata();
         clearPeerInfo();
+        clearProgress();
         lastRxTick_ = 0;
         lastTxTick_ = 0;
         heartbeatOverdue_ = false;
@@ -111,6 +112,7 @@ void BtLinkManager::setPowered(const bool powered) {
     remoteSampleRateHz_ = 0;
     clearMetadata();
     clearPeerInfo();
+    clearProgress();
     lastRxTick_ = xTaskGetTickCount();
     lastTxTick_ = 0;
     heartbeatOverdue_ = false;
@@ -315,6 +317,16 @@ void BtLinkManager::handlePacket(const bt_protocol::DecodedPacket& packet) {
             break;
         }
 
+        case bt_protocol::MessageType::Progress: {
+            bt_protocol::ProgressPayload payload {};
+            if (!bt_protocol::payloadAs(packet, &payload)) {
+                ESP_LOGW(TAG, "Ignoring malformed BT progress");
+                return;
+            }
+            updateProgress(payload);
+            break;
+        }
+
         case bt_protocol::MessageType::SetMode:
         case bt_protocol::MessageType::MediaControl:
         case bt_protocol::MessageType::Fault:
@@ -391,6 +403,45 @@ void BtLinkManager::clearPeerInfo() {
     remotePeerName_.fill('\0');
 }
 
+void BtLinkManager::updateProgress(const bt_protocol::ProgressPayload& payload) {
+    const bool nextTrackPositionKnown =
+        bt_protocol::hasFlag(payload.flags, bt_protocol::ProgressFlags::PositionKnown);
+    const bool nextTrackLengthKnown = bt_protocol::hasFlag(payload.flags, bt_protocol::ProgressFlags::LengthKnown);
+    const std::uint32_t nextTrackPositionMs = nextTrackPositionKnown ? payload.positionMs : 0U;
+    const std::uint32_t nextTrackLengthMs = nextTrackLengthKnown ? payload.lengthMs : 0U;
+
+    const bool linkChanged = !linkOnline_;
+    linkOnline_ = true;
+
+    const bool progressChanged = remoteTrackPositionKnown_ != nextTrackPositionKnown ||
+                                 remoteTrackLengthKnown_ != nextTrackLengthKnown ||
+                                 remoteTrackPositionMs_ != nextTrackPositionMs ||
+                                 remoteTrackLengthMs_ != nextTrackLengthMs;
+    if (!progressChanged) {
+        if (linkChanged) {
+            ESP_LOGI(TAG, "BT sidecar link -> online");
+            postLinkReport(linkOnline_, remoteState_);
+        }
+        return;
+    }
+
+    remoteTrackPositionKnown_ = nextTrackPositionKnown;
+    remoteTrackLengthKnown_ = nextTrackLengthKnown;
+    remoteTrackPositionMs_ = nextTrackPositionMs;
+    remoteTrackLengthMs_ = nextTrackLengthMs;
+    if (linkChanged) {
+        ESP_LOGI(TAG, "BT sidecar link -> online");
+    }
+    postLinkReport(linkOnline_, remoteState_);
+}
+
+void BtLinkManager::clearProgress() {
+    remoteTrackPositionMs_ = 0;
+    remoteTrackLengthMs_ = 0;
+    remoteTrackPositionKnown_ = false;
+    remoteTrackLengthKnown_ = false;
+}
+
 void BtLinkManager::updateLinkStatus(const bool linkOnline,
                                      const bt_protocol::BtState state,
                                      const std::uint16_t sampleRateHz) {
@@ -406,6 +457,7 @@ void BtLinkManager::updateLinkStatus(const bool linkOnline,
     if (!linkOnline_ || !bt_protocol::isConnectedState(remoteState_)) {
         clearMetadata();
         clearPeerInfo();
+        clearProgress();
     }
 
     if (!linkChanged && !stateChanged && !sampleRateChanged) {
@@ -505,8 +557,12 @@ void BtLinkManager::postLinkReport(const bool linkOnline, const bt_protocol::BtS
     command.btState = state;
     command.btPlaybackState = remotePlaybackState_;
     command.btSampleRateHz = remoteSampleRateHz_;
+    command.btTrackPositionMs = remoteTrackPositionMs_;
+    command.btTrackLengthMs = remoteTrackLengthMs_;
     command.btTitle = remoteTitle_;
     command.btArtist = remoteArtist_;
     command.btPeerName = remotePeerName_;
+    command.btTrackPositionKnown = remoteTrackPositionKnown_;
+    command.btTrackLengthKnown = remoteTrackLengthKnown_;
     (void)commandBus_->post(command, 0);
 }

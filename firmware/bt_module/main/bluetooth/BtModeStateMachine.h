@@ -17,6 +17,7 @@ public:
     [[nodiscard]] std::uint16_t sampleRateHz() const;
     [[nodiscard]] bt_protocol::MetadataPayload metadata() const;
     [[nodiscard]] bt_protocol::PeerInfoPayload peerInfo() const;
+    [[nodiscard]] bt_protocol::ProgressPayload progress() const;
 
 private:
     bool refreshReportedState();

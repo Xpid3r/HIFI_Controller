@@ -27,6 +27,7 @@ public:
     [[nodiscard]] std::uint32_t changeRevision() const;
     void fillMetadataPayload(bt_protocol::MetadataPayload* payload) const;
     void fillPeerInfoPayload(bt_protocol::PeerInfoPayload* payload) const;
+    void fillProgressPayload(bt_protocol::ProgressPayload* payload) const;
 
 private:
     static constexpr std::size_t kPcmWorkSlotCount = 6U;
@@ -63,6 +64,7 @@ private:
     void handleA2dpEvent(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param);
     void handlePcmData(const std::uint8_t* data, std::uint32_t len);
     void handleAvrcEvent(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param);
+    void servicePlayStatusPolling(std::uint32_t nowMs);
     bool loadRememberedPeer();
     void persistRememberedPeer();
     bool populateRememberedPeerFromBondListIfUnset();
@@ -93,6 +95,8 @@ private:
     bt_protocol::BtMode requestedMode_ {bt_protocol::BtMode::Idle};
     bt_protocol::BtPlaybackState playbackState_ {bt_protocol::BtPlaybackState::Unknown};
     std::uint16_t sampleRateHz_ {0};
+    std::uint32_t trackPositionMs_ {0};
+    std::uint32_t trackLengthMs_ {0};
     std::array<std::uint8_t, 6> remoteAddress_ {};
     bool remoteAddressValid_ {false};
     bool remoteNameRequestPending_ {false};
@@ -102,7 +106,12 @@ private:
     std::array<std::uint8_t, 6> rememberedPeerAddress_ {};
     std::array<char, bt_protocol::kPeerNameBytes + 1U> rememberedPeerName_ {};
     bool rememberedPeerValid_ {false};
+    bool trackPositionKnown_ {false};
+    bool trackLengthKnown_ {false};
+    bool playStatusRequestPending_ {false};
     std::uint32_t changeRevision_ {0};
+    std::uint32_t lastPlayStatusRequestMs_ {0};
+    std::uint32_t lastPlayStatusUpdateMs_ {0};
     std::uint8_t avrcTransactionLabel_ {0};
     std::uint32_t pcmCallbackSequence_ {0};
     std::uint32_t pcmLastCallbackMs_ {0};
