@@ -10,9 +10,57 @@
 
 namespace {
 constexpr const char* TAG = "App";
+constexpr uint8_t kFrontPanelNextTrackTapCount = 2;
+constexpr uint8_t kFrontPanelPreviousTrackTapCount = 3;
+constexpr uint8_t kFrontPanelLightsToggleTapCount = 5;
 
 constexpr bt_protocol::BtMode defaultBtModeForSource(const AudioSource source) {
     return source == AudioSource::Bluetooth ? bt_protocol::BtMode::Ready : bt_protocol::BtMode::Idle;
+}
+
+constexpr bt_protocol::BtMediaCommand playPauseCommandFor(const BluetoothState& state) {
+    switch (state.playbackState) {
+        case bt_protocol::BtPlaybackState::Playing:
+        case bt_protocol::BtPlaybackState::SeekingForward:
+        case bt_protocol::BtPlaybackState::SeekingReverse:
+            return bt_protocol::BtMediaCommand::Pause;
+        case bt_protocol::BtPlaybackState::Unknown:
+        case bt_protocol::BtPlaybackState::Stopped:
+        case bt_protocol::BtPlaybackState::Paused:
+        case bt_protocol::BtPlaybackState::Error:
+        default:
+            return bt_protocol::BtMediaCommand::Play;
+    }
+}
+
+constexpr bt_protocol::BtPlaybackState optimisticPlaybackStateFor(const bt_protocol::BtMediaCommand command) {
+    switch (command) {
+        case bt_protocol::BtMediaCommand::Play:
+            return bt_protocol::BtPlaybackState::Playing;
+        case bt_protocol::BtMediaCommand::Pause:
+            return bt_protocol::BtPlaybackState::Paused;
+        case bt_protocol::BtMediaCommand::Next:
+        case bt_protocol::BtMediaCommand::Previous:
+        default:
+            return bt_protocol::BtPlaybackState::Unknown;
+    }
+}
+
+constexpr bool playbackStateMatchesCommand(const bt_protocol::BtPlaybackState state,
+                                           const bt_protocol::BtMediaCommand command) {
+    switch (command) {
+        case bt_protocol::BtMediaCommand::Play:
+            return state == bt_protocol::BtPlaybackState::Playing ||
+                   state == bt_protocol::BtPlaybackState::SeekingForward ||
+                   state == bt_protocol::BtPlaybackState::SeekingReverse;
+        case bt_protocol::BtMediaCommand::Pause:
+            return state == bt_protocol::BtPlaybackState::Paused ||
+                   state == bt_protocol::BtPlaybackState::Stopped;
+        case bt_protocol::BtMediaCommand::Next:
+        case bt_protocol::BtMediaCommand::Previous:
+        default:
+            return true;
+    }
 }
 
 void clearBluetoothPresentation(BluetoothState* const state) {
@@ -21,9 +69,11 @@ void clearBluetoothPresentation(BluetoothState* const state) {
     }
 
     state->playbackState = bt_protocol::BtPlaybackState::Unknown;
+    state->lastMediaCommand = bt_protocol::BtMediaCommand::Play;
     state->trackPositionMs = 0;
     state->trackLengthMs = 0;
     state->progressUpdatedAtMs = 0;
+    state->lastMediaCommandAtMs = 0;
     state->title.fill('\0');
     state->artist.fill('\0');
     state->deviceName.fill('\0');
@@ -305,6 +355,8 @@ void App::pollFrontPanelInputs(const TickType_t nowTicks) {
     if (event != FrontPanelEvent::None) {
         handleFrontPanelEvent(event);
     }
+
+    resolveFrontPanelTapSequence(nowTicks);
 }
 
 void App::updateFrontPanelLed(const TickType_t nowTicks) {
@@ -319,51 +371,101 @@ void App::updateFrontPanelLed(const TickType_t nowTicks) {
     frontPanelLedManager_.update(mode, nowTicks);
 }
 
-void App::resetFrontPanelPressSequenceLocked() {
-    frontPanelLedWindowStartTicks_ = 0;
-    frontPanelLedShortPressCount_ = 0;
+void App::resolveFrontPanelTapSequence(const TickType_t nowTicks) {
+    Command command {};
+    bool shouldDispatch = false;
+    bool shouldSaveSettings = false;
+    PersistentSettings settingsToSave {};
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) != pdTRUE) {
+        return;
+    }
+
+    if (frontPanelTapCount_ == 0 || frontPanelSwitchManager_.powerButtonPressed()) {
+        xSemaphoreGive(stateMutex_);
+        return;
+    }
+
+    const TickType_t settleTicks = std::max<TickType_t>(pdMS_TO_TICKS(config::kFrontPanelMultiTapSettleMs), 1);
+    const bool sequenceReady =
+        frontPanelTapCount_ >= kFrontPanelLightsToggleTapCount ||
+        (nowTicks - frontPanelTapLastReleaseTicks_) >= settleTicks;
+    if (!sequenceReady) {
+        xSemaphoreGive(stateMutex_);
+        return;
+    }
+
+    const uint8_t tapCount = frontPanelTapCount_;
+    resetFrontPanelTapSequenceLocked();
+
+    switch (tapCount) {
+        case 1:
+            command.type = CommandType::BtMediaControl;
+            command.btMediaCommand = playPauseCommandFor(state_.bluetooth);
+            shouldDispatch = true;
+            ESP_LOGI(TAG, "Front-panel single tap -> %s", bt_protocol::toString(command.btMediaCommand));
+            break;
+
+        case kFrontPanelNextTrackTapCount:
+            command.type = CommandType::BtMediaControl;
+            command.btMediaCommand = bt_protocol::BtMediaCommand::Next;
+            shouldDispatch = true;
+            ESP_LOGI(TAG, "Front-panel double tap -> next");
+            break;
+
+        case kFrontPanelPreviousTrackTapCount:
+            command.type = CommandType::BtMediaControl;
+            command.btMediaCommand = bt_protocol::BtMediaCommand::Previous;
+            shouldDispatch = true;
+            ESP_LOGI(TAG, "Front-panel triple tap -> previous");
+            break;
+
+        case 4:
+            ESP_LOGI(TAG, "Front-panel four-tap sequence ignored");
+            break;
+
+        case kFrontPanelLightsToggleTapCount:
+        default:
+            state_.settings.lightsEnabled = !state_.settings.lightsEnabled;
+            settingsToSave = state_.settings;
+            shouldSaveSettings = true;
+            ESP_LOGI(TAG, "Front-panel five tap -> lights %s", state_.settings.lightsEnabled ? "enabled" : "disabled");
+            break;
+    }
+
+    xSemaphoreGive(stateMutex_);
+
+    if (shouldSaveSettings) {
+        markSettingsDirty(settingsToSave);
+    }
+
+    if (shouldDispatch) {
+        handleCommand(command);
+    }
 }
 
-void App::registerFrontPanelShortPressLocked(const TickType_t nowTicks,
-                                             PersistentSettings* const settingsToSave,
-                                             bool* const shouldSave) {
+void App::resetFrontPanelTapSequenceLocked() {
+    frontPanelTapLastReleaseTicks_ = 0;
+    frontPanelTapCount_ = 0;
+}
+
+void App::registerFrontPanelShortPressLocked(const TickType_t nowTicks) {
     if (state_.uiEqScreenActive) {
         state_.uiBackRequestCount += 1U;
-        resetFrontPanelPressSequenceLocked();
+        resetFrontPanelTapSequenceLocked();
         ESP_LOGI(TAG, "Front-panel short press -> EQ back request");
         return;
     }
 
-    const TickType_t windowTicks = pdMS_TO_TICKS(config::kFrontPanelLedToggleWindowMs);
-
-    if (frontPanelLedShortPressCount_ == 0 || (nowTicks - frontPanelLedWindowStartTicks_) > windowTicks) {
-        frontPanelLedWindowStartTicks_ = nowTicks;
-        frontPanelLedShortPressCount_ = 1;
-        return;
+    if (frontPanelTapCount_ < kFrontPanelLightsToggleTapCount) {
+        frontPanelTapCount_ += 1U;
     }
-
-    frontPanelLedShortPressCount_ += 1;
-    if (frontPanelLedShortPressCount_ < 3) {
-        return;
-    }
-
-    state_.settings.lightsEnabled = !state_.settings.lightsEnabled;
-    if (settingsToSave != nullptr) {
-        *settingsToSave = state_.settings;
-    }
-    if (shouldSave != nullptr) {
-        *shouldSave = true;
-    }
-
-    ESP_LOGI(TAG, "Front-panel LED feature %s", state_.settings.lightsEnabled ? "enabled" : "disabled");
-    resetFrontPanelPressSequenceLocked();
+    frontPanelTapLastReleaseTicks_ = nowTicks;
 }
 
 void App::handleFrontPanelEvent(const FrontPanelEvent event) {
     Command command {};
     bool shouldDispatch = false;
-    bool shouldSaveSettings = false;
-    PersistentSettings settingsToSave {};
     const TickType_t nowTicks = xTaskGetTickCount();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) != pdTRUE) {
@@ -380,7 +482,7 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
                 command.type = CommandType::PowerOn;
                 shouldDispatch = true;
                 frontPanelPowerHoldArmedForStandby_ = false;
-                resetFrontPanelPressSequenceLocked();
+                resetFrontPanelTapSequenceLocked();
             }
             break;
 
@@ -391,14 +493,14 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
                 shouldDispatch = true;
                 frontPanelPowerHoldArmedForStandby_ = false;
                 frontPanelPowerLongPressTriggered_ = true;
-                resetFrontPanelPressSequenceLocked();
+                resetFrontPanelTapSequenceLocked();
             }
             break;
 
         case FrontPanelEvent::PowerButtonReleased:
             ESP_LOGI(TAG, "Front-panel event: released");
             if (state_.powerState == PowerState::Run && !frontPanelPowerLongPressTriggered_) {
-                registerFrontPanelShortPressLocked(nowTicks, &settingsToSave, &shouldSaveSettings);
+                registerFrontPanelShortPressLocked(nowTicks);
             }
             frontPanelPowerHoldArmedForStandby_ = false;
             frontPanelPowerLongPressTriggered_ = false;
@@ -408,10 +510,6 @@ void App::handleFrontPanelEvent(const FrontPanelEvent event) {
             break;
     }
     xSemaphoreGive(stateMutex_);
-
-    if (shouldSaveSettings) {
-        markSettingsDirty(settingsToSave);
-    }
 
     if (!shouldDispatch) {
         return;
@@ -808,6 +906,7 @@ void App::handleCommand(const Command& command) {
 
         case CommandType::BtMediaControl: {
             bool canApply = false;
+            const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 canApply = state_.powerState == PowerState::Run && state_.selectedSource == AudioSource::Bluetooth &&
                            state_.relay.btPowerEnabled && state_.bluetooth.linkOnline &&
@@ -823,6 +922,12 @@ void App::handleCommand(const Command& command) {
             if (!btLinkManager_.sendMediaControl(command.btMediaCommand)) {
                 ESP_LOGW(TAG, "Failed to send BT media command %s", bt_protocol::toString(command.btMediaCommand));
                 break;
+            }
+
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.bluetooth.lastMediaCommand = command.btMediaCommand;
+                state_.bluetooth.lastMediaCommandAtMs = nowMs;
+                xSemaphoreGive(stateMutex_);
             }
 
             ESP_LOGI(TAG, "Bluetooth media command -> %s", bt_protocol::toString(command.btMediaCommand));
@@ -864,14 +969,26 @@ void App::handleCommand(const Command& command) {
         case CommandType::BtLinkReport: {
             bool relayMuteRequired = true;
             const uint16_t btSampleRateHz = command.btSampleRateHz;
+            const uint32_t nowMs = esp_log_timestamp();
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                bt_protocol::BtPlaybackState nextPlaybackState = command.btPlaybackState;
+                const bool recentPlayPauseCommand =
+                    (state_.bluetooth.lastMediaCommand == bt_protocol::BtMediaCommand::Play ||
+                     state_.bluetooth.lastMediaCommand == bt_protocol::BtMediaCommand::Pause) &&
+                    state_.bluetooth.lastMediaCommandAtMs > 0U &&
+                    (nowMs - state_.bluetooth.lastMediaCommandAtMs) < config::kBtPlaybackCommandSettleMs;
+                if (recentPlayPauseCommand &&
+                    !playbackStateMatchesCommand(command.btPlaybackState, state_.bluetooth.lastMediaCommand)) {
+                    nextPlaybackState = optimisticPlaybackStateFor(state_.bluetooth.lastMediaCommand);
+                }
+
                 const bool progressChanged = state_.bluetooth.trackPositionMs != command.btTrackPositionMs ||
                                              state_.bluetooth.trackLengthMs != command.btTrackLengthMs ||
                                              state_.bluetooth.trackPositionKnown != command.btTrackPositionKnown ||
                                              state_.bluetooth.trackLengthKnown != command.btTrackLengthKnown;
                 state_.bluetooth.linkOnline = command.linkOnline;
                 state_.bluetooth.reportedState = command.btState;
-                state_.bluetooth.playbackState = command.btPlaybackState;
+                state_.bluetooth.playbackState = nextPlaybackState;
                 state_.bluetooth.sampleRateHz = btSampleRateHz;
                 state_.bluetooth.trackPositionMs = command.btTrackPositionMs;
                 state_.bluetooth.trackLengthMs = command.btTrackLengthMs;
@@ -885,6 +1002,10 @@ void App::handleCommand(const Command& command) {
                 state_.bluetooth.title = command.btTitle;
                 state_.bluetooth.artist = command.btArtist;
                 state_.bluetooth.deviceName = command.btPeerName;
+                if (recentPlayPauseCommand &&
+                    playbackStateMatchesCommand(command.btPlaybackState, state_.bluetooth.lastMediaCommand)) {
+                    state_.bluetooth.lastMediaCommandAtMs = 0U;
+                }
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
@@ -967,7 +1088,7 @@ void App::transitionToRunning() {
     ESP_LOGI(TAG, "Running startup sequence");
     frontPanelPowerHoldArmedForStandby_ = false;
     frontPanelPowerLongPressTriggered_ = false;
-    resetFrontPanelPressSequenceLocked();
+    resetFrontPanelTapSequenceLocked();
 
     audioManager_.setSource(AudioSource::None);
     pendingSource_ = snapshot.settings.preferredSource;
@@ -996,7 +1117,7 @@ void App::transitionToStandby() {
     ESP_LOGI(TAG, "Entering standby");
     frontPanelPowerHoldArmedForStandby_ = false;
     frontPanelPowerLongPressTriggered_ = false;
-    resetFrontPanelPressSequenceLocked();
+    resetFrontPanelTapSequenceLocked();
 
     // Do not force a fresh I2S start just because we are entering standby.
     // Leaving the engine alone here avoids an unnecessary extra line-in
@@ -1178,6 +1299,7 @@ void App::setUiEqScreenActive(const bool active) {
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.uiEqScreenActive = active;
         state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
+        resetFrontPanelTapSequenceLocked();
         xSemaphoreGive(stateMutex_);
     }
 }
@@ -1217,7 +1339,7 @@ void App::enterFault(const FaultFlag flag, const char* reason) {
     ESP_LOGE(TAG, "Entering fault state: %s", reason);
     frontPanelPowerHoldArmedForStandby_ = false;
     frontPanelPowerLongPressTriggered_ = false;
-    resetFrontPanelPressSequenceLocked();
+    resetFrontPanelTapSequenceLocked();
 
     audioManager_.setSource(AudioSource::None);
     audioManager_.stop();

@@ -46,10 +46,11 @@ private:
     void uiTask();
     void btLinkTask();
     void pollFrontPanelInputs(TickType_t nowTicks);
+    void resolveFrontPanelTapSequence(TickType_t nowTicks);
     void updateFrontPanelLed(TickType_t nowTicks);
     void handleFrontPanelEvent(FrontPanelEvent event);
-    void resetFrontPanelPressSequenceLocked();
-    void registerFrontPanelShortPressLocked(TickType_t nowTicks, PersistentSettings* settingsToSave, bool* shouldSave);
+    void resetFrontPanelTapSequenceLocked();
+    void registerFrontPanelShortPressLocked(TickType_t nowTicks);
     [[nodiscard]] FrontPanelLedMode desiredFrontPanelLedModeLocked() const;
 
     void handleCommand(const Command& command);
@@ -100,8 +101,8 @@ private:
     RelaySequenceState relaySequenceState_ {RelaySequenceState::Idle};
     TickType_t relaySequenceDeadlineTicks_ {0};
     AudioSource pendingSource_ {AudioSource::None};
-    TickType_t frontPanelLedWindowStartTicks_ {0};
-    uint8_t frontPanelLedShortPressCount_ {0};
+    TickType_t frontPanelTapLastReleaseTicks_ {0};
+    uint8_t frontPanelTapCount_ {0};
     bool frontPanelPowerHoldArmedForStandby_ {false};
     bool frontPanelPowerLongPressTriggered_ {false};
     uint32_t lastHandledClipEventCount_ {0};

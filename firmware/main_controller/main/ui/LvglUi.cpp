@@ -62,6 +62,8 @@ constexpr int kCalibrationTargetInnerSize = 8;
 constexpr int kPairingCardWidth = 220;
 constexpr int kPairingCardHeight = 188;
 constexpr uint32_t kPairingTimeoutMs = 60000;
+constexpr uint32_t kBtTransportOverlayPlayPauseFeedbackMs = 1600;
+constexpr uint32_t kBtTransportOverlaySkipFeedbackMs = 3200;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr uint32_t kSettingsInactivityTimeoutMs = 60000;
@@ -264,6 +266,51 @@ bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
         case bt_protocol::BtPlaybackState::Error:
         default:
             return bt_protocol::BtMediaCommand::Play;
+    }
+}
+
+const char* transportOverlaySymbolFor(const AppState& state, const uint32_t nowMs) {
+    const uint32_t feedbackDurationMs = [](
+                                            const bt_protocol::BtMediaCommand command) -> uint32_t {
+        switch (command) {
+            case bt_protocol::BtMediaCommand::Next:
+            case bt_protocol::BtMediaCommand::Previous:
+                return kBtTransportOverlaySkipFeedbackMs;
+            case bt_protocol::BtMediaCommand::Play:
+            case bt_protocol::BtMediaCommand::Pause:
+            default:
+                return kBtTransportOverlayPlayPauseFeedbackMs;
+        }
+    }(state.bluetooth.lastMediaCommand);
+
+    if (state.bluetooth.lastMediaCommandAtMs > 0U &&
+        (nowMs - state.bluetooth.lastMediaCommandAtMs) < feedbackDurationMs) {
+        switch (state.bluetooth.lastMediaCommand) {
+            case bt_protocol::BtMediaCommand::Play:
+                return LV_SYMBOL_PLAY;
+            case bt_protocol::BtMediaCommand::Pause:
+                return LV_SYMBOL_PAUSE;
+            case bt_protocol::BtMediaCommand::Next:
+                return LV_SYMBOL_NEXT;
+            case bt_protocol::BtMediaCommand::Previous:
+                return LV_SYMBOL_PREV;
+            default:
+                break;
+        }
+    }
+
+    switch (state.bluetooth.playbackState) {
+        case bt_protocol::BtPlaybackState::Playing:
+        case bt_protocol::BtPlaybackState::SeekingForward:
+        case bt_protocol::BtPlaybackState::SeekingReverse:
+            return LV_SYMBOL_PLAY;
+        case bt_protocol::BtPlaybackState::Stopped:
+        case bt_protocol::BtPlaybackState::Paused:
+            return LV_SYMBOL_PAUSE;
+        case bt_protocol::BtPlaybackState::Unknown:
+        case bt_protocol::BtPlaybackState::Error:
+        default:
+            return nullptr;
     }
 }
 
@@ -599,6 +646,7 @@ uint32_t LvglUi::process() {
     uint32_t nextDelayMs = lv_timer_handler();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     refreshBtProgressBar(lastState_, nowMs);
+    refreshBtTransportOverlay(lastState_, nowMs);
     updateEqNavigationCueAnimation();
     updatePairingFlow(nowMs);
     updateCalibrationFlow();
@@ -1351,16 +1399,27 @@ bool LvglUi::createWidgets() {
     lv_obj_set_size(mainProgressBar_, mainProgressWidth, kMainProgressHeight);
     lv_obj_align(mainProgressBar_, LV_ALIGN_BOTTOM_MID, 0, -kMainMetadataBottomInset);
     lv_bar_set_range(mainProgressBar_, 0, 100);
-    lv_obj_set_style_radius(mainProgressBar_, kMainProgressHeight / 2, 0);
-    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x1E2A35), LV_PART_MAIN);
+    lv_obj_set_style_radius(mainProgressBar_, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(mainProgressBar_, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x12253A), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(mainProgressBar_, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(mainProgressBar_, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0xD8891A), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_color(mainProgressBar_, lv_color_hex(0xE8C565), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x204B73), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(mainProgressBar_, lv_color_hex(0x204B73), LV_PART_INDICATOR);
     lv_obj_set_style_bg_grad_dir(mainProgressBar_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+
+    mainProgressOverlay_ = lv_label_create(mainPanel_);
+    lv_label_set_text_static(mainProgressOverlay_, LV_SYMBOL_PLAY);
+    lv_obj_set_style_text_color(mainProgressOverlay_, lv_color_hex(0xF7FBFF), 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainProgressOverlay_, &lv_font_montserrat_12, 0);
+#endif
+    lv_obj_align_to(mainProgressOverlay_, mainProgressBar_, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_flag(mainProgressOverlay_, LV_OBJ_FLAG_HIDDEN);
+    mainProgressOverlayLabel_ = mainProgressOverlay_;
 
     mainMetadataClip_ = lv_obj_create(mainPanel_);
     lv_obj_set_size(mainMetadataClip_, mainMetadataWidth, kMainMetadataHeight);
@@ -2824,6 +2883,9 @@ void LvglUi::refreshBtProgressBar(const AppState& state, const uint32_t nowMs) {
         state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U;
     if (!showProgressBar) {
         lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+        if (mainProgressOverlay_ != nullptr) {
+            lv_obj_add_flag(mainProgressOverlay_, LV_OBJ_FLAG_HIDDEN);
+        }
         return;
     }
 
@@ -2837,6 +2899,25 @@ void LvglUi::refreshBtProgressBar(const AppState& state, const uint32_t nowMs) {
         state.bluetooth.trackPositionKnown ? estimatedBtTrackPositionMs(state, nowMs) : 0U;
     const int progressValue = static_cast<int>(std::min<std::uint32_t>(positionMs, trackLengthMs));
     lv_bar_set_value(mainProgressBar_, progressValue, LV_ANIM_OFF);
+}
+
+void LvglUi::refreshBtTransportOverlay(const AppState& state, const uint32_t nowMs) {
+    if (mainProgressOverlay_ == nullptr || mainProgressOverlayLabel_ == nullptr) {
+        return;
+    }
+
+    const bool showProgressBar =
+        state.selectedSource == AudioSource::Bluetooth && state.relay.btPowerEnabled &&
+        state.bluetooth.linkOnline && bt_protocol::isConnectedState(state.bluetooth.reportedState) &&
+        state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U;
+    const char* const symbol = transportOverlaySymbolFor(state, nowMs);
+    if (!showProgressBar || symbol == nullptr || symbol[0] == '\0') {
+        lv_obj_add_flag(mainProgressOverlay_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    setLabelTextIfChanged(mainProgressOverlayLabel_, symbol);
+    lv_obj_clear_flag(mainProgressOverlay_, LV_OBJ_FLAG_HIDDEN);
 }
 
 int LvglUi::eqGainDbToSliderValue(const float gainDb) const {
@@ -2922,7 +3003,9 @@ void LvglUi::updateStateLabels(const AppState& state) {
         }
     }
 
-    refreshBtProgressBar(state, static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS));
+    const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    refreshBtProgressBar(state, nowMs);
+    refreshBtTransportOverlay(state, nowMs);
 
     refreshEqLabels(state);
     if (activeView_ == View::Settings) {
