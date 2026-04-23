@@ -29,22 +29,21 @@ constexpr int kMainStatusLineSpacing = 18;
 constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 18;
-constexpr int kMainSliderInset = 4;
 constexpr int kMainTopButtonY = 10;
 constexpr int kMainTopButtonSize = 34;
-constexpr int kMainValueTop = 44;
 constexpr int kMainNudgeButtonWidth = 36;
 constexpr int kMainNudgeButtonHeight = 36;
-constexpr int kMainValueButtonOffsetX = 74;
 constexpr int kMainSideButtonWidth = 56;
 constexpr int kMainSideButtonHeight = 48;
-constexpr int kMainSideButtonGap = 14;
-constexpr int kMainCenterSliderWidth = 152;
 constexpr int kMainCenterSliderTop = 96;
+constexpr int kMainVolumeLabelWidth = 160;
+constexpr int kMainVolumeLabelGap = 4;
+constexpr int kMainVolumeButtonGap = 8;
+constexpr int kMainSourceSideButtonGap = 32;
 constexpr int kMainSourceRowTop = 146;
 constexpr int kMainSourceSwitchWidth = 58;
 constexpr int kMainSourceSwitchHeight = 30;
-constexpr int kMainSourceLabelGap = 12;
+constexpr int kMainSourceLabelGap = 8;
 constexpr int kMainDeviceNameTop = 2;
 constexpr int kMainDeviceNameHeight = 18;
 constexpr int kMainDeviceNameGap = 8;
@@ -1196,11 +1195,8 @@ bool LvglUi::createWidgets() {
 
     const int screenWidth = display_ != nullptr ? display_->width() : 320;
     const int screenHeight = display_ != nullptr ? display_->height() : 240;
-    const int mainCenterX = screenWidth / 2;
-    const int mainSliderLeft = mainCenterX - (kMainCenterSliderWidth / 2);
-    const int mainSideButtonTop = kMainCenterSliderTop - ((kMainSideButtonHeight - kMainSliderHeight) / 2) - 2;
-    const int mainMuteButtonLeft = mainSliderLeft - kMainSideButtonGap - kMainSideButtonWidth;
-    const int mainEqButtonLeft = mainSliderLeft + kMainCenterSliderWidth + kMainSideButtonGap;
+    const int mainVolumeSliderWidth =
+        screenWidth - ((kScreenMargin + kMainNudgeButtonWidth + kMainVolumeButtonGap) * 2);
     const int mainTopReservedWidth = kMainTopButtonSize + kMainDeviceNameGap;
     const int mainDeviceNameWidth = screenWidth - ((kScreenMargin * 2) + (mainTopReservedWidth * 2));
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
@@ -1255,51 +1251,8 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_text_font(mainDeviceNameLabel_, &lv_font_montserrat_12, 0);
 #endif
 
-    mainVolumeLabel_ = lv_label_create(mainPanel_);
-    lv_obj_set_width(mainVolumeLabel_, 96);
-    lv_obj_align(mainVolumeLabel_, LV_ALIGN_TOP_MID, 0, kMainValueTop);
-    lv_obj_set_style_text_align(mainVolumeLabel_, LV_TEXT_ALIGN_CENTER, 0);
-#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
-    lv_obj_set_style_text_font(mainVolumeLabel_, &lv_font_montserrat_20, 0);
-#endif
-
-    mainVolumeMinusButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainVolumeMinusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
-    lv_obj_align(mainVolumeMinusButton_, LV_ALIGN_TOP_MID, -kMainValueButtonOffsetX, kMainValueTop - 4);
-    styleFlatControlButton(mainVolumeMinusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
-    lv_obj_add_event_cb(mainVolumeMinusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(mainVolumeMinusButton_,
-                        &LvglUi::onMainVolumeNudgeButtonClicked,
-                        LV_EVENT_LONG_PRESSED_REPEAT,
-                        this);
-    lv_obj_t* mainVolumeMinusLabel = lv_label_create(mainVolumeMinusButton_);
-    lv_label_set_text_static(mainVolumeMinusLabel, "-");
-    lv_obj_center(mainVolumeMinusLabel);
-
-    mainVolumePlusButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainVolumePlusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
-    lv_obj_align(mainVolumePlusButton_, LV_ALIGN_TOP_MID, kMainValueButtonOffsetX, kMainValueTop - 4);
-    styleFlatControlButton(mainVolumePlusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
-    lv_obj_add_event_cb(mainVolumePlusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(mainVolumePlusButton_,
-                        &LvglUi::onMainVolumeNudgeButtonClicked,
-                        LV_EVENT_LONG_PRESSED_REPEAT,
-                        this);
-    lv_obj_t* mainVolumePlusLabel = lv_label_create(mainVolumePlusButton_);
-    lv_label_set_text_static(mainVolumePlusLabel, "+");
-    lv_obj_center(mainVolumePlusLabel);
-
-    mainMuteButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainMuteButton_, kMainSideButtonWidth, kMainSideButtonHeight);
-    lv_obj_align(mainMuteButton_, LV_ALIGN_TOP_LEFT, mainMuteButtonLeft, mainSideButtonTop);
-    styleFlatControlButton(mainMuteButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
-    lv_obj_add_event_cb(mainMuteButton_, &LvglUi::onMuteButtonClicked, LV_EVENT_CLICKED, this);
-    mainMuteButtonLabel_ = lv_label_create(mainMuteButton_);
-    lv_label_set_text_static(mainMuteButtonLabel_, "Mute");
-    lv_obj_center(mainMuteButtonLabel_);
-
     mainVolumeSlider_ = lv_slider_create(mainPanel_);
-    lv_obj_set_size(mainVolumeSlider_, kMainCenterSliderWidth, kMainSliderHeight);
+    lv_obj_set_size(mainVolumeSlider_, mainVolumeSliderWidth, kMainSliderHeight);
     lv_obj_align(mainVolumeSlider_, LV_ALIGN_TOP_MID, 0, kMainCenterSliderTop);
     lv_slider_set_range(mainVolumeSlider_, 0, kMainVolumeSliderMax);
     lv_obj_set_style_radius(mainVolumeSlider_, kMainSliderHeight / 2, 0);
@@ -1316,14 +1269,39 @@ bool LvglUi::createWidgets() {
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_VALUE_CHANGED, this);
     lv_obj_add_event_cb(mainVolumeSlider_, &LvglUi::onVolumeSliderEvent, LV_EVENT_RELEASED, this);
 
-    mainEqButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainEqButton_, kMainSideButtonWidth, kMainSideButtonHeight);
-    lv_obj_align(mainEqButton_, LV_ALIGN_TOP_LEFT, mainEqButtonLeft, mainSideButtonTop);
-    styleFlatControlButton(mainEqButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
-    lv_obj_add_event_cb(mainEqButton_, &LvglUi::onEqButtonClicked, LV_EVENT_CLICKED, this);
-    lv_obj_t* mainEqButtonLabel = lv_label_create(mainEqButton_);
-    lv_label_set_text_static(mainEqButtonLabel, "EQ");
-    lv_obj_center(mainEqButtonLabel);
+    mainVolumeLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainVolumeLabel_, kMainVolumeLabelWidth);
+    lv_obj_align_to(mainVolumeLabel_, mainVolumeSlider_, LV_ALIGN_OUT_TOP_MID, 0, -kMainVolumeLabelGap);
+    lv_obj_set_style_text_align(mainVolumeLabel_, LV_TEXT_ALIGN_CENTER, 0);
+#if defined(LV_FONT_MONTSERRAT_20) && LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(mainVolumeLabel_, &lv_font_montserrat_20, 0);
+#endif
+
+    mainVolumeMinusButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainVolumeMinusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
+    lv_obj_align_to(mainVolumeMinusButton_, mainVolumeSlider_, LV_ALIGN_OUT_LEFT_MID, -kMainVolumeButtonGap, 0);
+    styleFlatControlButton(mainVolumeMinusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
+    lv_obj_add_event_cb(mainVolumeMinusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(mainVolumeMinusButton_,
+                        &LvglUi::onMainVolumeNudgeButtonClicked,
+                        LV_EVENT_LONG_PRESSED_REPEAT,
+                        this);
+    lv_obj_t* mainVolumeMinusLabel = lv_label_create(mainVolumeMinusButton_);
+    lv_label_set_text_static(mainVolumeMinusLabel, "-");
+    lv_obj_center(mainVolumeMinusLabel);
+
+    mainVolumePlusButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainVolumePlusButton_, kMainNudgeButtonWidth, kMainNudgeButtonHeight);
+    lv_obj_align_to(mainVolumePlusButton_, mainVolumeSlider_, LV_ALIGN_OUT_RIGHT_MID, kMainVolumeButtonGap, 0);
+    styleFlatControlButton(mainVolumePlusButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
+    lv_obj_add_event_cb(mainVolumePlusButton_, &LvglUi::onMainVolumeNudgeButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(mainVolumePlusButton_,
+                        &LvglUi::onMainVolumeNudgeButtonClicked,
+                        LV_EVENT_LONG_PRESSED_REPEAT,
+                        this);
+    lv_obj_t* mainVolumePlusLabel = lv_label_create(mainVolumePlusButton_);
+    lv_label_set_text_static(mainVolumePlusLabel, "+");
+    lv_obj_center(mainVolumePlusLabel);
 
     mainSourceSwitch_ = lv_switch_create(mainPanel_);
     lv_obj_set_size(mainSourceSwitch_, kMainSourceSwitchWidth, kMainSourceSwitchHeight);
@@ -1337,6 +1315,24 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_bg_color(mainSourceSwitch_, lv_color_hex(0xEAF1F8), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(mainSourceSwitch_, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_add_event_cb(mainSourceSwitch_, &LvglUi::onSourceSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+
+    mainMuteButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainMuteButton_, kMainSideButtonWidth, kMainSideButtonHeight);
+    lv_obj_align_to(mainMuteButton_, mainSourceSwitch_, LV_ALIGN_OUT_LEFT_MID, -kMainSourceSideButtonGap, 0);
+    styleFlatControlButton(mainMuteButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
+    lv_obj_add_event_cb(mainMuteButton_, &LvglUi::onMuteButtonClicked, LV_EVENT_CLICKED, this);
+    mainMuteButtonLabel_ = lv_label_create(mainMuteButton_);
+    lv_label_set_text_static(mainMuteButtonLabel_, "Mute");
+    lv_obj_center(mainMuteButtonLabel_);
+
+    mainEqButton_ = lv_button_create(mainPanel_);
+    lv_obj_set_size(mainEqButton_, kMainSideButtonWidth, kMainSideButtonHeight);
+    lv_obj_align_to(mainEqButton_, mainSourceSwitch_, LV_ALIGN_OUT_RIGHT_MID, kMainSourceSideButtonGap, 0);
+    styleFlatControlButton(mainEqButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 18);
+    lv_obj_add_event_cb(mainEqButton_, &LvglUi::onEqButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_t* mainEqButtonLabel = lv_label_create(mainEqButton_);
+    lv_label_set_text_static(mainEqButtonLabel, "EQ");
+    lv_obj_center(mainEqButtonLabel);
 
     mainSourceBtLabel_ = lv_label_create(mainPanel_);
     lv_label_set_text_static(mainSourceBtLabel_, LV_SYMBOL_BLUETOOTH);
@@ -1354,10 +1350,7 @@ bool LvglUi::createWidgets() {
 
     mainProgressBar_ = lv_bar_create(mainPanel_);
     lv_obj_set_size(mainProgressBar_, mainProgressWidth, kMainProgressHeight);
-    lv_obj_align(mainProgressBar_,
-                 LV_ALIGN_BOTTOM_MID,
-                 0,
-                 -(kMainMetadataBottomInset + kMainMetadataHeight + kMainProgressBottomGap));
+    lv_obj_align(mainProgressBar_, LV_ALIGN_BOTTOM_MID, 0, -kMainMetadataBottomInset);
     lv_bar_set_range(mainProgressBar_, 0, 100);
     lv_obj_set_style_radius(mainProgressBar_, kMainProgressHeight / 2, 0);
     lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x1E2A35), LV_PART_MAIN);
@@ -1372,7 +1365,10 @@ bool LvglUi::createWidgets() {
 
     mainMetadataClip_ = lv_obj_create(mainPanel_);
     lv_obj_set_size(mainMetadataClip_, mainMetadataWidth, kMainMetadataHeight);
-    lv_obj_align(mainMetadataClip_, LV_ALIGN_BOTTOM_MID, 0, -kMainMetadataBottomInset);
+    lv_obj_align(mainMetadataClip_,
+                 LV_ALIGN_BOTTOM_MID,
+                 0,
+                 -(kMainMetadataBottomInset + kMainProgressHeight + kMainProgressBottomGap));
     lv_obj_set_style_bg_opa(mainMetadataClip_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(mainMetadataClip_, 0, 0);
     lv_obj_set_style_radius(mainMetadataClip_, 0, 0);
