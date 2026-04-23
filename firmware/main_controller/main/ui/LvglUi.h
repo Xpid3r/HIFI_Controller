@@ -193,6 +193,8 @@ private:
     uint32_t lastSettingsInteractionMs_ {0};
     uint32_t lastEqNavigationCueUpdateMs_ {0};
     uint32_t lastUiBackRequestCount_ {0};
+    uint32_t btElapsedLabelNextTickMs_ {0};
+    uint32_t btElapsedLabelSeconds_ {0};
     uint32_t pairingStartedMs_ {0};
     uint32_t calibrationSampleSumX_ {0};
     uint32_t calibrationSampleSumY_ {0};
@@ -208,6 +210,7 @@ private:
     bool calibrationActive_ {false};
     bool calibrationTouchDown_ {false};
     bool touchPressed_ {false};
+    bool btElapsedLabelTicking_ {false};
     bool volumePreviewActive_ {false};
     bool initialized_ {false};
 };

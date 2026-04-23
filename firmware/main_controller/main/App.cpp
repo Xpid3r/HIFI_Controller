@@ -18,6 +18,21 @@ constexpr bt_protocol::BtMode defaultBtModeForSource(const AudioSource source) {
     return source == AudioSource::Bluetooth ? bt_protocol::BtMode::Ready : bt_protocol::BtMode::Idle;
 }
 
+constexpr bool isPlaybackAdvancing(const bt_protocol::BtPlaybackState state) {
+    switch (state) {
+        case bt_protocol::BtPlaybackState::Playing:
+        case bt_protocol::BtPlaybackState::SeekingForward:
+        case bt_protocol::BtPlaybackState::SeekingReverse:
+            return true;
+        case bt_protocol::BtPlaybackState::Unknown:
+        case bt_protocol::BtPlaybackState::Stopped:
+        case bt_protocol::BtPlaybackState::Paused:
+        case bt_protocol::BtPlaybackState::Error:
+        default:
+            return false;
+    }
+}
+
 constexpr bt_protocol::BtMediaCommand playPauseCommandFor(const BluetoothState& state) {
     switch (state.playbackState) {
         case bt_protocol::BtPlaybackState::Playing:
@@ -31,6 +46,27 @@ constexpr bt_protocol::BtMediaCommand playPauseCommandFor(const BluetoothState& 
         default:
             return bt_protocol::BtMediaCommand::Play;
     }
+}
+
+std::uint32_t estimatedTrackPositionMs(const BluetoothState& state, const std::uint32_t nowMs) {
+    if (!state.trackPositionKnown) {
+        return 0U;
+    }
+
+    std::uint32_t positionMs = state.trackPositionMs;
+    if (state.trackLengthKnown) {
+        positionMs = std::min(positionMs, state.trackLengthMs);
+    }
+
+    if (isPlaybackAdvancing(state.playbackState) && state.progressUpdatedAtMs > 0U &&
+        nowMs > state.progressUpdatedAtMs) {
+        positionMs += (nowMs - state.progressUpdatedAtMs);
+    }
+
+    if (state.trackLengthKnown) {
+        positionMs = std::min(positionMs, state.trackLengthMs);
+    }
+    return positionMs;
 }
 
 constexpr bt_protocol::BtPlaybackState optimisticPlaybackStateFor(const bt_protocol::BtMediaCommand command) {
@@ -925,6 +961,15 @@ void App::handleCommand(const Command& command) {
             }
 
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                const bt_protocol::BtPlaybackState optimisticState =
+                    optimisticPlaybackStateFor(command.btMediaCommand);
+                if (optimisticState != bt_protocol::BtPlaybackState::Unknown) {
+                    if (state_.bluetooth.trackPositionKnown) {
+                        state_.bluetooth.trackPositionMs = estimatedTrackPositionMs(state_.bluetooth, nowMs);
+                        state_.bluetooth.progressUpdatedAtMs = nowMs;
+                    }
+                    state_.bluetooth.playbackState = optimisticState;
+                }
                 state_.bluetooth.lastMediaCommand = command.btMediaCommand;
                 state_.bluetooth.lastMediaCommandAtMs = nowMs;
                 xSemaphoreGive(stateMutex_);
@@ -977,8 +1022,10 @@ void App::handleCommand(const Command& command) {
                      state_.bluetooth.lastMediaCommand == bt_protocol::BtMediaCommand::Pause) &&
                     state_.bluetooth.lastMediaCommandAtMs > 0U &&
                     (nowMs - state_.bluetooth.lastMediaCommandAtMs) < config::kBtPlaybackCommandSettleMs;
-                if (recentPlayPauseCommand &&
-                    !playbackStateMatchesCommand(command.btPlaybackState, state_.bluetooth.lastMediaCommand)) {
+                const bool stalePlayPauseReport =
+                    recentPlayPauseCommand &&
+                    !playbackStateMatchesCommand(command.btPlaybackState, state_.bluetooth.lastMediaCommand);
+                if (stalePlayPauseReport) {
                     nextPlaybackState = optimisticPlaybackStateFor(state_.bluetooth.lastMediaCommand);
                 }
 
@@ -990,13 +1037,15 @@ void App::handleCommand(const Command& command) {
                 state_.bluetooth.reportedState = command.btState;
                 state_.bluetooth.playbackState = nextPlaybackState;
                 state_.bluetooth.sampleRateHz = btSampleRateHz;
-                state_.bluetooth.trackPositionMs = command.btTrackPositionMs;
-                state_.bluetooth.trackLengthMs = command.btTrackLengthMs;
-                state_.bluetooth.trackPositionKnown = command.btTrackPositionKnown;
+                if (!stalePlayPauseReport) {
+                    state_.bluetooth.trackPositionMs = command.btTrackPositionMs;
+                    state_.bluetooth.trackPositionKnown = command.btTrackPositionKnown;
+                }
                 state_.bluetooth.trackLengthKnown = command.btTrackLengthKnown;
+                state_.bluetooth.trackLengthMs = command.btTrackLengthMs;
                 if (!(command.btTrackPositionKnown || command.btTrackLengthKnown)) {
                     state_.bluetooth.progressUpdatedAtMs = 0U;
-                } else if (progressChanged) {
+                } else if (!stalePlayPauseReport && progressChanged) {
                     state_.bluetooth.progressUpdatedAtMs = esp_log_timestamp();
                 }
                 state_.bluetooth.title = command.btTitle;

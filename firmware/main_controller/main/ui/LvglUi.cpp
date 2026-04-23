@@ -271,6 +271,21 @@ bt_protocol::BtMediaCommand playPauseCommandFor(const AppState& state) {
     }
 }
 
+bool isPlaybackAdvancing(const bt_protocol::BtPlaybackState state) {
+    switch (state) {
+        case bt_protocol::BtPlaybackState::Playing:
+        case bt_protocol::BtPlaybackState::SeekingForward:
+        case bt_protocol::BtPlaybackState::SeekingReverse:
+            return true;
+        case bt_protocol::BtPlaybackState::Unknown:
+        case bt_protocol::BtPlaybackState::Stopped:
+        case bt_protocol::BtPlaybackState::Paused:
+        case bt_protocol::BtPlaybackState::Error:
+        default:
+            return false;
+    }
+}
+
 const char* transportOverlaySymbolFor(const AppState& state, const uint32_t nowMs) {
     const uint32_t feedbackDurationMs = [](
                                             const bt_protocol::BtMediaCommand command) -> uint32_t {
@@ -2979,14 +2994,54 @@ void LvglUi::refreshBtProgressLabels(const AppState& state, const uint32_t nowMs
     if (!showProgressBar) {
         lv_obj_add_flag(mainProgressElapsedLabel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(mainProgressTotalLabel_, LV_OBJ_FLAG_HIDDEN);
+        btElapsedLabelTicking_ = false;
+        btElapsedLabelNextTickMs_ = 0U;
         return;
     }
 
     char elapsedText[16] = {};
     char totalText[16] = {};
-    const std::uint32_t positionMs =
+    const std::uint32_t estimatedPositionMs =
         state.bluetooth.trackPositionKnown ? estimatedBtTrackPositionMs(state, nowMs) : 0U;
-    formatTrackTime(elapsedText, sizeof(elapsedText), positionMs, state.bluetooth.trackPositionKnown);
+    const std::uint32_t estimatedSeconds = estimatedPositionMs / 1000U;
+    const bool canTickLocally =
+        state.bluetooth.trackPositionKnown && isPlaybackAdvancing(state.bluetooth.playbackState);
+    std::uint32_t displayedPositionMs = estimatedSeconds * 1000U;
+
+    if (!canTickLocally) {
+        btElapsedLabelTicking_ = false;
+        btElapsedLabelNextTickMs_ = 0U;
+        btElapsedLabelSeconds_ = estimatedSeconds;
+    } else {
+        const bool needsResync = !btElapsedLabelTicking_ || estimatedSeconds > (btElapsedLabelSeconds_ + 1U) ||
+                                 ((estimatedSeconds + 1U) < btElapsedLabelSeconds_);
+        if (needsResync) {
+            btElapsedLabelTicking_ = true;
+            btElapsedLabelSeconds_ = estimatedSeconds;
+            const std::uint32_t remainderMs = estimatedPositionMs % 1000U;
+            btElapsedLabelNextTickMs_ = nowMs + (remainderMs == 0U ? 1000U : (1000U - remainderMs));
+        } else {
+            while (btElapsedLabelNextTickMs_ != 0U && nowMs >= btElapsedLabelNextTickMs_) {
+                btElapsedLabelSeconds_ += 1U;
+                btElapsedLabelNextTickMs_ += 1000U;
+            }
+
+            if (estimatedSeconds > (btElapsedLabelSeconds_ + 1U) ||
+                ((estimatedSeconds + 2U) < btElapsedLabelSeconds_)) {
+                btElapsedLabelSeconds_ = estimatedSeconds;
+                const std::uint32_t remainderMs = estimatedPositionMs % 1000U;
+                btElapsedLabelNextTickMs_ = nowMs + (remainderMs == 0U ? 1000U : (1000U - remainderMs));
+            }
+        }
+
+        displayedPositionMs = btElapsedLabelSeconds_ * 1000U;
+    }
+
+    if (state.bluetooth.trackLengthKnown) {
+        displayedPositionMs = std::min(displayedPositionMs, state.bluetooth.trackLengthMs);
+    }
+
+    formatTrackTime(elapsedText, sizeof(elapsedText), displayedPositionMs, state.bluetooth.trackPositionKnown);
     formatTrackTime(totalText, sizeof(totalText), state.bluetooth.trackLengthMs, state.bluetooth.trackLengthKnown);
     setLabelTextIfChanged(mainProgressElapsedLabel_, elapsedText);
     setLabelTextIfChanged(mainProgressTotalLabel_, totalText);
