@@ -194,7 +194,42 @@ bool copyMetadataText(const std::uint8_t* source, const int sourceLength, std::a
 
     std::array<char, N> nextValue {};
     if (source != nullptr && sourceLength > 0) {
-        const std::size_t bytesToCopy = std::min<std::size_t>(static_cast<std::size_t>(sourceLength), N - 1U);
+        const std::size_t sourceBytes = static_cast<std::size_t>(sourceLength);
+        const std::size_t maxBytes = N - 1U;
+        std::size_t bytesToCopy = 0;
+        // Trim to the largest prefix that still ends on a complete UTF-8 code point.
+        while (bytesToCopy < sourceBytes && bytesToCopy < maxBytes) {
+            const std::uint8_t leadByte = source[bytesToCopy];
+            std::size_t codePointBytes = 1U;
+            if ((leadByte & 0x80U) == 0U) {
+                codePointBytes = 1U;
+            } else if (leadByte >= 0xC2U && leadByte <= 0xDFU) {
+                codePointBytes = 2U;
+            } else if (leadByte >= 0xE0U && leadByte <= 0xEFU) {
+                codePointBytes = 3U;
+            } else if (leadByte >= 0xF0U && leadByte <= 0xF4U) {
+                codePointBytes = 4U;
+            } else {
+                break;
+            }
+
+            if ((bytesToCopy + codePointBytes) > sourceBytes || (bytesToCopy + codePointBytes) > maxBytes) {
+                break;
+            }
+
+            bool validCodePoint = true;
+            for (std::size_t index = 1U; index < codePointBytes; ++index) {
+                if ((source[bytesToCopy + index] & 0xC0U) != 0x80U) {
+                    validCodePoint = false;
+                    break;
+                }
+            }
+            if (!validCodePoint) {
+                break;
+            }
+
+            bytesToCopy += codePointBytes;
+        }
         std::memcpy(nextValue.data(), source, bytesToCopy);
     }
 

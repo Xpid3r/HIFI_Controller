@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "touch/Ft6206Touch.h"
+#include "ui/fonts/lv_font_montserrat_12_latin_ext.h"
 
 namespace {
 
@@ -1247,9 +1248,7 @@ bool LvglUi::createWidgets() {
     lv_label_set_long_mode(mainDeviceNameLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(mainDeviceNameLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(mainDeviceNameLabel_, lv_color_hex(0xB7C8D9), 0);
-#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
-    lv_obj_set_style_text_font(mainDeviceNameLabel_, &lv_font_montserrat_12, 0);
-#endif
+    lv_obj_set_style_text_font(mainDeviceNameLabel_, &lv_font_montserrat_12_latin_ext, 0);
 
     mainVolumeSlider_ = lv_slider_create(mainPanel_);
     lv_obj_set_size(mainVolumeSlider_, mainVolumeSliderWidth, kMainSliderHeight);
@@ -1383,9 +1382,7 @@ bool LvglUi::createWidgets() {
     lv_label_set_long_mode(mainMetadataLabel_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(mainMetadataLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(mainMetadataLabel_, lv_color_hex(0xD2DDE8), 0);
-#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
-    lv_obj_set_style_text_font(mainMetadataLabel_, &lv_font_montserrat_12, 0);
-#endif
+    lv_obj_set_style_text_font(mainMetadataLabel_, &lv_font_montserrat_12_latin_ext, 0);
 
     eqPanel_ = lv_obj_create(screen);
     lv_obj_set_size(eqPanel_, screenWidth, screenHeight);
