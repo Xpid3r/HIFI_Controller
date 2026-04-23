@@ -50,6 +50,8 @@ constexpr int kMainDeviceNameHeight = 18;
 constexpr int kMainDeviceNameGap = 8;
 constexpr int kMainMetadataHeight = 20;
 constexpr int kMainProgressHeight = 10;
+constexpr int kMainProgressTimeWidth = 44;
+constexpr int kMainProgressTimeGap = 4;
 constexpr int kMainProgressBottomGap = 6;
 constexpr int kMainMetadataBottomInset = 2;
 constexpr int kSettingsPagePadding = 8;
@@ -316,6 +318,40 @@ const char* transportOverlaySymbolFor(const AppState& state, const uint32_t nowM
 
 const char* metadataTextOrDefault(const char* const text) {
     return (text != nullptr && text[0] != '\0') ? text : "--";
+}
+
+void formatTrackTime(char* const buffer,
+                     const std::size_t bufferSize,
+                     const std::uint32_t timeMs,
+                     const bool known) {
+    if (buffer == nullptr || bufferSize == 0) {
+        return;
+    }
+
+    if (!known) {
+        std::snprintf(buffer, bufferSize, "%s", "--:--");
+        return;
+    }
+
+    const std::uint32_t totalSeconds = timeMs / 1000U;
+    const std::uint32_t hours = totalSeconds / 3600U;
+    const std::uint32_t minutes = (totalSeconds / 60U) % 60U;
+    const std::uint32_t seconds = totalSeconds % 60U;
+    if (hours > 0U) {
+        std::snprintf(buffer,
+                      bufferSize,
+                      "%lu:%02lu:%02lu",
+                      static_cast<unsigned long>(hours),
+                      static_cast<unsigned long>(minutes),
+                      static_cast<unsigned long>(seconds));
+    } else {
+        const std::uint32_t totalMinutes = totalSeconds / 60U;
+        std::snprintf(buffer,
+                      bufferSize,
+                      "%lu:%02lu",
+                      static_cast<unsigned long>(totalMinutes),
+                      static_cast<unsigned long>(seconds));
+    }
 }
 
 const char* chipModelText(const esp_chip_model_t model) {
@@ -646,6 +682,7 @@ uint32_t LvglUi::process() {
     uint32_t nextDelayMs = lv_timer_handler();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     refreshBtProgressBar(lastState_, nowMs);
+    refreshBtProgressLabels(lastState_, nowMs);
     refreshBtTransportOverlay(lastState_, nowMs);
     updateEqNavigationCueAnimation();
     updatePairingFlow(nowMs);
@@ -1249,7 +1286,8 @@ bool LvglUi::createWidgets() {
     const int mainTopReservedWidth = kMainTopButtonSize + kMainDeviceNameGap;
     const int mainDeviceNameWidth = screenWidth - ((kScreenMargin * 2) + (mainTopReservedWidth * 2));
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
-    const int mainProgressWidth = screenWidth - ((kScreenMargin + 8) * 2);
+    const int mainProgressWidth =
+        screenWidth - ((kScreenMargin + kMainProgressTimeWidth + kMainProgressTimeGap) * 2);
 
     lv_theme_default_init(
         lvDisplay_, lv_color_hex(0xDF8F22), lv_color_hex(0x3AA7D8), true, LV_FONT_DEFAULT);
@@ -1410,6 +1448,28 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_bg_grad_dir(mainProgressBar_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+
+    mainProgressElapsedLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainProgressElapsedLabel_, kMainProgressTimeWidth);
+    lv_obj_align_to(mainProgressElapsedLabel_, mainProgressBar_, LV_ALIGN_OUT_LEFT_MID, -kMainProgressTimeGap, 0);
+    lv_obj_set_style_text_align(mainProgressElapsedLabel_, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(mainProgressElapsedLabel_, lv_color_hex(0xA9BCD0), 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainProgressElapsedLabel_, &lv_font_montserrat_12, 0);
+#endif
+    lv_label_set_text_static(mainProgressElapsedLabel_, "--:--");
+    lv_obj_add_flag(mainProgressElapsedLabel_, LV_OBJ_FLAG_HIDDEN);
+
+    mainProgressTotalLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainProgressTotalLabel_, kMainProgressTimeWidth);
+    lv_obj_align_to(mainProgressTotalLabel_, mainProgressBar_, LV_ALIGN_OUT_RIGHT_MID, kMainProgressTimeGap, 0);
+    lv_obj_set_style_text_align(mainProgressTotalLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_color(mainProgressTotalLabel_, lv_color_hex(0xA9BCD0), 0);
+#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(mainProgressTotalLabel_, &lv_font_montserrat_12, 0);
+#endif
+    lv_label_set_text_static(mainProgressTotalLabel_, "--:--");
+    lv_obj_add_flag(mainProgressTotalLabel_, LV_OBJ_FLAG_HIDDEN);
 
     mainProgressOverlay_ = lv_label_create(mainPanel_);
     lv_label_set_text_static(mainProgressOverlay_, LV_SYMBOL_PLAY);
@@ -2883,6 +2943,12 @@ void LvglUi::refreshBtProgressBar(const AppState& state, const uint32_t nowMs) {
         state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U;
     if (!showProgressBar) {
         lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
+        if (mainProgressElapsedLabel_ != nullptr) {
+            lv_obj_add_flag(mainProgressElapsedLabel_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (mainProgressTotalLabel_ != nullptr) {
+            lv_obj_add_flag(mainProgressTotalLabel_, LV_OBJ_FLAG_HIDDEN);
+        }
         if (mainProgressOverlay_ != nullptr) {
             lv_obj_add_flag(mainProgressOverlay_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -2899,6 +2965,33 @@ void LvglUi::refreshBtProgressBar(const AppState& state, const uint32_t nowMs) {
         state.bluetooth.trackPositionKnown ? estimatedBtTrackPositionMs(state, nowMs) : 0U;
     const int progressValue = static_cast<int>(std::min<std::uint32_t>(positionMs, trackLengthMs));
     lv_bar_set_value(mainProgressBar_, progressValue, LV_ANIM_OFF);
+}
+
+void LvglUi::refreshBtProgressLabels(const AppState& state, const uint32_t nowMs) {
+    if (mainProgressElapsedLabel_ == nullptr || mainProgressTotalLabel_ == nullptr) {
+        return;
+    }
+
+    const bool showProgressBar =
+        state.selectedSource == AudioSource::Bluetooth && state.relay.btPowerEnabled &&
+        state.bluetooth.linkOnline && bt_protocol::isConnectedState(state.bluetooth.reportedState) &&
+        state.bluetooth.trackLengthKnown && state.bluetooth.trackLengthMs > 0U;
+    if (!showProgressBar) {
+        lv_obj_add_flag(mainProgressElapsedLabel_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(mainProgressTotalLabel_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    char elapsedText[16] = {};
+    char totalText[16] = {};
+    const std::uint32_t positionMs =
+        state.bluetooth.trackPositionKnown ? estimatedBtTrackPositionMs(state, nowMs) : 0U;
+    formatTrackTime(elapsedText, sizeof(elapsedText), positionMs, state.bluetooth.trackPositionKnown);
+    formatTrackTime(totalText, sizeof(totalText), state.bluetooth.trackLengthMs, state.bluetooth.trackLengthKnown);
+    setLabelTextIfChanged(mainProgressElapsedLabel_, elapsedText);
+    setLabelTextIfChanged(mainProgressTotalLabel_, totalText);
+    lv_obj_clear_flag(mainProgressElapsedLabel_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(mainProgressTotalLabel_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void LvglUi::refreshBtTransportOverlay(const AppState& state, const uint32_t nowMs) {
@@ -3005,6 +3098,7 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     refreshBtProgressBar(state, nowMs);
+    refreshBtProgressLabels(state, nowMs);
     refreshBtTransportOverlay(state, nowMs);
 
     refreshEqLabels(state);

@@ -59,6 +59,7 @@ private:
     void setActiveView(View view);
     void syncVolumeSliderFromState(const AppState& state);
     void refreshBtProgressBar(const AppState& state, uint32_t nowMs);
+    void refreshBtProgressLabels(const AppState& state, uint32_t nowMs);
     void refreshBtTransportOverlay(const AppState& state, uint32_t nowMs);
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
@@ -118,6 +119,8 @@ private:
     lv_obj_t* mainDeviceNameClip_ {nullptr};
     lv_obj_t* mainDeviceNameLabel_ {nullptr};
     lv_obj_t* mainProgressBar_ {nullptr};
+    lv_obj_t* mainProgressElapsedLabel_ {nullptr};
+    lv_obj_t* mainProgressTotalLabel_ {nullptr};
     lv_obj_t* mainProgressOverlay_ {nullptr};
     lv_obj_t* mainProgressOverlayLabel_ {nullptr};
     lv_obj_t* mainMetadataClip_ {nullptr};
