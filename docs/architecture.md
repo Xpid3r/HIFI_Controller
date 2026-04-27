@@ -140,6 +140,7 @@ The current `AppState` covers:
 - up to 3 temperature readings
 - fan state
 - Bluetooth state
+- Bluetooth peer name, AVRCP metadata, playback state, and track progress
 - fault/protection flags
 - front-panel button state
 - front-panel LED mode
@@ -169,7 +170,7 @@ Current modeled sources:
 - Line In 3
 - None
 
-The source enum is already structured for later real routing work. The current `0.1g` UI flow intentionally cycles between `Line In` and `Bluetooth`, while the wired audio path is only implemented for `Line In`.
+The source enum is already structured for later real routing work. The current main screen exposes the validated selectable sources, `Line In` and `Bluetooth`, through the source rocker while keeping the additional line-input enum values reserved for later hardware routing.
 
 ## Current audio subsystem
 The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S2 plus the first practical listening-level controls built on top of it.
@@ -204,6 +205,9 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - On the BT path, the controller now tolerates brief sidecar-heartbeat delays without immediately tearing the audio route down, which removed one stream-stop regression found during the residual-pop investigation.
 - Bluetooth modem sleep is intentionally disabled on the sidecar in the current mains-powered release baseline because that produced the most reliable listening result during the final root-cause pass.
 - The controller-side BT spike suppressor remains available as a safety-net tool, but it is disabled in the current clean validation baseline and is no longer the primary mitigation path.
+- In `Ready` mode the BT sidecar now attempts to reconnect the last connected peer saved in its own NVS, falling back to a single bonded device when available before waiting connectable/non-discoverable.
+- The Bluetooth control protocol also carries peer-device name, playback state, title, artist, and track progress so the main screen can present phone/player state without mixing it into debug-only status text.
+- Bluetooth track progress is display-only: the earlier interactive seek experiment was removed because the tested AVRCP source did not reliably honor the emulated seek command path.
 
 ### Current repo mapping
 - `firmware/main_controller/main/audio/audio_i2s.*`: low-level ESP-IDF I2S standard-mode bring-up for the Pmod path
@@ -241,6 +245,9 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The main screen now includes access to a dedicated EQ page with live bars, presets, and a saved custom slot.
 - The main screen also includes access to a Settings menu for Bluetooth pairing, touch calibration, diagnostics, and system/build information.
+- When Bluetooth is selected, the main screen shows the connected peer-device name in a dedicated top marquee and the artist/title metadata in a separate lower marquee; both are centered and scroll when the text is too long.
+- The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
+- The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and optional IRQ-assisted FT6206 touch on `GPIO48`.
@@ -323,7 +330,13 @@ Together, those changes reduced the observed failure rate substantially, especia
 The front-panel power path now lives outside the UI:
 - short press powers on from `Off` or `Standby`
 - long press while running enters standby
-- triple short press while running toggles the switch LED feature
+- while the main screen is active, short tap sequences are resolved after `config::kFrontPanelMultiTapSettleMs` so lower-count actions do not fire early:
+  - single tap sends play/pause
+  - double tap sends next
+  - triple tap sends previous
+  - four taps are ignored
+  - quintuple tap toggles the switch LED feature
+- while Settings, EQ, or another submenu is active, a short front-panel tap remains `Back` instead of media control
 
 The front-panel LED policy is controller-owned:
 - `Standby`: breathing
@@ -351,6 +364,9 @@ The front-panel LED policy is controller-owned:
   - the BT-ingress burst-aware deglitcher is in place
   - the sidecar keeps modem sleep disabled
   - the controller BT spike suppressor is no longer required in the clean listening baseline
+- Bluetooth `Ready` mode now attempts remembered-peer auto-reconnect from sidecar NVS, so waking from standby or switching into Bluetooth can rejoin the last paired source without opening pairing mode.
+- Bluetooth peer name, title, artist, playback state, and track progress now travel through the shared UART protocol and are shown on the main screen with UTF-8-safe truncation.
+- The Bluetooth progress bar and elapsed/total labels are display-only; interactive seek was intentionally removed after testing.
 - the later direct-writer BT diagnostic tone test largely exonerated the lower steady-state path:
   - `BtAudioOutput` steady-state writer
   - inter-board I2S transport
@@ -366,7 +382,7 @@ The front-panel LED policy is controller-owned:
 - the first integrated controller-side EQ/DSP path is now in place and hardware-validated
 - persistent settings updates are now supervisor-owned rather than being initiated directly from the audio task
 - relay state debug is visible on screen
-- front-panel power button is implemented
+- front-panel power button is implemented, including main-screen Bluetooth transport gestures and submenu back behavior
 - front-panel indicator LED policy is implemented
 
 ## Current fit and remaining incoherences

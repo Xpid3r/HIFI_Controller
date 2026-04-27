@@ -2,9 +2,19 @@
 
 This project is being developed incrementally on versioned branches.
 
-The entries below are reconstructed from git history for `0.1a` through `0.2c`.
+The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
+
+## 0.2.8 - 2026-04-26
+- Added Bluetooth remembered-peer auto-reconnect on the sidecar: the last connected address is stored in BT-module NVS, `Ready` mode tries that peer first, and a single bonded-device fallback is used when no explicit remembered peer is available.
+- Extended the shared Bluetooth UART protocol to version `7` with `PeerInfo` and `Progress` messages, larger UTF-8-safe metadata buffers, and peer-device names flowing back to the main controller.
+- Updated the main Bluetooth screen so the connected device name appears as its own top marquee, artist/title metadata stays in the lower marquee, and the layout includes a dark-blue flat-ended read-only progress bar.
+- Added elapsed and total track time labels around the progress bar, with controller-side smoothing so elapsed time advances once per second while staying close to the latest AVRCP position report.
+- Added front-panel Bluetooth transport gestures on the main screen: single tap for play/pause, double tap for next, triple tap for previous, and quintuple tap for the lights toggle that used to be triple tap.
+- Added a centered playback overlay icon that shows play/pause normally, then briefly shows next/previous feedback after those commands.
+- Switched the Bluetooth text rendering to a Latin-extended Montserrat font slice so common English, Icelandic, Spanish, and Filipino metadata characters render correctly on the TFT.
+- Removed the attempted interactive Bluetooth seek feature after AVRCP seek emulation proved unreliable with the tested source device; the progress bar is currently display-only.
 
 ## 0.2.7 - 2026-04-22
 - Replaced the older debug-leaning TFT home screen with a cleaner black main screen built around centered volume control, side mute / EQ actions, a compact Bluetooth / line source switch, and Bluetooth-only bottom metadata.

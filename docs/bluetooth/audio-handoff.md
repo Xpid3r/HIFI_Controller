@@ -8,6 +8,7 @@ It exists for traceability. The final code now works well enough for real listen
 - the Bluetooth sidecar and main controller now pass real A2DP audio over the inter-board I2S link in a release-stable way
 - the sidecar remains an I2S slave transmitter and the ESP32-S3 remains the only audio clock master
 - negotiated Bluetooth sample rate is still reported over the UART control link and the controller retunes to match
+- the UART control plane now also carries remembered-peer reconnect state, connected device name, AVRCP metadata, playback state, and track progress
 - the sidecar uses the WROVER module's PSRAM for the large Bluetooth audio ring buffer
 - the inter-board transport remains on the explicit working `24-bit in 32-bit slots` path
 - the stable listening baseline now keeps:
@@ -352,7 +353,7 @@ The practical status remains unchanged:
 
 ### Hardware-validated
 - UART control transport
-- pairing, reconnect, and metadata/control flow
+- pairing, remembered-peer reconnect, peer name, metadata, progress, and media-control flow
 - negotiated sample-rate reporting
 - Bluetooth audio routed from phone -> BT sidecar -> S3 -> DAC
 - correct stereo output
