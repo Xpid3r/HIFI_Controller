@@ -1,6 +1,8 @@
 #pragma once
 
-#include "driver/gpio.h"
+#include <cstdint>
+
+#include "driver/i2c_master.h"
 
 class RelayManager {
 public:
@@ -19,9 +21,18 @@ public:
     [[nodiscard]] bool fanEnabled() const;
 
 private:
-    void configurePin(gpio_num_t pin) const;
-    void writeRelay(gpio_num_t pin, bool enabled) const;
+    bool initializeBus();
+    bool configureExpander();
+    bool writeRegister(std::uint8_t reg, std::uint8_t value) const;
+    bool writeOutputLatch() const;
+    bool setRelayChannel(std::uint8_t channel, bool enabled);
+    [[nodiscard]] std::uint8_t relayMask(std::uint8_t channel) const;
 
+    i2c_master_bus_handle_t busHandle_ {nullptr};
+    i2c_master_dev_handle_t deviceHandle_ {nullptr};
+    std::uint8_t outputLatch_ {0};
+    bool expanderAvailable_ {false};
+    bool unavailableWarningLogged_ {false};
     bool speakerMuted_ {true};
     bool ampEnabled_ {false};
     bool inrushEnabled_ {false};

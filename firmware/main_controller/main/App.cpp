@@ -194,10 +194,6 @@ bool App::initializeModules() {
         ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
     }
 
-    if (!relayManager_.init()) {
-        return false;
-    }
-
     if (!settingsManager_.init()) {
         return false;
     }
@@ -226,6 +222,10 @@ bool App::initializeModules() {
     }
 
     if (!uiManager_.init(&commandBus_)) {
+        return false;
+    }
+
+    if (!relayManager_.init()) {
         return false;
     }
 

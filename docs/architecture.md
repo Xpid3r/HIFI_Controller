@@ -76,7 +76,7 @@ Current TFT/LVGL performance baseline:
 - LVGL default refresh cadence currently `16 ms`
 - direct swapped-RGB565 rendering, so the UI no longer does a software byte-swap on every display flush
 - UI task sleep is now driven by LVGL's requested next wake time, clamped into a safe `5-16 ms` range instead of a permanently fixed loop delay
-- FT6206 touch now supports an optional IRQ-assisted path on `GPIO48`, while still falling back cleanly to polling if the interrupt line is unavailable
+- FT6206 touch currently shares I2C on `GPIO1`/`GPIO2` with the relay expander and uses polling; `GPIO14` is reserved for optional IRQ assist if the interrupt wire is added later
 - FT6206 I2C touch timeouts are intentionally short enough that touch-bus hiccups do not stall the UI task for a visibly long period
 
 ### 2. Application/controller layer
@@ -221,11 +221,11 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 
 ### Pmod I2S2 pin assumptions
 Current placeholder mapping for the bring-up build:
-- ESP32 `GPIO9` -> Pmod `1 D/A MCLK` and `7 A/D MCLK`
-- ESP32 `GPIO13` -> Pmod `2 D/A LRCK` and `8 A/D LRCK`
-- ESP32 `GPIO12` -> Pmod `3 D/A SCLK` and `9 A/D SCLK`
-- ESP32 `GPIO15` -> Pmod `4 D/A SDIN`
-- ESP32 `GPIO14` <- Pmod `10 A/D SDOUT`
+- ESP32 `GPIO4` -> Pmod `1 D/A MCLK` and `7 A/D MCLK`
+- ESP32 `GPIO5` -> Pmod `2 D/A LRCK` and `8 A/D LRCK`
+- ESP32 `GPIO6` -> Pmod `3 D/A SCLK` and `9 A/D SCLK`
+- ESP32 `GPIO7` -> Pmod `4 D/A SDIN`
+- ESP32 `GPIO15` <- Pmod `10 A/D SDOUT`
 
 The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 
@@ -234,7 +234,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The sidecar receives `BCLK` and `WS` from the main controller and transmits PCM back as an I2S slave.
 - The S3 keeps driving the Pmod DAC from the existing `I2S0` output path.
 - The controller firmware switches the `I2S0` RX data source between:
-  - `GPIO14` from the wired line-in ADC
+  - `GPIO15` from the wired line-in ADC
   - `GPIO16` from the Bluetooth sidecar
 - The sidecar expands decoded A2DP `int16` PCM into explicit slot-aligned 32-bit transport words before transmission.
 - Negotiated Bluetooth sample rate is reported over the UART control link so the controller can retune its clock-master path before audio becomes live.
@@ -250,7 +250,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
-- The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and optional IRQ-assisted FT6206 touch on `GPIO48`.
+- The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -280,7 +280,7 @@ The longest and most difficult `0.2a` debug thread was an intermittent `Line In`
   - The audio glitch still appeared before the screen turned on, so display wake timing was ruled out as the root cause of the persistent bad audio state.
 - GPIO choice for `MCLK`:
   - `MCLK` was moved off ESP32-S3 `GPIO19` because that pin is also native USB D- and is a poor fit for a codec master clock during bring-up.
-  - The move to `GPIO9` was still the right cleanup, but it did not by itself eliminate the glitch.
+  - The move off `GPIO19` was still the right cleanup, but it did not by itself eliminate the glitch.
 - Alternative wire format:
   - A diagnostic branch changed the bus to `24-bit` slots with `384 x Fs` `MCLK`.
   - That made startup less stable and introduced new failure modes, so the project returned to `24-bit audio in 32-bit slots`.

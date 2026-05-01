@@ -91,20 +91,20 @@ Reasons:
 - it keeps the Pmod DAC path on the already-working controller clock domain
 - it lets the main controller switch only its input data source, instead of re-architecting the whole output side around Bluetooth
 
-## Wiring that was validated
+## Current consolidated wiring to revalidate
 - control UART:
-  - `S3 GPIO17 -> BT GPIO26`
-  - `BT GPIO25 -> S3 GPIO18`
+  - `S3 GPIO17 -> BT GPIO18`
+  - `BT GPIO19 -> S3 GPIO18`
   - `GND -> GND`
 - shared audio clocks:
-  - `S3 GPIO12 (BCLK) -> BT GPIO22`
-  - `S3 GPIO13 (WS/LRCK) -> BT GPIO23`
-  - `S3 GPIO9 (MCLK) -> Pmod I2S2 MCLK`
+  - `S3 GPIO6 (BCLK) -> BT GPIO22`
+  - `S3 GPIO5 (WS/LRCK) -> BT GPIO23`
+  - `S3 GPIO4 (MCLK) -> Pmod I2S2 MCLK`
 - Bluetooth audio return:
   - `BT GPIO21 -> S3 GPIO16`
 - existing DAC / line-in path:
-  - `S3 GPIO15 -> Pmod D/A SDIN`
-  - `Pmod A/D SDOUT -> S3 GPIO14`
+  - `S3 GPIO7 -> Pmod D/A SDIN`
+  - `Pmod A/D SDOUT -> S3 GPIO15`
 
 The sidecar does not need `MCLK` for this design because it is following `BCLK` and `WS` as an I2S slave.
 
