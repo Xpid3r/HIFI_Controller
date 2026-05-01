@@ -120,7 +120,7 @@ constexpr gpio_num_t kPwm = GPIO_NUM_13;
 
 namespace argb {
 
-constexpr gpio_num_t kData = GPIO_NUM_8;
+constexpr gpio_num_t kData = GPIO_NUM_14;
 
 }  // namespace argb
 
@@ -129,7 +129,7 @@ namespace spare {
 // Reserved for optional FT6206 IRQ. Keep board::touch::kInterrupt disabled
 // until the IRQ wire is actually present; otherwise the touch driver would wait
 // on an interrupt that never arrives instead of polling normally.
-constexpr gpio_num_t kTouchInterrupt = GPIO_NUM_14;
+constexpr gpio_num_t kTouchInterrupt = GPIO_NUM_8;
 
 }  // namespace spare
 
@@ -193,7 +193,7 @@ constexpr int kI2cPort = shared_i2c::kPort;
 constexpr int kI2cSda = shared_i2c::kSda;
 constexpr int kI2cScl = shared_i2c::kScl;
 // Leave IRQ disabled for this pin-consolidated map. The driver falls back to
-// polling; GPIO14 is reserved above if IRQ assist is wired later.
+// polling; GPIO8 is reserved above if IRQ assist is wired later.
 constexpr int kInterrupt = GPIO_NUM_NC;
 constexpr int kReset = -1;
 

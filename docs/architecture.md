@@ -76,7 +76,7 @@ Current TFT/LVGL performance baseline:
 - LVGL default refresh cadence currently `16 ms`
 - direct swapped-RGB565 rendering, so the UI no longer does a software byte-swap on every display flush
 - UI task sleep is now driven by LVGL's requested next wake time, clamped into a safe `5-16 ms` range instead of a permanently fixed loop delay
-- FT6206 touch currently shares I2C on `GPIO1`/`GPIO2` with the relay expander and uses polling; `GPIO14` is reserved for optional IRQ assist if the interrupt wire is added later
+- FT6206 touch currently shares I2C on `GPIO1`/`GPIO2` with the relay expander and uses polling; `GPIO8` is reserved for optional IRQ assist if the interrupt wire is added later
 - FT6206 I2C touch timeouts are intentionally short enough that touch-bus hiccups do not stall the UI task for a visibly long period
 
 ### 2. Application/controller layer
