@@ -131,7 +131,7 @@ Fix:
 - the UI task stack was increased from `6144` to `8192` bytes
 
 Later UI validation also confirmed:
-- the TFT remained stable after the async flush / faster-SPI optimization pass
+- the TFT remained stable at the faster SPI rate after the async flush path was backed out
 - the direct swapped-RGB565 render path worked correctly on hardware
 - the current rainbow EQ styling and throttled navigation pulse were accepted as the practical usability baseline
 - later TFT polish also held up on the final branch baseline with `40 MHz` panel SPI, LVGL-driven dynamic UI sleep, and IRQ-assisted touch enabled on compatible hardware

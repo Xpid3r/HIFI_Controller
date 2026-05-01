@@ -739,10 +739,12 @@ void LvglUi::flushDisplay(lv_display_t* display, const lv_area_t* area, uint8_t*
         return;
     }
 
-    if (!self->display_->queueBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
+    if (!self->display_->drawBitmap(area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixelMap)) {
         lv_display_flush_ready(display);
         return;
     }
+
+    lv_display_flush_ready(display);
 }
 
 bool LvglUi::onDisplayTransferDone(void* const userContext) {

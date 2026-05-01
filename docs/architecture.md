@@ -69,7 +69,7 @@ Current repo mapping:
 - `firmware/main_controller/main/managers/UiManager.*`
 
 Current TFT/LVGL performance baseline:
-- queued asynchronous panel flushes with DMA completion signaling back into LVGL
+- synchronous panel flushes; async queued flushes were backed out after they produced persistent main-screen redraw artifacts
 - ILI9341 SPI clock currently running at a validated `40 MHz`
 - LCD transaction queue depth currently `4`
 - LVGL partial draw buffers currently `40` lines each
@@ -250,7 +250,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
-- The display/touch path now runs on the final `0.2.6` usability baseline: `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, async flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus.
+- The display/touch path now runs on the stable usability baseline: `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
