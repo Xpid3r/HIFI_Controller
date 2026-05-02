@@ -105,7 +105,7 @@ constexpr gpio_num_t kI2S0Dout = GPIO_NUM_7;
 constexpr gpio_num_t kBtAudioDin = GPIO_NUM_16;
 
 // Three DS18B20-style temperature sensors share one 1-Wire data bus.
-constexpr gpio_num_t kTempSensorBus = GPIO_NUM_9;
+constexpr gpio_num_t kTempSensorBus = GPIO_NUM_11;
 constexpr gpio_num_t kTempSensor0 = kTempSensorBus;
 constexpr gpio_num_t kTempSensor1 = kTempSensorBus;
 constexpr gpio_num_t kTempSensor2 = kTempSensorBus;
@@ -143,7 +143,7 @@ constexpr bool kPowerButtonActiveLow = true;
 constexpr bool kPowerButtonUsePullup = true;
 constexpr bool kPowerButtonUsePulldown = false;
 
-constexpr gpio_num_t kPowerLed = GPIO_NUM_11;
+constexpr gpio_num_t kPowerLed = GPIO_NUM_9;
 constexpr bool kPowerLedActiveHigh = true;
 
 }  // namespace front_panel
