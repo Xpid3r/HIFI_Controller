@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <limits>
 
 #include "board_pins.h"
 #include "config.h"
@@ -193,6 +194,9 @@ bool App::initializeModules() {
     if (!onboardRgbLed_.init()) {
         ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
     }
+    if (!externalArgbLed_.init()) {
+        ESP_LOGW(TAG, "External ARGB temperature indicator failed, continuing startup");
+    }
 
     if (!settingsManager_.init()) {
         return false;
@@ -221,11 +225,11 @@ bool App::initializeModules() {
         return false;
     }
 
-    if (!uiManager_.init(&commandBus_)) {
+    if (!relayManager_.init()) {
         return false;
     }
 
-    if (!relayManager_.init()) {
+    if (!uiManager_.init(&commandBus_)) {
         return false;
     }
 
@@ -1359,15 +1363,16 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
     }
 
     bool fanEnabled = false;
+    float maxTempC = std::numeric_limits<float>::quiet_NaN();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
-        state_.temperatures.sensors[sensorIndex].valid = true;
+        state_.temperatures.sensors[sensorIndex].valid = std::isfinite(temperatureC);
 
         if (state_.powerState == PowerState::Fault || state_.faults.any()) {
             state_.fanState = FanState::ForcedOn;
         } else {
-            const float maxTempC = state_.temperatures.maxCelsius();
+            maxTempC = state_.temperatures.maxCelsius();
             if (!std::isnan(maxTempC)) {
                 if (maxTempC >= config::kFanEnableC) {
                     state_.fanState = FanState::Cooling;
@@ -1378,10 +1383,12 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         }
         fanEnabled = (state_.fanState != FanState::Off);
         state_.relay.fanEnabled = fanEnabled;
+        maxTempC = state_.temperatures.maxCelsius();
         xSemaphoreGive(stateMutex_);
     }
 
     relayManager_.setFanEnabled(fanEnabled);
+    (void)externalArgbLed_.setTemperature(maxTempC);
 }
 
 void App::enterFault(const FaultFlag flag, const char* reason) {

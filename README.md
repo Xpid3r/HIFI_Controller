@@ -4,7 +4,7 @@ This project is my sveinspróf, the Icelandic journeyman's examination / final t
 
 HIFI Controller is a two-board ESP32 hi-fi control system for a custom audio amplifier. The main ESP32-S3 controller owns the user interface, source selection, relay sequencing, safety state, settings, audio processing, EQ, and final DAC output. A secondary Classic Bluetooth ESP32 sidecar handles A2DP/AVRCP Bluetooth audio and sends decoded PCM back to the main controller over an I2S handoff link.
 
-The project is a practical prototype rather than a polished consumer product. It already contains real firmware for display/touch control, front-panel behavior, line-in audio, Bluetooth audio handoff, playback metadata, persistent settings, relay sequencing, clip response, and a 7-band EQ. The main ESP32-S3 pinout is now consolidated for the current breakout/PCB test build; the remaining hardware-facing gaps are mostly the PCF8574AN relay-driver migration, thermal-sensor backend, fan/ARGB feature activation, and future source routing.
+The project is a practical prototype rather than a polished consumer product. It already contains real firmware for display/touch control, front-panel behavior, line-in audio, Bluetooth audio handoff, playback metadata, persistent settings, relay sequencing, clip response, temperature monitoring, relay-expander outputs, and a 7-band EQ. The main ESP32-S3 pinout is now consolidated for the current breakout/PCB test build; the remaining hardware-facing gaps are mostly fan PWM/tach behavior, deeper ARGB modes, and future source routing.
 
 ## Main Features
 
@@ -13,7 +13,8 @@ The project is a practical prototype rather than a polished consumer product. It
 - LVGL touchscreen UI on an ILI9341 landscape TFT with FT6206 capacitive touch.
 - Main screen with source selection, volume, mute, Bluetooth device/track metadata, progress display, EQ access, and settings access.
 - Front-panel momentary switch for power/standby, Bluetooth transport gestures, submenu back navigation, and LED feedback.
-- Relay-controlled amplifier sequencing for speaker mute, amp enable, inrush/soft-start, Bluetooth power, and fan control.
+- PCF8574AN relay-expander outputs for speaker mute, amp enable, inrush/soft-start, Bluetooth power, fan power, and three spare relay channels.
+- DS18B20-style temperature probes on a shared 1-Wire bus, with the external ARGB fan color driven from the hottest valid reading.
 - Wired line-in path through a Digilent Pmod I2S2, with the ESP32-S3 as the I2S clock master.
 - Bluetooth audio handoff where the sidecar is an I2S slave transmitter and the main controller keeps ownership of the DAC/output path.
 - Persistent main volume, EQ state, custom EQ curve, preferred source, screen brightness setting, and front-panel light setting.
@@ -44,10 +45,10 @@ The current prototype is built around:
 - Touch: FT6206 capacitive touch over I2C.
 - Audio interface: Digilent Pmod I2S2 for wired ADC/DAC audio.
 - Amplifier: external custom class-AB power amplifier.
-- Outputs: I2C relay-expander block planned for speaker mute, amplifier enable, inrush/soft-start, Bluetooth power, fan enable, and three spare relay outputs.
+- Outputs: PCF8574AN I2C relay-expander block for speaker mute, amplifier enable, inrush/soft-start, Bluetooth power, fan enable, and three spare relay outputs.
 - Input: front-panel momentary power switch with an LED indicator.
 
-The current consolidated GPIO map is documented in `docs/main-controller-wiring.md`. It includes the pins to keep unused on the ESP32-S3 module, the full S3 device map, the Bluetooth-sidecar handoff map, pull-up and level-shifter notes, and the relay-expander plan.
+The current consolidated GPIO map is documented in `docs/main-controller-wiring.md`. It includes the pins to keep unused on the ESP32-S3 module, the full S3 device map, the Bluetooth-sidecar handoff map, pull-up and level-shifter notes, and the relay-expander implementation.
 
 ## Firmware Architecture
 
@@ -117,7 +118,7 @@ Useful starting points:
 
 - `docs/architecture.md` for the full system architecture and current state.
 - `docs/build.md` for the workspace and PlatformIO build workflow.
-- `docs/main-controller-wiring.md` for the consolidated ESP32-S3 pin map and relay-expander plan.
+- `docs/main-controller-wiring.md` for the consolidated ESP32-S3 pin map and relay-expander implementation.
 - `docs/bluetooth/protocol.md` for the controller-to-sidecar protocol.
 - `docs/bluetooth/audio-handoff.md` for the Bluetooth I2S audio handoff history.
 - `docs/audio/equalizer.md` for the EQ/DSP implementation.
@@ -125,9 +126,8 @@ Useful starting points:
 
 ## Current Limitations
 
-- Thermal sensing is still placeholder-backed in firmware, even though the safety/fault structure is present.
-- Relay outputs are still disabled in firmware until the documented PCF8574AN active-low expander plan is implemented in `RelayManager`.
-- Fan tach/PWM and external ARGB pins are allocated in the consolidated map, but those features still need their backend activation and final hardware validation.
+- Fan tach/PWM pins are allocated in the consolidated map, but closed-loop fan speed control still needs backend implementation and final hardware validation.
+- External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.
 - The Settings display/lights page is still a placeholder.

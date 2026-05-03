@@ -23,14 +23,16 @@ public:
 private:
     bool initializeBus();
     bool configureExpander();
-    bool writeRegister(std::uint8_t reg, std::uint8_t value) const;
     bool writeOutputLatch() const;
     bool setRelayChannel(std::uint8_t channel, bool enabled);
+    void applyRelayChannelToLatch(std::uint8_t channel, bool enabled, std::uint8_t* latch) const;
     [[nodiscard]] std::uint8_t relayMask(std::uint8_t channel) const;
+    [[nodiscard]] std::uint8_t inactiveLatch() const;
 
     i2c_master_bus_handle_t busHandle_ {nullptr};
     i2c_master_dev_handle_t deviceHandle_ {nullptr};
-    std::uint8_t outputLatch_ {0};
+    std::uint8_t outputLatch_ {0xFF};
+    bool busCreated_ {false};
     bool expanderAvailable_ {false};
     bool unavailableWarningLogged_ {false};
     bool speakerMuted_ {true};

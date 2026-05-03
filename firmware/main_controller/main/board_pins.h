@@ -16,11 +16,9 @@ namespace board {
 //   - GPIO43/44: console UART0
 //   - GPIO47/48: 1.8 V domain on ESP32-S3-WROOM-2
 //
-// Relays are intentionally moved off direct GPIOs and onto a shared-I2C
-// expander so the physical relay header can expose all 8 relay channels
-// without consuming the remaining clean S3 pins. The current hardware plan is
-// PCF8574AN active-low at 7-bit address 0x3F, but the firmware keeps the older
-// disabled MCP23017-style placeholder until that driver migration lands.
+// Relays are intentionally moved off direct GPIOs and onto a PCF8574AN on the
+// shared I2C bus so the physical relay header can expose all 8 relay channels
+// without consuming the remaining clean S3 pins.
 
 namespace shared_i2c {
 
@@ -33,16 +31,17 @@ constexpr unsigned int kClockHz = 400000;
 
 namespace relay {
 
-// Disabled MCP23017-compatible placeholder on the shared I2C bus. The tested
-// relay hardware plan is PCF8574AN with active-low relay inputs; update this
-// block and RelayManager before setting kEnabled true.
+// PCF8574AN relay expander on the shared I2C bus. Address pins are strapped
+// high, giving 7-bit firmware address 0x3F. Relay board inputs are active-low,
+// and the PCF8574AN powers up with its quasi-bidirectional pins high, which is
+// the inactive state for this relay block.
 constexpr int kI2cPort = shared_i2c::kPort;
 constexpr gpio_num_t kI2cSda = shared_i2c::kSda;
 constexpr gpio_num_t kI2cScl = shared_i2c::kScl;
-constexpr unsigned int kI2cClockHz = shared_i2c::kClockHz;
-constexpr uint8_t kI2cAddress = 0x20;
-constexpr bool kActiveHigh = true;
-constexpr bool kEnabled = false;
+constexpr unsigned int kI2cClockHz = 100000;
+constexpr uint8_t kI2cAddress = 0x3F;
+constexpr bool kActiveHigh = false;
+constexpr bool kEnabled = true;
 
 constexpr uint8_t kSpeakerMute = 0;
 constexpr uint8_t kAmpEnable = 1;
@@ -123,7 +122,14 @@ constexpr gpio_num_t kPwm = GPIO_NUM_13;
 
 namespace argb {
 
+// Thermalright TL-C14CW-S 140 mm fan ARGB input. Thermalright documents this
+// as a 3-pin 5 V ARGB connector but does not publish the internal LED count.
+// Sending extra pixels is harmless on a one-way ARGB chain, so keep a little
+// headroom for the fan's hidden LED string.
 constexpr gpio_num_t kData = GPIO_NUM_14;
+constexpr bool kEnabled = true;
+constexpr std::size_t kPixelCount = 32;
+constexpr unsigned int kResolutionHz = 10 * 1000 * 1000;
 
 }  // namespace argb
 

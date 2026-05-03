@@ -215,7 +215,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - `firmware/main_controller/main/managers/AudioManager.*`: audio task-facing control, passthrough servicing, DSP insertion, source-selectable I2S RX routing, metering, clip-event detection, and test tone handling
 - `firmware/main_controller/main/App.*`: source sequencing, mute interlocks, standby/run behavior, clip-response policy, and audio-task scheduling
 - `firmware/main_controller/main/board_pins.h`: centralized Pmod I2S2 pins plus the Bluetooth-sidecar I2S data-input pin
-- `docs/main-controller-wiring.md`: consolidated ESP32-S3 wiring table, reserved-pin list, pull-up/level-shifter notes, and relay-expander plan
+- `docs/main-controller-wiring.md`: consolidated ESP32-S3 wiring table, reserved-pin list, pull-up/level-shifter notes, and relay-expander implementation
 - `firmware/bt_module/main/audio/BtAudioOutput.*`: sidecar I2S slave transmitter for decoded Bluetooth PCM
 - `docs/bluetooth/audio-handoff.md`: detailed traceable history of the Bluetooth audio bring-up and PSRAM stabilization work
 - `docs/audio/equalizer.md`: controller EQ/DSP baseline, UI behavior, and persistence model
@@ -253,6 +253,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs on the stable usability baseline: `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus.
 - The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB remains on `GPIO38`.
+- Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. The external ARGB fan uses the hottest valid reading as a simple blue-to-green-to-red temperature indicator.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -386,6 +387,9 @@ The front-panel LED policy is controller-owned:
 - relay state debug is visible on screen
 - front-panel power button is implemented, including main-screen Bluetooth transport gestures and submenu back behavior
 - front-panel indicator LED policy is implemented
+- PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block
+- DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
+- external ARGB on `GPIO14` is implemented as a temperature-color indicator
 
 ## Current fit and remaining incoherences
 The repo now fits the target architecture well overall. The main remaining gaps are in backend completeness rather than structure.
@@ -397,8 +401,8 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Relay outputs are allocated through the shared-I2C expander plan, but the firmware still has relays disabled until the PCF8574AN active-low driver change is made.
-- Thermal, fan, and ARGB pins are allocated in the consolidated map, but the corresponding feature backends still need final implementation and validation.
+- Closed-loop fan PWM/tach behavior still needs final implementation and validation; the current fan policy only controls fan power through the relay state.
+- External ARGB is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.
 - The current EQ feature is a strong first release slice, but it is still a global controller EQ:

@@ -51,6 +51,10 @@ constexpr uint32_t kFrontPanelLedPwmFrequencyHz = 5000;
 constexpr float kOvertempTripC = 85.0f;
 constexpr float kFanEnableC = 55.0f;
 constexpr float kFanDisableC = 45.0f;
+constexpr float kArgbTemperatureCoolC = 25.0f;
+constexpr float kArgbTemperatureNormalC = 45.0f;
+constexpr float kArgbTemperatureHotC = 75.0f;
+constexpr uint8_t kArgbTemperatureBrightness = 64;
 
 constexpr uint32_t kAudioSampleRateHz = 48000;
 constexpr uint32_t kAudioChannelCount = 2;

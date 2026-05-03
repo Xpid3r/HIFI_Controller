@@ -7,12 +7,6 @@
 namespace {
 constexpr const char* TAG = "RelayManager";
 
-constexpr std::uint8_t kRegIodirA = 0x00;
-constexpr std::uint8_t kRegIodirB = 0x01;
-constexpr std::uint8_t kRegGppuA = 0x0C;
-constexpr std::uint8_t kRegGppuB = 0x0D;
-constexpr std::uint8_t kRegOlatA = 0x14;
-constexpr std::uint8_t kRegOlatB = 0x15;
 constexpr int kTransferTimeoutMs = 20;
 }
 
@@ -34,8 +28,9 @@ bool RelayManager::init() {
     unavailableWarningLogged_ = false;
     setAllSafe();
     ESP_LOGI(TAG,
-             "Relay expander configured at I2C0 0x%02X with safe boot defaults",
-             static_cast<unsigned>(board::relay::kI2cAddress));
+             "PCF8574AN relay expander configured at I2C0 0x%02X with active-%s safe boot defaults",
+             static_cast<unsigned>(board::relay::kI2cAddress),
+             board::relay::kActiveHigh ? "high" : "low");
     return true;
 }
 
@@ -105,21 +100,27 @@ bool RelayManager::initializeBus() {
     const i2c_port_num_t port = static_cast<i2c_port_num_t>(board::relay::kI2cPort);
 
     if (busHandle_ == nullptr) {
-        i2c_master_bus_config_t busConfig {};
-        busConfig.i2c_port = port;
-        busConfig.sda_io_num = board::relay::kI2cSda;
-        busConfig.scl_io_num = board::relay::kI2cScl;
-        busConfig.clk_source = I2C_CLK_SRC_DEFAULT;
-        busConfig.glitch_ignore_cnt = 7;
-        busConfig.flags.enable_internal_pullup = true;
+        esp_err_t err = i2c_master_get_bus_handle(port, &busHandle_);
+        if (err == ESP_OK) {
+            busCreated_ = false;
+        } else {
+            i2c_master_bus_config_t busConfig {};
+            busConfig.i2c_port = port;
+            busConfig.sda_io_num = board::relay::kI2cSda;
+            busConfig.scl_io_num = board::relay::kI2cScl;
+            busConfig.clk_source = I2C_CLK_SRC_DEFAULT;
+            busConfig.glitch_ignore_cnt = 7;
+            busConfig.flags.enable_internal_pullup = true;
 
-        esp_err_t err = i2c_new_master_bus(&busConfig, &busHandle_);
-        if (err == ESP_ERR_INVALID_STATE) {
-            err = i2c_master_get_bus_handle(port, &busHandle_);
+            err = i2c_new_master_bus(&busConfig, &busHandle_);
+            if (err == ESP_OK) {
+                busCreated_ = true;
+            }
         }
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Failed to initialize relay I2C bus: %s", esp_err_to_name(err));
             busHandle_ = nullptr;
+            busCreated_ = false;
             return false;
         }
     }
@@ -130,6 +131,14 @@ bool RelayManager::initializeBus() {
                  "Relay expander probe failed at 0x%02X: %s",
                  static_cast<unsigned>(board::relay::kI2cAddress),
                  esp_err_to_name(probeErr));
+        if (busCreated_ && deviceHandle_ == nullptr) {
+            const esp_err_t delErr = i2c_del_master_bus(busHandle_);
+            if (delErr != ESP_OK) {
+                ESP_LOGW(TAG, "Failed to release relay-created I2C bus after probe failure: %s", esp_err_to_name(delErr));
+            }
+            busHandle_ = nullptr;
+            busCreated_ = false;
+        }
         return false;
     }
 
@@ -151,40 +160,25 @@ bool RelayManager::initializeBus() {
 }
 
 bool RelayManager::configureExpander() {
-    outputLatch_ = relayMask(board::relay::kSpeakerMute);
-
-    // Program the output latches before changing the pins from high-Z inputs to
-    // outputs so the relay bank lands directly in the safe state.
-    if (!writeRegister(kRegOlatA, outputLatch_) ||
-        !writeRegister(kRegOlatB, 0x00) ||
-        !writeRegister(kRegGppuA, 0x00) ||
-        !writeRegister(kRegGppuB, 0x00) ||
-        !writeRegister(kRegIodirB, 0xFF) ||
-        !writeRegister(kRegIodirA, 0x00)) {
-        return false;
-    }
-
-    return true;
+    outputLatch_ = inactiveLatch();
+    applyRelayChannelToLatch(board::relay::kSpeakerMute, true, &outputLatch_);
+    return writeOutputLatch();
 }
 
-bool RelayManager::writeRegister(const std::uint8_t reg, const std::uint8_t value) const {
+bool RelayManager::writeOutputLatch() const {
     if (deviceHandle_ == nullptr) {
         ESP_LOGE(TAG, "Relay expander write attempted before device initialization");
         return false;
     }
 
-    const std::uint8_t buffer[] = {reg, value};
+    const std::uint8_t buffer[] = {outputLatch_};
     const esp_err_t err = i2c_master_transmit(deviceHandle_, buffer, sizeof(buffer), kTransferTimeoutMs);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Relay expander register 0x%02X write failed: %s", reg, esp_err_to_name(err));
+        ESP_LOGE(TAG, "Relay expander output write 0x%02X failed: %s", outputLatch_, esp_err_to_name(err));
         return false;
     }
 
     return true;
-}
-
-bool RelayManager::writeOutputLatch() const {
-    return writeRegister(kRegOlatA, outputLatch_);
 }
 
 bool RelayManager::setRelayChannel(const std::uint8_t channel, const bool enabled) {
@@ -202,13 +196,8 @@ bool RelayManager::setRelayChannel(const std::uint8_t channel, const bool enable
         return false;
     }
 
-    const bool activeLevel = board::relay::kActiveHigh ? enabled : !enabled;
     const std::uint8_t previousLatch = outputLatch_;
-    if (activeLevel) {
-        outputLatch_ |= mask;
-    } else {
-        outputLatch_ &= static_cast<std::uint8_t>(~mask);
-    }
+    applyRelayChannelToLatch(channel, enabled, &outputLatch_);
 
     if (outputLatch_ == previousLatch) {
         return true;
@@ -222,9 +211,33 @@ bool RelayManager::setRelayChannel(const std::uint8_t channel, const bool enable
     return true;
 }
 
+void RelayManager::applyRelayChannelToLatch(const std::uint8_t channel,
+                                            const bool enabled,
+                                            std::uint8_t* const latch) const {
+    if (latch == nullptr) {
+        return;
+    }
+
+    const std::uint8_t mask = relayMask(channel);
+    if (mask == 0) {
+        return;
+    }
+
+    const bool activeLevel = board::relay::kActiveHigh ? enabled : !enabled;
+    if (activeLevel) {
+        *latch |= mask;
+    } else {
+        *latch &= static_cast<std::uint8_t>(~mask);
+    }
+}
+
 std::uint8_t RelayManager::relayMask(const std::uint8_t channel) const {
     if (channel >= 8) {
         return 0;
     }
     return static_cast<std::uint8_t>(1U << channel);
+}
+
+std::uint8_t RelayManager::inactiveLatch() const {
+    return board::relay::kActiveHigh ? 0x00 : 0xFF;
 }

@@ -22,8 +22,8 @@ The current main-controller board is an `ESP32-S3-WROOM-2-N32R16V` / DevKitC-sty
 
 | Function block | Signal | ESP32-S3 GPIO | Direction from S3 | Connects to | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Shared I2C | SDA | `GPIO1` | bidirectional | FT6206 SDA, future relay expander SDA | Use external pull-up to `3.3 V` on the PCB. |
-| Shared I2C | SCL | `GPIO2` | output / bidirectional | FT6206 SCL, future relay expander SCL | Use external pull-up to `3.3 V` on the PCB. |
+| Shared I2C | SDA | `GPIO1` | bidirectional | FT6206 SDA, PCF8574AN SDA | Use external pull-up to `3.3 V` on the PCB. |
+| Shared I2C | SCL | `GPIO2` | output / bidirectional | FT6206 SCL, PCF8574AN SCL | Use external pull-up to `3.3 V` on the PCB. |
 | TFT SPI | SCK | `GPIO42` | output | ILI9341 SCK/CLK | Dedicated panel SPI clock. |
 | TFT SPI | MOSI | `GPIO41` | output | ILI9341 MOSI/SDI | Display write data only; MISO is not used. |
 | TFT SPI | CS | `GPIO40` | output | ILI9341 CS | Active low. |
@@ -43,7 +43,7 @@ The current main-controller board is an `ESP32-S3-WROOM-2-N32R16V` / DevKitC-sty
 | Temperature sensors | 1-Wire data | `GPIO11` | bidirectional | All three DS18B20-style sensors | One shared bus for all sensors; use one external pull-up to `3.3 V`. |
 | 4-wire fan | Tach | `GPIO12` | input | Fan tach output | Fan tach is normally open-collector; use a pull-up to `3.3 V`. |
 | 4-wire fan | PWM | `GPIO13` | output | Fan PWM input | Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
-| External ARGB | Data | `GPIO14` | output | ARGB data input | Use level shifting for 5 V LED strips/modules. |
+| External ARGB | Data | `GPIO14` | output | Thermalright TL-C14CW-S fan ARGB input | Uses a 32-pixel transmit budget and temperature color mapping. Use level shifting for the fan's 5 V ARGB input. |
 | Front panel | Power button | `GPIO10` | input | Momentary switch to ground | Active low; firmware enables the internal pull-up. |
 | Front panel | Power LED | `GPIO9` | output | Front-panel LED driver/resistor | Active high PWM output. |
 | Onboard status RGB | Data | `GPIO38` | output | Onboard addressable RGB LED | DevKitC onboard status LED; no external wiring. |
@@ -62,11 +62,11 @@ The BT sidecar does not need `MCLK` in this topology. It follows the S3-generate
 
 Avoid `GPIO16` and `GPIO17` on the BT WROVER module because they are used internally by PSRAM. Avoid `GPIO6`-`GPIO11` for flash, use the boot strapping pins with care, and keep `GPIO1`/`GPIO3` free if the serial console/programming UART is needed.
 
-## Relay Expander Plan
+## Relay Expander
 
 The S3 no longer spends direct GPIOs on relay outputs. The physical relay block should be on the shared I2C bus so all eight relay channels can be exposed.
 
-The current hardware plan is:
+The current relay hardware is:
 
 | Item | Value |
 | --- | --- |
@@ -80,7 +80,7 @@ The current hardware plan is:
 
 Do not use all-low address pins on the `PCF8574A` family here. In 7-bit firmware notation that would be `0x38`, which collides with the FT6206 touch controller.
 
-Planned relay channel allocation:
+Relay channel allocation:
 
 | PCF8574 pin | Relay function |
 | --- | --- |
@@ -93,7 +93,23 @@ Planned relay channel allocation:
 | `P6` | Spare relay output |
 | `P7` | Spare relay output |
 
-Firmware note: current firmware keeps relay outputs disabled in `board_pins.h`, and the existing `RelayManager` implementation is still the earlier MCP23017-style register driver. Before enabling relay outputs on the PCF8574AN hardware, update the relay driver to PCF8574 byte-latch semantics, set the address to `0x3F`, use active-low polarity, and configure the relay expander at a PCF8574-safe `100 kHz` I2C speed. If the shared I2C API does not support mixed per-device bus speeds cleanly, run the shared `GPIO1`/`GPIO2` bus at `100 kHz`.
+Firmware now uses PCF8574 byte-latch semantics, address `0x3F`, active-low polarity, and a PCF8574-safe `100 kHz` I2C device speed. The shared bus still allows the FT6206 touch controller to keep its own faster device speed.
+
+## Temperature And ARGB Behavior
+
+The three temperature probes are expected to be DS18B20-compatible sensors in externally powered 3-wire mode. They share the single `GPIO11` 1-Wire data bus and one external pull-up to `3.3 V`.
+
+At boot, firmware searches the 1-Wire bus and keeps up to three DS18B20 ROMs. Each thermal poll starts one shared conversion, waits for the 12-bit conversion window, then reads each discovered sensor individually. Missing or CRC-failed readings are marked invalid in the UI.
+
+The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` is currently used as a simple temperature indicator based on the hottest valid sensor. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
+
+| Temperature | ARGB color |
+| --- | --- |
+| `25 C` and below | Cool blue |
+| `45 C` | Normal green |
+| `75 C` and above | Hot red |
+
+Temperatures between those points interpolate smoothly from blue to green to red. If no valid sensor reading is available, the external ARGB output is cleared.
 
 ## Pull-Ups And Level Shifting
 
@@ -103,7 +119,7 @@ Firmware note: current firmware keeps relay outputs disabled in `board_pins.h`, 
 | 1-Wire temperature bus `GPIO11` | One external pull-up to `3.3 V`, typically `4.7 k`. |
 | Fan tach `GPIO12` | Pull up to `3.3 V`; do not pull tach up to the fan's 12 V rail. |
 | Fan PWM `GPIO13` | Prefer open-drain or MOSFET level-shifted drive. On the WPI410, use the bidirectional `TXI` / `TXO` channel for PWM if level shifting is needed. |
-| External ARGB `GPIO14` | Level shift the data line if the ARGB device is powered from `5 V`. |
+| External ARGB `GPIO14` | Level shift the data line if the ARGB device is powered from `5 V`. Firmware assumes WS2812-style 800 kHz ARGB signaling through the ESP-IDF `led_strip` component. |
 | Front-panel LED `GPIO9` | Use an appropriate resistor or transistor driver for the actual LED current. |
 
 ## Current Firmware Status
@@ -116,7 +132,7 @@ Firmware note: current firmware keeps relay outputs disabled in `board_pins.h`, 
 | Bluetooth sidecar UART/I2S | Implemented and hardware-tested on the consolidated map. |
 | Front-panel button/LED | Implemented on `GPIO10` and `GPIO9`. |
 | Onboard status RGB | Implemented on `GPIO38`. |
-| Temperature sensors | Pin allocated on `GPIO11`; backend driver is still placeholder-backed. |
-| Fan tach/PWM | Pins allocated on `GPIO12`/`GPIO13`; full fan-control backend still needs final hardware validation. |
-| External ARGB | Pin allocated on `GPIO14`; feature is not active yet. |
-| Relay expander | Header plan documented for PCF8574AN; firmware driver migration is still pending and relays remain disabled. |
+| Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
+| Fan tach/PWM | Pins allocated on `GPIO12`/`GPIO13`; closed-loop fan-control backend still needs final hardware validation. |
+| External ARGB | Implemented on `GPIO14` as a hottest-sensor temperature indicator. |
+| Relay expander | Implemented for PCF8574AN at `0x3F` with active-low relay inputs. |

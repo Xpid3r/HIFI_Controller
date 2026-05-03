@@ -343,17 +343,17 @@ bool Ft6206Touch::initializeBus() {
 
     const i2c_port_num_t port = static_cast<i2c_port_num_t>(board::touch::kI2cPort);
 
-    i2c_master_bus_config_t busConfig {};
-    busConfig.i2c_port = port;
-    busConfig.sda_io_num = static_cast<gpio_num_t>(board::touch::kI2cSda);
-    busConfig.scl_io_num = static_cast<gpio_num_t>(board::touch::kI2cScl);
-    busConfig.clk_source = I2C_CLK_SRC_DEFAULT;
-    busConfig.glitch_ignore_cnt = 7;
-    busConfig.flags.enable_internal_pullup = true;
+    esp_err_t err = i2c_master_get_bus_handle(port, &busHandle_);
+    if (err != ESP_OK) {
+        i2c_master_bus_config_t busConfig {};
+        busConfig.i2c_port = port;
+        busConfig.sda_io_num = static_cast<gpio_num_t>(board::touch::kI2cSda);
+        busConfig.scl_io_num = static_cast<gpio_num_t>(board::touch::kI2cScl);
+        busConfig.clk_source = I2C_CLK_SRC_DEFAULT;
+        busConfig.glitch_ignore_cnt = 7;
+        busConfig.flags.enable_internal_pullup = true;
 
-    esp_err_t err = i2c_new_master_bus(&busConfig, &busHandle_);
-    if (err == ESP_ERR_INVALID_STATE) {
-        err = i2c_master_get_bus_handle(port, &busHandle_);
+        err = i2c_new_master_bus(&busConfig, &busHandle_);
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize touch I2C bus: %s", esp_err_to_name(err));
