@@ -16,9 +16,11 @@ namespace board {
 //   - GPIO43/44: console UART0
 //   - GPIO47/48: 1.8 V domain on ESP32-S3-WROOM-2
 //
-// Relays are intentionally moved off direct GPIOs and onto an MCP23017-class
-// I2C expander so the physical relay header can expose all 8 relay channels
-// without consuming the remaining clean S3 pins.
+// Relays are intentionally moved off direct GPIOs and onto a shared-I2C
+// expander so the physical relay header can expose all 8 relay channels
+// without consuming the remaining clean S3 pins. The current hardware plan is
+// PCF8574AN active-low at 7-bit address 0x3F, but the firmware keeps the older
+// disabled MCP23017-style placeholder until that driver migration lands.
 
 namespace shared_i2c {
 
@@ -31,8 +33,9 @@ constexpr unsigned int kClockHz = 400000;
 
 namespace relay {
 
-// MCP23017-compatible expander on the shared I2C bus. Relay channels are on
-// GPA0-GPA7 and are active-high to match the current relay-driver semantics.
+// Disabled MCP23017-compatible placeholder on the shared I2C bus. The tested
+// relay hardware plan is PCF8574AN with active-low relay inputs; update this
+// block and RelayManager before setting kEnabled true.
 constexpr int kI2cPort = shared_i2c::kPort;
 constexpr gpio_num_t kI2cSda = shared_i2c::kSda;
 constexpr gpio_num_t kI2cScl = shared_i2c::kScl;
@@ -161,11 +164,8 @@ constexpr unsigned int kResolutionHz = 10 * 1000 * 1000;
 
 namespace display {
 
-// TODO: Replace these placeholder SPI TFT pins with the final wiring for the
-// Adafruit ILI9341 breakout.
-//
-// For conservative bring-up on the Adafruit breakout, leave reset at `-1`
-// first. The board has TFT auto-reset circuitry. The breakout `Lite` pin
+// Consolidated wiring for the Adafruit ILI9341 breakout. Leave reset at `-1`
+// because the board has TFT auto-reset circuitry. The breakout `Lite` pin
 // supports backlight control and can be PWM-driven in principle, but PWM on
 // `Lite` caused visible display corruption in this prototype build. The
 // firmware therefore treats backlight as on/off only for now while still using
@@ -187,8 +187,7 @@ constexpr bool kMirrorY = false;
 
 namespace touch {
 
-// TODO: Update these capacitive touch pins to match your final FT6206 wiring.
-// Touch shares I2C0 with the relay expander.
+// FT6206 capacitive touch shares I2C0 with the relay expander.
 constexpr int kI2cPort = shared_i2c::kPort;
 constexpr int kI2cSda = shared_i2c::kSda;
 constexpr int kI2cScl = shared_i2c::kScl;

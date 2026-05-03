@@ -1,13 +1,12 @@
 # Bluetooth Wiring
 
-This document will capture the physical interface between the main controller and the Bluetooth-side ESP board.
+This document captures the physical interface between the main controller and the Bluetooth-side ESP board. For the full ESP32-S3 pin map, including TFT, touch, Pmod, fan, ARGB, front panel, relay expander, and reserved pins, see `docs/main-controller-wiring.md`.
 
-## Planned topics
+## Scope
 - chosen transport between boards
 - GPIO assignments on both boards
-- power-enable and reset behavior
-- ground, shield, and level assumptions
-- any audio-path connections that are separate from the control link
+- ground and level assumptions for the control and audio handoff
+- audio-path connections that are separate from the control link
 
 ## Current bring-up assumption
 - control transport: UART
@@ -43,5 +42,5 @@ This document will capture the physical interface between the main controller an
 - avoid `GPIO16` and `GPIO17` on the BT sidecar for general wiring because the WROVER module uses them internally
 - the S3 does not need a second audio clock set for Bluetooth on this design; it only switches which data input pin it reads
 - the sidecar does not need `MCLK` for the current handoff plan because it follows `BCLK` / `WS` as an I2S slave transmitter
-- the audio wiring above is the consolidated PCB-routing test map and should be revalidated on hardware
+- the audio wiring above is the consolidated PCB-routing test map and has been validated on the current hardware test build
 - the BT sidecar module in use is `ESP32-WROVER-IE-N8R8`, so the board also provides on-module PSRAM for large audio buffering
