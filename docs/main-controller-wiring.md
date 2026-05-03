@@ -103,6 +103,8 @@ At boot, firmware searches the 1-Wire bus and keeps up to three DS18B20 ROMs. Ea
 
 The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` is currently used as a simple temperature indicator based on the hottest valid sensor. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
 
+The ARGB temperature indicator follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when the front-panel 5-tap gesture disables lights.
+
 | Temperature | ARGB color |
 | --- | --- |
 | `25 C` and below | Cool blue |

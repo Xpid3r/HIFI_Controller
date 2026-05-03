@@ -383,6 +383,22 @@ FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
     }
 }
 
+bool App::desiredExternalArgbTemperatureLocked(float* const temperatureC) const {
+    if (state_.powerState != PowerState::Run || !state_.settings.lightsEnabled) {
+        return false;
+    }
+
+    const float maxTempC = state_.temperatures.maxCelsius();
+    if (!std::isfinite(maxTempC)) {
+        return false;
+    }
+
+    if (temperatureC != nullptr) {
+        *temperatureC = maxTempC;
+    }
+    return true;
+}
+
 void App::pollFrontPanelInputs(const TickType_t nowTicks) {
     const FrontPanelEvent event = frontPanelSwitchManager_.poll(nowTicks);
 
@@ -416,6 +432,9 @@ void App::resolveFrontPanelTapSequence(const TickType_t nowTicks) {
     bool shouldDispatch = false;
     bool shouldSaveSettings = false;
     PersistentSettings settingsToSave {};
+    bool shouldApplyExternalArgb = false;
+    bool showExternalArgb = false;
+    float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) != pdTRUE) {
         return;
@@ -469,11 +488,21 @@ void App::resolveFrontPanelTapSequence(const TickType_t nowTicks) {
             state_.settings.lightsEnabled = !state_.settings.lightsEnabled;
             settingsToSave = state_.settings;
             shouldSaveSettings = true;
+            shouldApplyExternalArgb = true;
+            showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
             ESP_LOGI(TAG, "Front-panel five tap -> lights %s", state_.settings.lightsEnabled ? "enabled" : "disabled");
             break;
     }
 
     xSemaphoreGive(stateMutex_);
+
+    if (shouldApplyExternalArgb) {
+        if (showExternalArgb) {
+            (void)externalArgbLed_.setTemperature(externalArgbTempC);
+        } else {
+            (void)externalArgbLed_.turnOff();
+        }
+    }
 
     if (shouldSaveSettings) {
         markSettingsDirty(settingsToSave);
@@ -801,11 +830,19 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
             relayManager_.setAmpEnabled(true);
             relayManager_.setInrushEnabled(false);
 
+            bool showExternalArgb = false;
+            float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.powerState = PowerState::Run;
                 state_.relay.ampEnabled = true;
                 state_.relay.inrushEnabled = false;
+                showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
                 xSemaphoreGive(stateMutex_);
+            }
+            if (showExternalArgb) {
+                (void)externalArgbLed_.setTemperature(externalArgbTempC);
+            } else {
+                (void)externalArgbLed_.turnOff();
             }
 
             queueSourceSelection(pendingSource_, nowTicks);
@@ -1177,6 +1214,7 @@ void App::transitionToStandby() {
     // bring-up cycle before the next real source activation.
     audioManager_.setSource(AudioSource::None);
     applySpeakerMuteState(true);
+    (void)externalArgbLed_.turnOff();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.powerState = PowerState::Standby;
@@ -1363,7 +1401,8 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
     }
 
     bool fanEnabled = false;
-    float maxTempC = std::numeric_limits<float>::quiet_NaN();
+    bool showExternalArgb = false;
+    float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
@@ -1372,7 +1411,7 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         if (state_.powerState == PowerState::Fault || state_.faults.any()) {
             state_.fanState = FanState::ForcedOn;
         } else {
-            maxTempC = state_.temperatures.maxCelsius();
+            const float maxTempC = state_.temperatures.maxCelsius();
             if (!std::isnan(maxTempC)) {
                 if (maxTempC >= config::kFanEnableC) {
                     state_.fanState = FanState::Cooling;
@@ -1383,12 +1422,16 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         }
         fanEnabled = (state_.fanState != FanState::Off);
         state_.relay.fanEnabled = fanEnabled;
-        maxTempC = state_.temperatures.maxCelsius();
+        showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
         xSemaphoreGive(stateMutex_);
     }
 
     relayManager_.setFanEnabled(fanEnabled);
-    (void)externalArgbLed_.setTemperature(maxTempC);
+    if (showExternalArgb) {
+        (void)externalArgbLed_.setTemperature(externalArgbTempC);
+    } else {
+        (void)externalArgbLed_.turnOff();
+    }
 }
 
 void App::enterFault(const FaultFlag flag, const char* reason) {

@@ -53,6 +53,7 @@ private:
     void resetFrontPanelTapSequenceLocked();
     void registerFrontPanelShortPressLocked(TickType_t nowTicks);
     [[nodiscard]] FrontPanelLedMode desiredFrontPanelLedModeLocked() const;
+    [[nodiscard]] bool desiredExternalArgbTemperatureLocked(float* temperatureC) const;
 
     void handleCommand(const Command& command);
     void processRelayStateMachine(TickType_t nowTicks);
