@@ -126,7 +126,7 @@ Useful starting points:
 
 ## Current Limitations
 
-- Fan tach/PWM pins are allocated in the consolidated map, but closed-loop fan speed control still needs backend implementation and final hardware validation.
+- Fan tach is visible on the diagnostics page, and fan PWM is currently released high for default/full-speed validation. Closed-loop fan PWM control still needs backend implementation and final hardware validation.
 - External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.

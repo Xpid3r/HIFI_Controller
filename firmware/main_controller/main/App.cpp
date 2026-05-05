@@ -217,6 +217,14 @@ bool App::initializeModules() {
         return false;
     }
 
+    if (!fanTachManager_.init()) {
+        ESP_LOGW(TAG, "Fan tach input failed, continuing without tach diagnostics");
+    }
+
+    if (!fanPwmManager_.init()) {
+        ESP_LOGW(TAG, "Fan PWM default release failed, continuing without PWM diagnostics");
+    }
+
     if (!frontPanelLedManager_.init()) {
         return false;
     }
@@ -248,6 +256,12 @@ bool App::initializeModules() {
         state_.bluetooth.linkOnline = false;
         clearBluetoothPresentation(&state_.bluetooth);
         state_.fanState = relayManager_.fanEnabled() ? FanState::Cooling : FanState::Off;
+        state_.fanTachValid = false;
+        state_.fanTachRpm = 0;
+        state_.fanTachPulses = 0;
+        state_.fanPwmAvailable = fanPwmManager_.available();
+        state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
+        state_.fanPwmReleased = fanPwmManager_.released();
         state_.relay.ampEnabled = relayManager_.ampEnabled();
         state_.relay.speakerMuted = relayManager_.speakerMuted();
         state_.relay.inrushEnabled = relayManager_.inrushEnabled();
@@ -657,6 +671,14 @@ void App::thermalTask() {
             faultCommand.temperatureC = sensorTempC;
             (void)commandBus_.post(faultCommand, 0);
         }
+
+        const FanTachReading tachReading = fanTachManager_.sample(xTaskGetTickCount());
+        Command tachCommand {};
+        tachCommand.type = CommandType::FanTachUpdate;
+        tachCommand.fanTachValid = tachReading.valid;
+        tachCommand.fanTachRpm = tachReading.rpm;
+        tachCommand.fanTachPulses = tachReading.pulses;
+        (void)commandBus_.post(tachCommand, 0);
 
         vTaskDelay(pdMS_TO_TICKS(config::kThermalPollMs));
     }
@@ -1153,6 +1175,15 @@ void App::handleCommand(const Command& command) {
 
         case CommandType::TempUpdate:
             updateTemperature(command.sensorIndex, command.temperatureC);
+            break;
+
+        case CommandType::FanTachUpdate:
+            if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+                state_.fanTachValid = command.fanTachValid;
+                state_.fanTachRpm = command.fanTachRpm;
+                state_.fanTachPulses = command.fanTachPulses;
+                xSemaphoreGive(stateMutex_);
+            }
             break;
 
         case CommandType::FaultOvertemp:

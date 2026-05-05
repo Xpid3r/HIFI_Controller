@@ -8,8 +8,10 @@
 #include "freertos/task.h"
 #include "managers/AudioManager.h"
 #include "managers/BtLinkManager.h"
+#include "managers/FanPwmManager.h"
 #include "managers/FrontPanelLedManager.h"
 #include "managers/FrontPanelSwitchManager.h"
+#include "managers/FanTachManager.h"
 #include "managers/RelayManager.h"
 #include "managers/ThermalManager.h"
 #include "managers/UiManager.h"
@@ -90,9 +92,11 @@ private:
     SettingsManager settingsManager_ {};
     AudioManager audioManager_ {};
     RelayManager relayManager_ {};
+    FanPwmManager fanPwmManager_ {};
     FrontPanelLedManager frontPanelLedManager_ {};
     FrontPanelSwitchManager frontPanelSwitchManager_ {};
     ThermalManager thermalManager_ {};
+    FanTachManager fanTachManager_ {};
     UiManager uiManager_ {};
     BtLinkManager btLinkManager_ {};
 

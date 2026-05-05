@@ -172,6 +172,12 @@ struct AppState {
     MuteStatus mute {};
     BluetoothState bluetooth {};
     FanState fanState {FanState::Off};
+    bool fanTachValid {false};
+    uint16_t fanTachRpm {0};
+    uint32_t fanTachPulses {0};
+    bool fanPwmAvailable {false};
+    uint8_t fanPwmDutyPercent {100};
+    bool fanPwmReleased {true};
     FaultStatus faults {};
     TemperatureStatus temperatures {};
     RelaySummary relay {};

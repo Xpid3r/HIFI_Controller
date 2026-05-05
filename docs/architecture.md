@@ -390,6 +390,8 @@ The front-panel LED policy is controller-owned:
 - PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
 - external ARGB on `GPIO14` is implemented as a temperature-color indicator
+- fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page
+- fan PWM `GPIO13` is currently configured open-drain released-high for full-speed/default tach validation
 
 ## Current fit and remaining incoherences
 The repo now fits the target architecture well overall. The main remaining gaps are in backend completeness rather than structure.
@@ -401,7 +403,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Closed-loop fan PWM/tach behavior still needs final implementation and validation; the current fan policy only controls fan power through the relay state.
+- Closed-loop fan PWM behavior still needs final implementation and validation; the current active fan policy only controls fan power through the relay state, while PWM is held in a released/full-speed validation state.
 - External ARGB is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.

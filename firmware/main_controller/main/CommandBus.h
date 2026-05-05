@@ -27,6 +27,7 @@ enum class CommandType : uint8_t {
     AudioLost,
     PlayAudioTestTone,
     TempUpdate,
+    FanTachUpdate,
     FaultOvertemp
 };
 
@@ -54,6 +55,9 @@ struct Command {
     bool linkOnline {false};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};
+    bool fanTachValid {false};
+    uint16_t fanTachRpm {0};
+    uint32_t fanTachPulses {0};
     uint32_t count {0};
 };
 

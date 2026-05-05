@@ -416,7 +416,11 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.bluetooth.trackPositionKnown == right.bluetooth.trackPositionKnown &&
            left.bluetooth.trackLengthKnown == right.bluetooth.trackLengthKnown &&
            left.bluetooth.linkOnline == right.bluetooth.linkOnline &&
-           left.fanState == right.fanState && left.faults.activeFlags == right.faults.activeFlags &&
+           left.fanState == right.fanState && left.fanTachValid == right.fanTachValid &&
+           left.fanTachRpm == right.fanTachRpm && left.fanTachPulses == right.fanTachPulses &&
+           left.fanPwmAvailable == right.fanPwmAvailable &&
+           left.fanPwmDutyPercent == right.fanPwmDutyPercent && left.fanPwmReleased == right.fanPwmReleased &&
+           left.faults.activeFlags == right.faults.activeFlags &&
            temperatureReadingEquals(left.temperatures.sensors[0], right.temperatures.sensors[0]) &&
            temperatureReadingEquals(left.temperatures.sensors[1], right.temperatures.sensors[1]) &&
            temperatureReadingEquals(left.temperatures.sensors[2], right.temperatures.sensors[2]) &&
@@ -2749,7 +2753,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     char metadataText[96] = {};
     char peerText[48] = {};
     char progressText[48] = {};
-    char primaryText[512] = {};
+    char primaryText[576] = {};
     char secondaryText[320] = {};
     char faultText[32] = {};
 
@@ -2757,6 +2761,8 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     char sensor0[12] = "--";
     char sensor1[12] = "--";
     char sensor2[12] = "--";
+    char fanTachText[16] = "--";
+    char fanPwmText[16] = "--";
     if (sensors[0].valid) {
         std::snprintf(sensor0, sizeof(sensor0), "%.1f", static_cast<double>(sensors[0].celsius));
     }
@@ -2765,6 +2771,22 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     }
     if (sensors[2].valid) {
         std::snprintf(sensor2, sizeof(sensor2), "%.1f", static_cast<double>(sensors[2].celsius));
+    }
+    if (state.fanTachValid) {
+        std::snprintf(fanTachText, sizeof(fanTachText), "%u", static_cast<unsigned>(state.fanTachRpm));
+    }
+    if (state.fanPwmAvailable) {
+        if (state.fanPwmReleased) {
+            std::snprintf(fanPwmText,
+                          sizeof(fanPwmText),
+                          "rel/%u%%",
+                          static_cast<unsigned>(state.fanPwmDutyPercent));
+        } else {
+            std::snprintf(fanPwmText,
+                          sizeof(fanPwmText),
+                          "%u%%",
+                          static_cast<unsigned>(state.fanPwmDutyPercent));
+        }
     }
 
     if (state.bluetooth.artist[0] != '\0' || state.bluetooth.title[0] != '\0') {
@@ -2811,7 +2833,8 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   "Runtime: pwr=%s  mute=%s  src=%s\n"
                   "Volume: %.1f dB  EQ=%s  clip=%s\n"
                   "Audio: %s  sig=%s  peak=%u%%  tone=%s\n"
-                  "Temps: %s / %s / %s C  fan=%s\n"
+                  "Temps: %s / %s / %s C\n"
+                  "Fan: %s  pwm=%s  tach=%s rpm  p=%lu\n"
                   "Bluetooth: %s  st=%s  req=%s\n"
                   "Playback: %s  sr=%u Hz  peer=%s\n"
                   "Progress: %s\n"
@@ -2830,6 +2853,9 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   sensor1,
                   sensor2,
                   toString(state.fanState),
+                  fanPwmText,
+                  fanTachText,
+                  static_cast<unsigned long>(state.fanTachPulses),
                   bluetoothLinkText(state),
                   bt_protocol::toString(state.bluetooth.reportedState),
                   bt_protocol::toString(state.bluetooth.requestedMode),
