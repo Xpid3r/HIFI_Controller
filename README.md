@@ -126,7 +126,7 @@ Useful starting points:
 
 ## Current Limitations
 
-- Fan tach is visible on the diagnostics page, and thermal fan control now maps the hottest valid temperature reading into a `0-100%` demand. The fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
+- Fan tach is visible on the diagnostics page, and thermal fan control now maps the highest relative temperature reading into a `0-100%` demand. The two channel probes and the box probe use separate temperature scales, the fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
 - External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.

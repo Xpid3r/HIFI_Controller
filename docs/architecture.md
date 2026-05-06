@@ -249,7 +249,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - When Bluetooth is selected, the main screen shows the connected peer-device name in a dedicated top marquee and the artist/title metadata in a separate lower marquee; both are centered and scroll when the text is too long.
 - The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
-- Main-screen fan status shows thermal demand next to tach-estimated speed; detailed diagnostics show demand, PWM output state, tach RPM, pulse counts, and raw tach GPIO level.
+- Main-screen thermal status shows the three probe readings, a relative-temperature color cue, and fan tach RPM; detailed diagnostics show demand, PWM output state, tach RPM, pulse counts, and raw tach GPIO level.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.

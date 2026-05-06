@@ -117,7 +117,7 @@ Temperatures between those points interpolate smoothly from blue to green to red
 
 The 4-wire fan tach output on `GPIO12` is now read by firmware for diagnostics. The current implementation assumes the standard PC-fan convention of two tach pulses per revolution, counts falling edges, and samples the result during the thermal polling loop. The diagnostics page shows the calculated `rpm` plus the raw pulse count from the latest sample window.
 
-`GPIO13` is configured as a `25 kHz` open-drain PWM output for thermal fan control. Firmware maps the hottest valid temperature reading from `45 C` to `75 C` into a `0-100%` fan demand. The fan relay turns on once demand rises above `25%`; while the relay is off, the PWM output is detached/floating to avoid biasing the unpowered fan electronics. When the relay is on, firmware enables the PWM output and sends the requested duty.
+`GPIO13` is configured as a `25 kHz` open-drain PWM output for thermal fan control. Firmware maps the left/right channel probes from `45 C` to `75 C`, and the box probe from `35 C` to `55 C`, into relative `0-100%` fan demand values. The highest relative demand wins. The fan relay turns on once demand rises above `25%`; while the relay is off, the PWM output is detached/floating to avoid biasing the unpowered fan electronics. When the relay is on, firmware enables the PWM output and sends the requested duty.
 
 The Thermalright TL-C14CW-S tested with an internal minimum running floor around `24-26%` tach-estimated speed even at `0%` PWM, so true fan-off behavior is handled by the PCF8574AN `P4` relay output. Closed-loop tach feedback and start-boost/down-ramp behavior remain later refinements.
 

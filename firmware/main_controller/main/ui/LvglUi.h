@@ -61,8 +61,9 @@ private:
     void refreshBtProgressBar(const AppState& state, uint32_t nowMs);
     void refreshBtProgressLabels(const AppState& state, uint32_t nowMs);
     void refreshBtTransportOverlay(const AppState& state, uint32_t nowMs);
-    void refreshMainFanTestButton(const AppState& state);
-    void refreshMainFanPwmToggleButton(const AppState& state);
+    void refreshMainThermalStatus(const AppState& state);
+    void refreshMainFanStatus(const AppState& state);
+    void updateMainFanAnimation(uint32_t nowMs);
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
@@ -112,10 +113,11 @@ private:
     void* drawBuffer2_ {nullptr};
     AppState lastState_ {};
     lv_obj_t* mainPanel_ {nullptr};
-    lv_obj_t* mainFanTestButton_ {nullptr};
-    lv_obj_t* mainFanTestButtonLabel_ {nullptr};
-    lv_obj_t* mainFanPwmToggleButton_ {nullptr};
-    lv_obj_t* mainFanPwmToggleButtonLabel_ {nullptr};
+    lv_obj_t* mainTemperatureStem_ {nullptr};
+    lv_obj_t* mainTemperatureBulb_ {nullptr};
+    lv_obj_t* mainTemperatureLabel_ {nullptr};
+    lv_obj_t* mainFanIconLabel_ {nullptr};
+    lv_obj_t* mainFanRpmLabel_ {nullptr};
     lv_obj_t* mainSettingsButton_ {nullptr};
     lv_obj_t* mainEqButton_ {nullptr};
     lv_obj_t* mainStatusLabel_ {nullptr};

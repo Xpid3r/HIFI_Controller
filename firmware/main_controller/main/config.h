@@ -49,8 +49,10 @@ constexpr uint32_t kFrontPanelLedFaultBlinkMs = 500;
 constexpr uint32_t kFrontPanelLedPwmFrequencyHz = 5000;
 
 constexpr float kOvertempTripC = 85.0f;
-constexpr float kFanDemandStartC = 45.0f;
-constexpr float kFanDemandFullC = 75.0f;
+constexpr float kFanChannelDemandStartC = 45.0f;
+constexpr float kFanChannelDemandFullC = 75.0f;
+constexpr float kFanBoxDemandStartC = 35.0f;
+constexpr float kFanBoxDemandFullC = 55.0f;
 constexpr uint8_t kFanRelayOnDemandPercent = 25;
 constexpr uint8_t kFanRelayOffDemandPercent = 20;
 constexpr uint8_t kFanOffPwmDutyPercent = 100;

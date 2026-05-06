@@ -30,12 +30,23 @@ constexpr int kMainStatusLineSpacing = 18;
 constexpr int kMainButtonHeight = 32;
 constexpr int kMainButtonGap = 8;
 constexpr int kMainSliderHeight = 18;
-constexpr int kMainTopButtonY = 10;
 constexpr int kMainTopButtonSize = 34;
-constexpr int kMainFanButtonWidth = 84;
-constexpr int kMainFanButtonHeight = 34;
-constexpr int kMainFanPwmToggleTop = 48;
-constexpr int kMainFanPwmToggleHeight = 26;
+constexpr int kMainTopButtonY = 10;
+constexpr int kMainTopLeftStatusWidth = 84;
+constexpr int kMainTempStemX = 16;
+constexpr int kMainTempStemY = 9;
+constexpr int kMainTempStemWidth = 6;
+constexpr int kMainTempStemHeight = 23;
+constexpr int kMainTempBulbX = 11;
+constexpr int kMainTempBulbY = 29;
+constexpr int kMainTempBulbSize = 16;
+constexpr int kMainTempLabelX = 31;
+constexpr int kMainTempLabelY = 5;
+constexpr int kMainTempLabelWidth = 62;
+constexpr int kMainFanStatusY = 54;
+constexpr int kMainFanIconWidth = 16;
+constexpr int kMainFanRpmX = 31;
+constexpr int kMainFanRpmWidth = 62;
 constexpr int kMainNudgeButtonWidth = 36;
 constexpr int kMainNudgeButtonHeight = 36;
 constexpr int kMainSideButtonWidth = 56;
@@ -71,6 +82,7 @@ constexpr uint32_t kPairingTimeoutMs = 60000;
 constexpr uint32_t kBtTransportOverlayPlayPauseFeedbackMs = 1600;
 constexpr uint32_t kBtTransportOverlaySkipFeedbackMs = 3200;
 constexpr uint32_t kLiveVolumeUpdateIntervalMs = 40;
+constexpr uint32_t kMainFanAnimationIntervalMs = 140;
 constexpr uint32_t kEqInactivityTimeoutMs = 60000;
 constexpr uint32_t kSettingsInactivityTimeoutMs = 60000;
 constexpr int kEqHeaderButtonY = 6;
@@ -103,6 +115,7 @@ constexpr int kMainVolumeSliderMax =
 constexpr float kEqNudgeStepDb = 0.5f;
 constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
                                                                          "2.5k", "6.3k", "16k"};
+constexpr std::array<const char*, 4> kMainFanAnimationFrames = {"|", "/", "-", "\\"};
 
 struct EqPreset {
     const char* name;
@@ -194,9 +207,11 @@ lv_color_t eqSliderColorForGainDb(const float gainDb) {
                         static_cast<uint8_t>(std::lround(blend * 255.0f)));
 }
 
+template <std::size_t N>
 lv_color_t interpolateColorStops(const float value,
-                                 const std::array<float, 4>& positions,
-                                 const std::array<lv_color_t, 4>& colors) {
+                                 const std::array<float, N>& positions,
+                                 const std::array<lv_color_t, N>& colors) {
+    static_assert(N >= 2);
     const float clampedValue = std::clamp(value, positions.front(), positions.back());
     for (std::size_t index = 1; index < positions.size(); ++index) {
         if (clampedValue <= positions[index]) {
@@ -242,6 +257,32 @@ uint8_t fanTachDutyPercent(const AppState& state) {
         ((static_cast<uint32_t>(state.fanTachRpm) * 100U) + (config::kFanFullSpeedRpm / 2U)) /
         config::kFanFullSpeedRpm;
     return static_cast<uint8_t>(std::min<uint32_t>(dutyPercent, 100U));
+}
+
+lv_color_t thermalColorForDemand(const uint8_t demandPercent) {
+    constexpr std::array<float, 3> kThermalStops = {0.0f, 50.0f, 100.0f};
+    const std::array<lv_color_t, 3> kThermalColors = {
+        lv_color_hex(0x2C7CFF),
+        lv_color_hex(0x2FCB71),
+        lv_color_hex(0xE24739),
+    };
+    return interpolateColorStops(static_cast<float>(std::min<uint8_t>(demandPercent, 100U)),
+                                 kThermalStops,
+                                 kThermalColors);
+}
+
+lv_color_t fanPwmColorForDuty(const uint8_t dutyPercent) {
+    constexpr std::array<float, 5> kFanPwmStops = {0.0f, 25.0f, 50.0f, 75.0f, 100.0f};
+    const std::array<lv_color_t, 5> kFanPwmColors = {
+        lv_color_hex(0x2C7CFF),
+        lv_color_hex(0x2FCB71),
+        lv_color_hex(0xFFD200),
+        lv_color_hex(0xFF7A00),
+        lv_color_hex(0xE24739),
+    };
+    return interpolateColorStops(static_cast<float>(std::min<uint8_t>(dutyPercent, 100U)),
+                                 kFanPwmStops,
+                                 kFanPwmColors);
 }
 
 int eqBarX(const std::size_t bandIndex) {
@@ -722,6 +763,7 @@ uint32_t LvglUi::process() {
     refreshBtProgressBar(lastState_, nowMs);
     refreshBtProgressLabels(lastState_, nowMs);
     refreshBtTransportOverlay(lastState_, nowMs);
+    updateMainFanAnimation(nowMs);
     updateEqNavigationCueAnimation();
     updatePairingFlow(nowMs);
     updateCalibrationFlow();
@@ -1323,7 +1365,7 @@ bool LvglUi::createWidgets() {
     const int screenHeight = display_ != nullptr ? display_->height() : 240;
     const int mainVolumeSliderWidth =
         screenWidth - ((kScreenMargin + kMainNudgeButtonWidth + kMainVolumeButtonGap) * 2);
-    const int mainTopReservedWidth = std::max(kMainTopButtonSize, kMainFanButtonWidth) + kMainDeviceNameGap;
+    const int mainTopReservedWidth = std::max(kMainTopButtonSize, kMainTopLeftStatusWidth) + kMainDeviceNameGap;
     const int mainDeviceNameWidth = screenWidth - ((kScreenMargin * 2) + (mainTopReservedWidth * 2));
     const int mainMetadataWidth = screenWidth - (kScreenMargin * 2);
     const int mainProgressWidth =
@@ -1348,29 +1390,50 @@ bool LvglUi::createWidgets() {
     lv_obj_set_scrollbar_mode(mainPanel_, LV_SCROLLBAR_MODE_OFF);
     lv_obj_clear_flag(mainPanel_, LV_OBJ_FLAG_SCROLLABLE);
 
-    mainFanTestButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainFanTestButton_, kMainFanButtonWidth, kMainFanButtonHeight);
-    lv_obj_align(mainFanTestButton_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainTopButtonY);
-    styleFlatControlButton(mainFanTestButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
-    lv_obj_clear_flag(mainFanTestButton_, LV_OBJ_FLAG_CLICKABLE);
-    mainFanTestButtonLabel_ = lv_label_create(mainFanTestButton_);
-#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
-    lv_obj_set_style_text_font(mainFanTestButtonLabel_, &lv_font_montserrat_12, 0);
-#endif
-    lv_label_set_text_static(mainFanTestButtonLabel_, "Fan --");
-    lv_obj_center(mainFanTestButtonLabel_);
+    mainTemperatureStem_ = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainTemperatureStem_, kMainTempStemWidth, kMainTempStemHeight);
+    lv_obj_align(mainTemperatureStem_, LV_ALIGN_TOP_LEFT, kMainTempStemX, kMainTempStemY);
+    lv_obj_set_style_bg_opa(mainTemperatureStem_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(mainTemperatureStem_, lv_color_hex(0x2C7CFF), 0);
+    lv_obj_set_style_border_width(mainTemperatureStem_, 0, 0);
+    lv_obj_set_style_radius(mainTemperatureStem_, kMainTempStemWidth, 0);
+    lv_obj_set_style_pad_all(mainTemperatureStem_, 0, 0);
+    lv_obj_clear_flag(mainTemperatureStem_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(mainTemperatureStem_, LV_OBJ_FLAG_CLICKABLE);
 
-    mainFanPwmToggleButton_ = lv_button_create(mainPanel_);
-    lv_obj_set_size(mainFanPwmToggleButton_, kMainFanButtonWidth, kMainFanPwmToggleHeight);
-    lv_obj_align(mainFanPwmToggleButton_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainFanPwmToggleTop);
-    styleFlatControlButton(mainFanPwmToggleButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 12);
-    lv_obj_clear_flag(mainFanPwmToggleButton_, LV_OBJ_FLAG_CLICKABLE);
-    mainFanPwmToggleButtonLabel_ = lv_label_create(mainFanPwmToggleButton_);
-#if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
-    lv_obj_set_style_text_font(mainFanPwmToggleButtonLabel_, &lv_font_montserrat_12, 0);
-#endif
-    lv_label_set_text_static(mainFanPwmToggleButtonLabel_, "PWM --");
-    lv_obj_center(mainFanPwmToggleButtonLabel_);
+    mainTemperatureBulb_ = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainTemperatureBulb_, kMainTempBulbSize, kMainTempBulbSize);
+    lv_obj_align(mainTemperatureBulb_, LV_ALIGN_TOP_LEFT, kMainTempBulbX, kMainTempBulbY);
+    lv_obj_set_style_bg_opa(mainTemperatureBulb_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(mainTemperatureBulb_, lv_color_hex(0x2C7CFF), 0);
+    lv_obj_set_style_border_width(mainTemperatureBulb_, 0, 0);
+    lv_obj_set_style_radius(mainTemperatureBulb_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_all(mainTemperatureBulb_, 0, 0);
+    lv_obj_clear_flag(mainTemperatureBulb_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(mainTemperatureBulb_, LV_OBJ_FLAG_CLICKABLE);
+
+    mainTemperatureLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainTemperatureLabel_, kMainTempLabelWidth);
+    lv_obj_align(mainTemperatureLabel_, LV_ALIGN_TOP_LEFT, kMainTempLabelX, kMainTempLabelY);
+    lv_obj_set_style_text_font(mainTemperatureLabel_, &lv_font_montserrat_12_latin_ext, 0);
+    lv_obj_set_style_text_color(mainTemperatureLabel_, lv_color_hex(0xCBD9E6), 0);
+    lv_obj_set_style_text_line_space(mainTemperatureLabel_, 0, 0);
+    lv_label_set_text_static(mainTemperatureLabel_, "TL--C\nTR--C\nTB--C");
+
+    mainFanIconLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainFanIconLabel_, kMainFanIconWidth);
+    lv_obj_align(mainFanIconLabel_, LV_ALIGN_TOP_LEFT, kScreenMargin + 3, kMainFanStatusY);
+    lv_obj_set_style_text_font(mainFanIconLabel_, &lv_font_montserrat_12_latin_ext, 0);
+    lv_obj_set_style_text_color(mainFanIconLabel_, lv_color_hex(0x6B7784), 0);
+    lv_obj_set_style_text_align(mainFanIconLabel_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text_static(mainFanIconLabel_, "*");
+
+    mainFanRpmLabel_ = lv_label_create(mainPanel_);
+    lv_obj_set_width(mainFanRpmLabel_, kMainFanRpmWidth);
+    lv_obj_align(mainFanRpmLabel_, LV_ALIGN_TOP_LEFT, kMainFanRpmX, kMainFanStatusY);
+    lv_obj_set_style_text_font(mainFanRpmLabel_, &lv_font_montserrat_12_latin_ext, 0);
+    lv_obj_set_style_text_color(mainFanRpmLabel_, lv_color_hex(0x6B7784), 0);
+    lv_label_set_text_static(mainFanRpmLabel_, "-- rpm");
 
     mainSettingsButton_ = lv_button_create(mainPanel_);
     lv_obj_set_size(mainSettingsButton_, kMainTopButtonSize, kMainTopButtonSize);
@@ -2607,44 +2670,73 @@ void LvglUi::applyEqPresetGains(const std::array<float, config::kEqBandCount>& g
     recordUiAction(actionName);
 }
 
-void LvglUi::refreshMainFanTestButton(const AppState& state) {
-    if (mainFanTestButton_ == nullptr || mainFanTestButtonLabel_ == nullptr) {
+void LvglUi::refreshMainThermalStatus(const AppState& state) {
+    if (mainTemperatureStem_ == nullptr || mainTemperatureBulb_ == nullptr || mainTemperatureLabel_ == nullptr) {
         return;
     }
 
-    char text[24] = {};
-    if (!state.fanPwmAvailable) {
-        std::snprintf(text, sizeof(text), "Fan --");
-    } else if (state.fanTachValid) {
-        std::snprintf(text,
-                      sizeof(text),
-                      "Fan %u/%u%%",
-                      static_cast<unsigned>(state.fanDemandDutyPercent),
-                      static_cast<unsigned>(fanTachDutyPercent(state)));
-    } else {
-        std::snprintf(text,
-                      sizeof(text),
-                      "Fan %u/--%%",
-                      static_cast<unsigned>(state.fanDemandDutyPercent));
-    }
+    const auto formatTemperature = [](char* const buffer,
+                                      const std::size_t bufferSize,
+                                      const char* const label,
+                                      const TemperatureReading& reading) {
+        if (reading.valid) {
+            std::snprintf(buffer,
+                          bufferSize,
+                          "%s%d°C",
+                          label,
+                          static_cast<int>(std::lround(reading.celsius)));
+        } else {
+            std::snprintf(buffer, bufferSize, "%s--°C", label);
+        }
+    };
 
-    setLabelTextIfChanged(mainFanTestButtonLabel_, text);
-    setButtonDisabled(mainFanTestButton_, false);
+    char leftText[16] = {};
+    char rightText[16] = {};
+    char boxText[16] = {};
+    char text[56] = {};
+    formatTemperature(leftText, sizeof(leftText), "TL", state.temperatures.sensors[0]);
+    formatTemperature(rightText, sizeof(rightText), "TR", state.temperatures.sensors[1]);
+    formatTemperature(boxText, sizeof(boxText), "TB", state.temperatures.sensors[2]);
+    std::snprintf(text, sizeof(text), "%s\n%s\n%s", leftText, rightText, boxText);
+    setLabelTextIfChanged(mainTemperatureLabel_, text);
+
+    const lv_color_t color = thermalColorForDemand(state.fanDemandDutyPercent);
+    lv_obj_set_style_bg_color(mainTemperatureStem_, color, 0);
+    lv_obj_set_style_bg_color(mainTemperatureBulb_, color, 0);
 }
 
-void LvglUi::refreshMainFanPwmToggleButton(const AppState& state) {
-    if (mainFanPwmToggleButton_ == nullptr || mainFanPwmToggleButtonLabel_ == nullptr) {
+void LvglUi::refreshMainFanStatus(const AppState& state) {
+    if (mainFanIconLabel_ == nullptr || mainFanRpmLabel_ == nullptr) {
         return;
     }
 
-    const char* const text = !state.fanPwmAvailable ? "PWM --" :
-                             state.fanPwmOutputEnabled ? "PWM on" : "PWM off";
-    setLabelTextIfChanged(mainFanPwmToggleButtonLabel_, text);
-    setButtonDisabled(mainFanPwmToggleButton_, !state.fanPwmAvailable);
-    styleFlatControlButton(mainFanPwmToggleButton_,
-                           state.fanPwmOutputEnabled ? lv_color_hex(0x29503A) : lv_color_hex(0x1A2530),
-                           state.fanPwmOutputEnabled ? lv_color_hex(0x6BC766) : lv_color_hex(0x314252),
-                           12);
+    char text[16] = {};
+    if (state.fanTachValid) {
+        std::snprintf(text, sizeof(text), "%u rpm", static_cast<unsigned>(state.fanTachRpm));
+    } else {
+        std::snprintf(text, sizeof(text), "-- rpm");
+    }
+
+    const uint8_t pwmDutyForColor = state.fanPwmOutputEnabled ? state.fanPwmDutyPercent : 0;
+    const lv_color_t fanColor = fanPwmColorForDuty(pwmDutyForColor);
+    setLabelTextIfChanged(mainFanRpmLabel_, text);
+    lv_obj_set_style_text_color(mainFanRpmLabel_, fanColor, 0);
+    lv_obj_set_style_text_color(mainFanIconLabel_, state.relay.fanEnabled ? fanColor : lv_color_hex(0x52606C), 0);
+}
+
+void LvglUi::updateMainFanAnimation(const uint32_t nowMs) {
+    if (mainFanIconLabel_ == nullptr) {
+        return;
+    }
+
+    if (!lastState_.relay.fanEnabled) {
+        setLabelTextIfChanged(mainFanIconLabel_, "*");
+        return;
+    }
+
+    const std::size_t frameIndex =
+        (nowMs / kMainFanAnimationIntervalMs) % kMainFanAnimationFrames.size();
+    setLabelTextIfChanged(mainFanIconLabel_, kMainFanAnimationFrames[frameIndex]);
 }
 
 std::array<float, config::kEqBandCount> LvglUi::currentEqGainsForUi() const {
@@ -3214,8 +3306,8 @@ void LvglUi::updateStateLabels(const AppState& state) {
 
     char text[160] = {};
 
-    refreshMainFanTestButton(state);
-    refreshMainFanPwmToggleButton(state);
+    refreshMainThermalStatus(state);
+    refreshMainFanStatus(state);
 
     if (!volumePreviewActive_) {
         volumePreviewDb_ = sliderValueToVolumeDb(volumeDbToSliderValue(state.volumeDb));

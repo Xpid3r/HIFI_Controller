@@ -107,20 +107,24 @@ struct FanControlTarget {
     uint8_t pwmDutyPercent {config::kFanOffPwmDutyPercent};
 };
 
-uint8_t fanDemandDutyForTemperatureC(const float temperatureC) {
-    if (!std::isfinite(temperatureC) || temperatureC <= config::kFanDemandStartC) {
+uint8_t fanDemandDutyForSensor(const std::size_t sensorIndex, const float temperatureC) {
+    const bool boxSensor = sensorIndex == 2U;
+    const float demandStartC = boxSensor ? config::kFanBoxDemandStartC : config::kFanChannelDemandStartC;
+    const float demandFullC = boxSensor ? config::kFanBoxDemandFullC : config::kFanChannelDemandFullC;
+
+    if (!std::isfinite(temperatureC) || temperatureC <= demandStartC) {
         return 0;
     }
-    if (temperatureC >= config::kFanDemandFullC) {
+    if (temperatureC >= demandFullC) {
         return 100;
     }
 
-    const float spanC = config::kFanDemandFullC - config::kFanDemandStartC;
+    const float spanC = demandFullC - demandStartC;
     if (spanC <= 0.0f) {
         return 100;
     }
 
-    const float demand = ((temperatureC - config::kFanDemandStartC) * 100.0f) / spanC;
+    const float demand = ((temperatureC - demandStartC) * 100.0f) / spanC;
     return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(demand)), 0, 100));
 }
 
@@ -311,6 +315,7 @@ bool App::initializeModules() {
         xSemaphoreGive(stateMutex_);
     }
 
+    refreshFanControlFromState();
     return true;
 }
 
@@ -1489,12 +1494,13 @@ void App::refreshFanControlFromState() {
             target.demandDutyPercent = config::kFanFaultDutyPercent;
             target.pwmDutyPercent = config::kFanFaultDutyPercent;
         } else {
-            for (const TemperatureReading& reading : state_.temperatures.sensors) {
+            for (std::size_t index = 0; index < state_.temperatures.sensors.size(); ++index) {
+                const TemperatureReading& reading = state_.temperatures.sensors[index];
                 if (!reading.valid) {
                     continue;
                 }
                 target.demandDutyPercent =
-                    std::max(target.demandDutyPercent, fanDemandDutyForTemperatureC(reading.celsius));
+                    std::max(target.demandDutyPercent, fanDemandDutyForSensor(index, reading.celsius));
             }
 
             const bool fanWasEnabled = state_.fanState != FanState::Off || state_.relay.fanEnabled;
