@@ -103,7 +103,6 @@ constexpr int kMainVolumeSliderMax =
 constexpr float kEqNudgeStepDb = 0.5f;
 constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
                                                                          "2.5k", "6.3k", "16k"};
-constexpr std::array<uint8_t, 8> kFanTestDutyProfile = {0, 10, 20, 30, 40, 50, 75, 100};
 
 struct EqPreset {
     const char* name;
@@ -243,16 +242,6 @@ uint8_t fanTachDutyPercent(const AppState& state) {
         ((static_cast<uint32_t>(state.fanTachRpm) * 100U) + (config::kFanFullSpeedRpm / 2U)) /
         config::kFanFullSpeedRpm;
     return static_cast<uint8_t>(std::min<uint32_t>(dutyPercent, 100U));
-}
-
-uint8_t nextFanTestDutyPercent(const uint8_t currentDutyPercent) {
-    for (const uint8_t dutyPercent : kFanTestDutyProfile) {
-        if (currentDutyPercent < dutyPercent) {
-            return dutyPercent;
-        }
-    }
-
-    return kFanTestDutyProfile.front();
 }
 
 int eqBarX(const std::size_t bandIndex) {
@@ -447,6 +436,7 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.fanTachTotalPulses == right.fanTachTotalPulses &&
            left.fanTachLevelHigh == right.fanTachLevelHigh &&
            left.fanPwmAvailable == right.fanPwmAvailable &&
+           left.fanDemandDutyPercent == right.fanDemandDutyPercent &&
            left.fanPwmDutyPercent == right.fanPwmDutyPercent && left.fanPwmReleased == right.fanPwmReleased &&
            left.fanPwmOutputEnabled == right.fanPwmOutputEnabled &&
            left.faults.activeFlags == right.faults.activeFlags &&
@@ -909,32 +899,6 @@ void LvglUi::onMainVolumeNudgeButtonClicked(lv_event_t* event) {
     }
 }
 
-void LvglUi::onFanTestButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr || !self->lastState_.fanPwmAvailable) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::SetFanPwmDuty;
-    command.fanPwmDutyPercent = nextFanTestDutyPercent(self->lastState_.fanPwmDutyPercent);
-    self->postCommand(command);
-    self->recordUiAction("Fan PWM");
-}
-
-void LvglUi::onFanPwmToggleButtonClicked(lv_event_t* event) {
-    auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
-    if (self == nullptr || !self->lastState_.fanPwmAvailable) {
-        return;
-    }
-
-    Command command {};
-    command.type = CommandType::SetFanPwmOutputEnabled;
-    command.enabled = !self->lastState_.fanPwmOutputEnabled;
-    self->postCommand(command);
-    self->recordUiAction(command.enabled ? "PWM on" : "PWM off");
-}
-
 void LvglUi::onEqButtonClicked(lv_event_t* event) {
     auto* self = static_cast<LvglUi*>(lv_event_get_user_data(event));
     if (self == nullptr) {
@@ -1388,7 +1352,7 @@ bool LvglUi::createWidgets() {
     lv_obj_set_size(mainFanTestButton_, kMainFanButtonWidth, kMainFanButtonHeight);
     lv_obj_align(mainFanTestButton_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainTopButtonY);
     styleFlatControlButton(mainFanTestButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 16);
-    lv_obj_add_event_cb(mainFanTestButton_, &LvglUi::onFanTestButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_clear_flag(mainFanTestButton_, LV_OBJ_FLAG_CLICKABLE);
     mainFanTestButtonLabel_ = lv_label_create(mainFanTestButton_);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainFanTestButtonLabel_, &lv_font_montserrat_12, 0);
@@ -1400,7 +1364,7 @@ bool LvglUi::createWidgets() {
     lv_obj_set_size(mainFanPwmToggleButton_, kMainFanButtonWidth, kMainFanPwmToggleHeight);
     lv_obj_align(mainFanPwmToggleButton_, LV_ALIGN_TOP_LEFT, kScreenMargin, kMainFanPwmToggleTop);
     styleFlatControlButton(mainFanPwmToggleButton_, lv_color_hex(0x1A2530), lv_color_hex(0x314252), 12);
-    lv_obj_add_event_cb(mainFanPwmToggleButton_, &LvglUi::onFanPwmToggleButtonClicked, LV_EVENT_CLICKED, this);
+    lv_obj_clear_flag(mainFanPwmToggleButton_, LV_OBJ_FLAG_CLICKABLE);
     mainFanPwmToggleButtonLabel_ = lv_label_create(mainFanPwmToggleButton_);
 #if defined(LV_FONT_MONTSERRAT_12) && LV_FONT_MONTSERRAT_12
     lv_obj_set_style_text_font(mainFanPwmToggleButtonLabel_, &lv_font_montserrat_12, 0);
@@ -2655,17 +2619,17 @@ void LvglUi::refreshMainFanTestButton(const AppState& state) {
         std::snprintf(text,
                       sizeof(text),
                       "Fan %u/%u%%",
-                      static_cast<unsigned>(state.fanPwmDutyPercent),
+                      static_cast<unsigned>(state.fanDemandDutyPercent),
                       static_cast<unsigned>(fanTachDutyPercent(state)));
     } else {
         std::snprintf(text,
                       sizeof(text),
                       "Fan %u/--%%",
-                      static_cast<unsigned>(state.fanPwmDutyPercent));
+                      static_cast<unsigned>(state.fanDemandDutyPercent));
     }
 
     setLabelTextIfChanged(mainFanTestButtonLabel_, text);
-    setButtonDisabled(mainFanTestButton_, !state.fanPwmAvailable);
+    setButtonDisabled(mainFanTestButton_, false);
 }
 
 void LvglUi::refreshMainFanPwmToggleButton(const AppState& state) {
@@ -2963,7 +2927,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   "Volume: %.1f dB  EQ=%s  clip=%s\n"
                   "Audio: %s  sig=%s  peak=%u%%  tone=%s\n"
                   "Temps: %s / %s / %s C\n"
-                  "Fan: %s  pwm=%s  tach=%s rpm  est=%s  p=%lu  tot=%lu  gpio=%u\n"
+                  "Fan: %s  dem=%u%%  pwm=%s  tach=%s rpm  est=%s  p=%lu  tot=%lu  gpio=%u\n"
                   "Bluetooth: %s  st=%s  req=%s\n"
                   "Playback: %s  sr=%u Hz  peer=%s\n"
                   "Progress: %s\n"
@@ -2982,6 +2946,7 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
                   sensor1,
                   sensor2,
                   toString(state.fanState),
+                  static_cast<unsigned>(state.fanDemandDutyPercent),
                   fanPwmText,
                   fanTachText,
                   fanEstimatedDutyText,

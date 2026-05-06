@@ -178,6 +178,7 @@ struct AppState {
     uint32_t fanTachTotalPulses {0};
     bool fanTachLevelHigh {false};
     bool fanPwmAvailable {false};
+    uint8_t fanDemandDutyPercent {0};
     uint8_t fanPwmDutyPercent {0};
     bool fanPwmReleased {false};
     bool fanPwmOutputEnabled {false};

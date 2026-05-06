@@ -34,8 +34,6 @@ private:
     static void onBtPlayPauseButtonClicked(lv_event_t* event);
     static void onBtNextButtonClicked(lv_event_t* event);
     static void onMainVolumeNudgeButtonClicked(lv_event_t* event);
-    static void onFanTestButtonClicked(lv_event_t* event);
-    static void onFanPwmToggleButtonClicked(lv_event_t* event);
     static void onEqButtonClicked(lv_event_t* event);
     static void onSettingsButtonClicked(lv_event_t* event);
     static void onSettingsBackButtonClicked(lv_event_t* event);

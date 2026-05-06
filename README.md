@@ -4,7 +4,7 @@ This project is my sveinspróf, the Icelandic journeyman's examination / final t
 
 HIFI Controller is a two-board ESP32 hi-fi control system for a custom audio amplifier. The main ESP32-S3 controller owns the user interface, source selection, relay sequencing, safety state, settings, audio processing, EQ, and final DAC output. A secondary Classic Bluetooth ESP32 sidecar handles A2DP/AVRCP Bluetooth audio and sends decoded PCM back to the main controller over an I2S handoff link.
 
-The project is a practical prototype rather than a polished consumer product. It already contains real firmware for display/touch control, front-panel behavior, line-in audio, Bluetooth audio handoff, playback metadata, persistent settings, relay sequencing, clip response, temperature monitoring, relay-expander outputs, tach diagnostics, temporary fan PWM duty testing, and a 7-band EQ. The main ESP32-S3 pinout is now consolidated for the current breakout/PCB test build; the remaining hardware-facing gaps are mostly closed-loop fan control, deeper ARGB modes, and future source routing.
+The project is a practical prototype rather than a polished consumer product. It already contains real firmware for display/touch control, front-panel behavior, line-in audio, Bluetooth audio handoff, playback metadata, persistent settings, relay sequencing, clip response, temperature monitoring, relay-expander outputs, tach diagnostics, thermal fan PWM control, and a 7-band EQ. The main ESP32-S3 pinout is now consolidated for the current breakout/PCB test build; the remaining hardware-facing gaps are mostly closed-loop fan feedback, deeper ARGB modes, and future source routing.
 
 ## Main Features
 
@@ -126,7 +126,7 @@ Useful starting points:
 
 ## Current Limitations
 
-- Fan tach is visible on the diagnostics page, and the main screen has temporary fan PWM test controls: one button cycles `0%`, `10%` steps to `50%`, then `75%` and `100%`, while a second button toggles PWM output on/off for tach isolation. PWM now boots released at `100%` so the fan controller is not held low before tach stabilizes. The second fan percentage shown on the duty button is tach-derived from the measured `1500 rpm` full-speed reference. Closed-loop thermal fan control still needs backend implementation and final hardware validation.
+- Fan tach is visible on the diagnostics page, and thermal fan control now maps the hottest valid temperature reading into a `0-100%` demand. The fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
 - External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.

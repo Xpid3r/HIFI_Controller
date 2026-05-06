@@ -249,7 +249,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - When Bluetooth is selected, the main screen shows the connected peer-device name in a dedicated top marquee and the artist/title metadata in a separate lower marquee; both are centered and scroll when the text is too long.
 - The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
-- Temporary main-screen fan buttons cycle manual PWM test duty and toggle the PWM output on/off for tach isolation; the duty button shows selected duty next to tach-estimated duty.
+- Main-screen fan status shows thermal demand next to tach-estimated speed; detailed diagnostics show demand, PWM output state, tach RPM, pulse counts, and raw tach GPIO level.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.
@@ -392,7 +392,7 @@ The front-panel LED policy is controller-owned:
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
 - external ARGB on `GPIO14` is implemented as a temperature-color indicator
 - fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page
-- fan PWM `GPIO13` is currently configured as a `25 kHz` open-drain output with a temporary main-screen duty-cycle test button and a released `100%` boot default
+- fan PWM `GPIO13` is currently configured as a `25 kHz` open-drain output driven from thermal demand while the fan relay is on
 
 ## Current fit and remaining incoherences
 The repo now fits the target architecture well overall. The main remaining gaps are in backend completeness rather than structure.
@@ -404,7 +404,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Closed-loop fan PWM behavior still needs final implementation and validation; the current active fan policy only controls fan power through the relay state, while the temporary UI button can manually step PWM duty for hardware profiling.
+- Closed-loop fan feedback still needs final implementation and validation; the current fan policy is open-loop temperature-to-duty control with relay-off below the useful fan demand threshold.
 - External ARGB is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.

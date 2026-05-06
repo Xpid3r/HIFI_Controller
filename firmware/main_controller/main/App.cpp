@@ -100,6 +100,30 @@ constexpr bool playbackStateMatchesCommand(const bt_protocol::BtPlaybackState st
     }
 }
 
+struct FanControlTarget {
+    FanState state {FanState::Off};
+    bool relayEnabled {false};
+    uint8_t demandDutyPercent {0};
+    uint8_t pwmDutyPercent {config::kFanOffPwmDutyPercent};
+};
+
+uint8_t fanDemandDutyForTemperatureC(const float temperatureC) {
+    if (!std::isfinite(temperatureC) || temperatureC <= config::kFanDemandStartC) {
+        return 0;
+    }
+    if (temperatureC >= config::kFanDemandFullC) {
+        return 100;
+    }
+
+    const float spanC = config::kFanDemandFullC - config::kFanDemandStartC;
+    if (spanC <= 0.0f) {
+        return 100;
+    }
+
+    const float demand = ((temperatureC - config::kFanDemandStartC) * 100.0f) / spanC;
+    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(demand)), 0, 100));
+}
+
 void clearBluetoothPresentation(BluetoothState* const state) {
     if (state == nullptr) {
         return;
@@ -262,6 +286,7 @@ bool App::initializeModules() {
         state_.fanTachTotalPulses = 0;
         state_.fanTachLevelHigh = false;
         state_.fanPwmAvailable = fanPwmManager_.available();
+        state_.fanDemandDutyPercent = 0;
         state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
         state_.fanPwmReleased = fanPwmManager_.released();
         state_.fanPwmOutputEnabled = fanPwmManager_.outputEnabled();
@@ -909,7 +934,6 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
             relayManager_.setAmpEnabled(false);
             relayManager_.setInrushEnabled(false);
             relayManager_.setBtPowerEnabled(false);
-            relayManager_.setFanEnabled(false);
             btLinkManager_.setRequestedMode(bt_protocol::BtMode::Idle);
             btLinkManager_.setPowered(false);
             audioManager_.setSource(AudioSource::None);
@@ -921,14 +945,13 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
                 state_.bluetooth.reportedState = bt_protocol::BtState::Idle;
                 state_.bluetooth.linkOnline = false;
                 clearBluetoothPresentation(&state_.bluetooth);
-                state_.fanState = FanState::Off;
                 state_.relay.ampEnabled = false;
                 state_.relay.inrushEnabled = false;
                 state_.relay.btPowerEnabled = false;
-                state_.relay.fanEnabled = false;
                 relayMuteRequired = updateMuteStateLocked();
                 xSemaphoreGive(stateMutex_);
             }
+            refreshFanControlFromState();
             applySpeakerMuteState(relayMuteRequired);
             break;
         }
@@ -1180,14 +1203,6 @@ void App::handleCommand(const Command& command) {
 
         case CommandType::TempUpdate:
             updateTemperature(command.sensorIndex, command.temperatureC);
-            break;
-
-        case CommandType::SetFanPwmDuty:
-            setFanPwmDuty(command.fanPwmDutyPercent);
-            break;
-
-        case CommandType::SetFanPwmOutputEnabled:
-            setFanPwmOutputEnabled(command.enabled);
             break;
 
         case CommandType::FanTachUpdate:
@@ -1446,33 +1461,17 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         return;
     }
 
-    bool fanEnabled = false;
     bool showExternalArgb = false;
     float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
         state_.temperatures.sensors[sensorIndex].valid = std::isfinite(temperatureC);
-
-        if (state_.powerState == PowerState::Fault || state_.faults.any()) {
-            state_.fanState = FanState::ForcedOn;
-        } else {
-            const float maxTempC = state_.temperatures.maxCelsius();
-            if (!std::isnan(maxTempC)) {
-                if (maxTempC >= config::kFanEnableC) {
-                    state_.fanState = FanState::Cooling;
-                } else if (maxTempC <= config::kFanDisableC) {
-                    state_.fanState = FanState::Off;
-                }
-            }
-        }
-        fanEnabled = (state_.fanState != FanState::Off);
-        state_.relay.fanEnabled = fanEnabled;
         showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
         xSemaphoreGive(stateMutex_);
     }
 
-    relayManager_.setFanEnabled(fanEnabled);
+    refreshFanControlFromState();
     if (showExternalArgb) {
         (void)externalArgbLed_.setTemperature(externalArgbTempC);
     } else {
@@ -1480,30 +1479,61 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
     }
 }
 
-void App::setFanPwmDuty(const uint8_t dutyPercent) {
-    const uint8_t clampedDutyPercent = std::min<uint8_t>(dutyPercent, 100U);
-    if (!fanPwmManager_.setDutyPercent(clampedDutyPercent)) {
-        ESP_LOGW(TAG,
-                 "Ignoring fan PWM duty request %u%% because PWM is unavailable",
-                 static_cast<unsigned>(clampedDutyPercent));
-    }
+void App::refreshFanControlFromState() {
+    FanControlTarget target {};
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.fanPwmAvailable = fanPwmManager_.available();
-        state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
-        state_.fanPwmReleased = fanPwmManager_.released();
-        state_.fanPwmOutputEnabled = fanPwmManager_.outputEnabled();
+        if (state_.powerState == PowerState::Fault || state_.faults.any()) {
+            target.state = FanState::ForcedOn;
+            target.relayEnabled = true;
+            target.demandDutyPercent = config::kFanFaultDutyPercent;
+            target.pwmDutyPercent = config::kFanFaultDutyPercent;
+        } else {
+            for (const TemperatureReading& reading : state_.temperatures.sensors) {
+                if (!reading.valid) {
+                    continue;
+                }
+                target.demandDutyPercent =
+                    std::max(target.demandDutyPercent, fanDemandDutyForTemperatureC(reading.celsius));
+            }
+
+            const bool fanWasEnabled = state_.fanState != FanState::Off || state_.relay.fanEnabled;
+            target.relayEnabled =
+                target.demandDutyPercent > config::kFanRelayOnDemandPercent ||
+                (fanWasEnabled && target.demandDutyPercent > config::kFanRelayOffDemandPercent);
+            target.pwmDutyPercent = target.relayEnabled ? target.demandDutyPercent : config::kFanOffPwmDutyPercent;
+            target.state = target.relayEnabled ? FanState::Cooling : FanState::Off;
+        }
+
+        state_.fanState = target.state;
+        state_.fanDemandDutyPercent = target.demandDutyPercent;
         xSemaphoreGive(stateMutex_);
     }
-}
 
-void App::setFanPwmOutputEnabled(const bool enabled) {
-    if (!fanPwmManager_.setOutputEnabled(enabled)) {
-        ESP_LOGW(TAG, "Ignoring fan PWM output %s request because PWM is unavailable",
-                 enabled ? "enable" : "release");
+    if (target.relayEnabled) {
+        relayManager_.setFanEnabled(true);
+        if (fanPwmManager_.available()) {
+            if (!fanPwmManager_.outputEnabled()) {
+                (void)fanPwmManager_.setOutputEnabled(true);
+            }
+            if (fanPwmManager_.dutyPercent() != target.pwmDutyPercent) {
+                (void)fanPwmManager_.setDutyPercent(target.pwmDutyPercent);
+            }
+        }
+    } else {
+        if (fanPwmManager_.available()) {
+            if (fanPwmManager_.outputEnabled()) {
+                (void)fanPwmManager_.setOutputEnabled(false);
+            }
+            if (fanPwmManager_.dutyPercent() != target.pwmDutyPercent) {
+                (void)fanPwmManager_.setDutyPercent(target.pwmDutyPercent);
+            }
+        }
+        relayManager_.setFanEnabled(false);
     }
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.relay.fanEnabled = relayManager_.fanEnabled();
         state_.fanPwmAvailable = fanPwmManager_.available();
         state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
         state_.fanPwmReleased = fanPwmManager_.released();
@@ -1549,6 +1579,7 @@ void App::enterFault(const FaultFlag flag, const char* reason) {
         xSemaphoreGive(stateMutex_);
     }
 
+    refreshFanControlFromState();
     pendingSource_ = AudioSource::None;
     relaySequenceState_ = RelaySequenceState::FaultLatched;
     relaySequenceDeadlineTicks_ = xTaskGetTickCount();
