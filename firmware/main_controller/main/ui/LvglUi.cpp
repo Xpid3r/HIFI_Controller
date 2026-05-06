@@ -33,26 +33,30 @@ constexpr int kMainSliderHeight = 18;
 constexpr int kMainTopButtonSize = 34;
 constexpr int kMainTopButtonY = 10;
 constexpr int kMainTopLeftStatusWidth = 84;
-constexpr int kMainTempStemX = 16;
-constexpr int kMainTempStemY = 9;
-constexpr int kMainTempStemWidth = 6;
-constexpr int kMainTempStemHeight = 23;
+constexpr int kMainTempStemX = 15;
+constexpr int kMainTempStemY = 10;
+constexpr int kMainTempStemWidth = 4;
+constexpr int kMainTempStemHeight = 17;
 constexpr int kMainTempBulbX = 11;
-constexpr int kMainTempBulbY = 29;
-constexpr int kMainTempBulbSize = 16;
-constexpr int kMainTempLabelX = 31;
-constexpr int kMainTempLabelY = 5;
-constexpr int kMainTempLabelWidth = 62;
-constexpr int kMainFanStatusY = 54;
+constexpr int kMainTempBulbY = 24;
+constexpr int kMainTempBulbSize = 12;
+constexpr int kMainTempHighlightX = 14;
+constexpr int kMainTempHighlightY = 26;
+constexpr int kMainTempHighlightWidth = 3;
+constexpr int kMainTempHighlightHeight = 5;
+constexpr int kMainTempLabelX = 25;
+constexpr int kMainTempLabelY = 4;
+constexpr int kMainTempLabelWidth = 52;
+constexpr int kMainFanStatusY = 39;
 constexpr int kMainFanIconX = 10;
-constexpr int kMainFanIconY = 52;
+constexpr int kMainFanIconY = 37;
 constexpr int kMainFanIconSize = 20;
 constexpr int kMainFanIconCenter = kMainFanIconSize / 2;
 constexpr int kMainFanBladeWidth = 8;
 constexpr int kMainFanBladeHeight = 4;
 constexpr int kMainFanHubSize = 6;
-constexpr int kMainFanRpmX = 31;
-constexpr int kMainFanRpmWidth = 62;
+constexpr int kMainFanRpmX = 30;
+constexpr int kMainFanRpmWidth = 54;
 constexpr int kMainNudgeButtonWidth = 36;
 constexpr int kMainNudgeButtonHeight = 36;
 constexpr int kMainSideButtonWidth = 56;
@@ -1435,10 +1439,28 @@ bool LvglUi::createWidgets() {
     lv_obj_clear_flag(mainTemperatureBulb_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(mainTemperatureBulb_, LV_OBJ_FLAG_CLICKABLE);
 
+    mainTemperatureHighlight_ = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainTemperatureHighlight_, kMainTempHighlightWidth, kMainTempHighlightHeight);
+    lv_obj_align(mainTemperatureHighlight_,
+                 LV_ALIGN_TOP_LEFT,
+                 kMainTempHighlightX,
+                 kMainTempHighlightY);
+    lv_obj_set_style_bg_opa(mainTemperatureHighlight_, LV_OPA_50, 0);
+    lv_obj_set_style_bg_color(mainTemperatureHighlight_, lv_color_hex(0xEAF1F8), 0);
+    lv_obj_set_style_border_width(mainTemperatureHighlight_, 0, 0);
+    lv_obj_set_style_radius(mainTemperatureHighlight_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_all(mainTemperatureHighlight_, 0, 0);
+    lv_obj_clear_flag(mainTemperatureHighlight_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(mainTemperatureHighlight_, LV_OBJ_FLAG_CLICKABLE);
+
     mainTemperatureLabel_ = lv_label_create(mainPanel_);
     lv_obj_set_width(mainTemperatureLabel_, kMainTempLabelWidth);
     lv_obj_align(mainTemperatureLabel_, LV_ALIGN_TOP_LEFT, kMainTempLabelX, kMainTempLabelY);
+#if defined(LV_FONT_MONTSERRAT_10) && LV_FONT_MONTSERRAT_10
+    lv_obj_set_style_text_font(mainTemperatureLabel_, &lv_font_montserrat_10, 0);
+#else
     lv_obj_set_style_text_font(mainTemperatureLabel_, &lv_font_montserrat_12_latin_ext, 0);
+#endif
     lv_obj_set_style_text_color(mainTemperatureLabel_, lv_color_hex(0xCBD9E6), 0);
     lv_obj_set_style_text_line_space(mainTemperatureLabel_, 0, 0);
     lv_label_set_text_static(mainTemperatureLabel_, "TL--C\nTR--C\nTB--C");
@@ -1477,7 +1499,11 @@ bool LvglUi::createWidgets() {
     mainFanRpmLabel_ = lv_label_create(mainPanel_);
     lv_obj_set_width(mainFanRpmLabel_, kMainFanRpmWidth);
     lv_obj_align(mainFanRpmLabel_, LV_ALIGN_TOP_LEFT, kMainFanRpmX, kMainFanStatusY);
+#if defined(LV_FONT_MONTSERRAT_10) && LV_FONT_MONTSERRAT_10
+    lv_obj_set_style_text_font(mainFanRpmLabel_, &lv_font_montserrat_10, 0);
+#else
     lv_obj_set_style_text_font(mainFanRpmLabel_, &lv_font_montserrat_12_latin_ext, 0);
+#endif
     lv_obj_set_style_text_color(mainFanRpmLabel_, lv_color_hex(0x6B7784), 0);
     lv_label_set_text_static(mainFanRpmLabel_, "-- rpm");
 

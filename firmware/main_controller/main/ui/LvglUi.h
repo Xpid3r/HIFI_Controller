@@ -117,6 +117,7 @@ private:
     lv_obj_t* mainPanel_ {nullptr};
     lv_obj_t* mainTemperatureStem_ {nullptr};
     lv_obj_t* mainTemperatureBulb_ {nullptr};
+    lv_obj_t* mainTemperatureHighlight_ {nullptr};
     lv_obj_t* mainTemperatureLabel_ {nullptr};
     std::array<lv_obj_t*, 3> mainFanBlades_ {};
     lv_obj_t* mainFanHub_ {nullptr};
