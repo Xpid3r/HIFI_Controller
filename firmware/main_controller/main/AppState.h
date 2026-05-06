@@ -175,9 +175,12 @@ struct AppState {
     bool fanTachValid {false};
     uint16_t fanTachRpm {0};
     uint32_t fanTachPulses {0};
+    uint32_t fanTachTotalPulses {0};
+    bool fanTachLevelHigh {false};
     bool fanPwmAvailable {false};
-    uint8_t fanPwmDutyPercent {100};
-    bool fanPwmReleased {true};
+    uint8_t fanPwmDutyPercent {0};
+    bool fanPwmReleased {false};
+    bool fanPwmOutputEnabled {false};
     FaultStatus faults {};
     TemperatureStatus temperatures {};
     RelaySummary relay {};

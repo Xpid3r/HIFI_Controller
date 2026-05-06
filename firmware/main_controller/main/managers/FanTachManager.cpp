@@ -55,6 +55,7 @@ bool FanTachManager::init() {
 
 FanTachReading FanTachManager::sample(const TickType_t nowTicks) {
     FanTachReading reading {};
+    reading.levelHigh = gpio_get_level(tachPin_) != 0;
     if (!initialized_ || lastSampleTicks_ == 0) {
         lastSampleTicks_ = nowTicks;
         return reading;
@@ -67,10 +68,12 @@ FanTachReading FanTachManager::sample(const TickType_t nowTicks) {
 
     portENTER_CRITICAL(&pulseMux_);
     const uint32_t pulses = pulseCount_;
+    const uint32_t totalPulses = totalPulseCount_;
     pulseCount_ = 0;
     portEXIT_CRITICAL(&pulseMux_);
 
     lastSampleTicks_ = nowTicks;
+    reading.totalPulses = totalPulses;
 
     const uint32_t elapsedMs = static_cast<uint32_t>((static_cast<uint64_t>(elapsedTicks) * 1000ULL) / configTICK_RATE_HZ);
     if (elapsedMs == 0 || config::kFanTachPulsesPerRevolution == 0) {
@@ -95,5 +98,6 @@ void IRAM_ATTR FanTachManager::handlePulse(void* const context) {
 
     portENTER_CRITICAL_ISR(&self->pulseMux_);
     ++self->pulseCount_;
+    ++self->totalPulseCount_;
     portEXIT_CRITICAL_ISR(&self->pulseMux_);
 }

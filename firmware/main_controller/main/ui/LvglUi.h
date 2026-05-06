@@ -34,6 +34,8 @@ private:
     static void onBtPlayPauseButtonClicked(lv_event_t* event);
     static void onBtNextButtonClicked(lv_event_t* event);
     static void onMainVolumeNudgeButtonClicked(lv_event_t* event);
+    static void onFanTestButtonClicked(lv_event_t* event);
+    static void onFanPwmToggleButtonClicked(lv_event_t* event);
     static void onEqButtonClicked(lv_event_t* event);
     static void onSettingsButtonClicked(lv_event_t* event);
     static void onSettingsBackButtonClicked(lv_event_t* event);
@@ -61,6 +63,8 @@ private:
     void refreshBtProgressBar(const AppState& state, uint32_t nowMs);
     void refreshBtProgressLabels(const AppState& state, uint32_t nowMs);
     void refreshBtTransportOverlay(const AppState& state, uint32_t nowMs);
+    void refreshMainFanTestButton(const AppState& state);
+    void refreshMainFanPwmToggleButton(const AppState& state);
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
@@ -110,6 +114,10 @@ private:
     void* drawBuffer2_ {nullptr};
     AppState lastState_ {};
     lv_obj_t* mainPanel_ {nullptr};
+    lv_obj_t* mainFanTestButton_ {nullptr};
+    lv_obj_t* mainFanTestButtonLabel_ {nullptr};
+    lv_obj_t* mainFanPwmToggleButton_ {nullptr};
+    lv_obj_t* mainFanPwmToggleButtonLabel_ {nullptr};
     lv_obj_t* mainSettingsButton_ {nullptr};
     lv_obj_t* mainEqButton_ {nullptr};
     lv_obj_t* mainStatusLabel_ {nullptr};

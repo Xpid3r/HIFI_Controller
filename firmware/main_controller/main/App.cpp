@@ -259,9 +259,12 @@ bool App::initializeModules() {
         state_.fanTachValid = false;
         state_.fanTachRpm = 0;
         state_.fanTachPulses = 0;
+        state_.fanTachTotalPulses = 0;
+        state_.fanTachLevelHigh = false;
         state_.fanPwmAvailable = fanPwmManager_.available();
         state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
         state_.fanPwmReleased = fanPwmManager_.released();
+        state_.fanPwmOutputEnabled = fanPwmManager_.outputEnabled();
         state_.relay.ampEnabled = relayManager_.ampEnabled();
         state_.relay.speakerMuted = relayManager_.speakerMuted();
         state_.relay.inrushEnabled = relayManager_.inrushEnabled();
@@ -678,6 +681,8 @@ void App::thermalTask() {
         tachCommand.fanTachValid = tachReading.valid;
         tachCommand.fanTachRpm = tachReading.rpm;
         tachCommand.fanTachPulses = tachReading.pulses;
+        tachCommand.fanTachTotalPulses = tachReading.totalPulses;
+        tachCommand.fanTachLevelHigh = tachReading.levelHigh;
         (void)commandBus_.post(tachCommand, 0);
 
         vTaskDelay(pdMS_TO_TICKS(config::kThermalPollMs));
@@ -1177,11 +1182,21 @@ void App::handleCommand(const Command& command) {
             updateTemperature(command.sensorIndex, command.temperatureC);
             break;
 
+        case CommandType::SetFanPwmDuty:
+            setFanPwmDuty(command.fanPwmDutyPercent);
+            break;
+
+        case CommandType::SetFanPwmOutputEnabled:
+            setFanPwmOutputEnabled(command.enabled);
+            break;
+
         case CommandType::FanTachUpdate:
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.fanTachValid = command.fanTachValid;
                 state_.fanTachRpm = command.fanTachRpm;
                 state_.fanTachPulses = command.fanTachPulses;
+                state_.fanTachTotalPulses = command.fanTachTotalPulses;
+                state_.fanTachLevelHigh = command.fanTachLevelHigh;
                 xSemaphoreGive(stateMutex_);
             }
             break;
@@ -1462,6 +1477,38 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         (void)externalArgbLed_.setTemperature(externalArgbTempC);
     } else {
         (void)externalArgbLed_.turnOff();
+    }
+}
+
+void App::setFanPwmDuty(const uint8_t dutyPercent) {
+    const uint8_t clampedDutyPercent = std::min<uint8_t>(dutyPercent, 100U);
+    if (!fanPwmManager_.setDutyPercent(clampedDutyPercent)) {
+        ESP_LOGW(TAG,
+                 "Ignoring fan PWM duty request %u%% because PWM is unavailable",
+                 static_cast<unsigned>(clampedDutyPercent));
+    }
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.fanPwmAvailable = fanPwmManager_.available();
+        state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
+        state_.fanPwmReleased = fanPwmManager_.released();
+        state_.fanPwmOutputEnabled = fanPwmManager_.outputEnabled();
+        xSemaphoreGive(stateMutex_);
+    }
+}
+
+void App::setFanPwmOutputEnabled(const bool enabled) {
+    if (!fanPwmManager_.setOutputEnabled(enabled)) {
+        ESP_LOGW(TAG, "Ignoring fan PWM output %s request because PWM is unavailable",
+                 enabled ? "enable" : "release");
+    }
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        state_.fanPwmAvailable = fanPwmManager_.available();
+        state_.fanPwmDutyPercent = fanPwmManager_.dutyPercent();
+        state_.fanPwmReleased = fanPwmManager_.released();
+        state_.fanPwmOutputEnabled = fanPwmManager_.outputEnabled();
+        xSemaphoreGive(stateMutex_);
     }
 }
 

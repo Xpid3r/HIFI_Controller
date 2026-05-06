@@ -42,7 +42,7 @@ The current main-controller board is an `ESP32-S3-WROOM-2-N32R16V` / DevKitC-sty
 | Bluetooth sidecar I2S | DIN | `GPIO16` | input | BT sidecar `GPIO21` | Decoded Bluetooth PCM return. |
 | Temperature sensors | 1-Wire data | `GPIO11` | bidirectional | All three DS18B20-style sensors | One shared bus for all sensors; use one external pull-up to `3.3 V`. |
 | 4-wire fan | Tach | `GPIO12` | input | Fan tach output | Firmware counts falling edges as a diagnostics RPM value. Fan tach is normally open-collector; use a pull-up to `3.3 V`. |
-| 4-wire fan | PWM | `GPIO13` | open-drain output | Fan PWM input | Current firmware releases this line high for full-speed/default tach validation. Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
+| 4-wire fan | PWM | `GPIO13` | open-drain PWM output | Fan PWM input | Current firmware drives temporary `25 kHz` duty-cycle tests from the main screen. Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
 | External ARGB | Data | `GPIO14` | output | Thermalright TL-C14CW-S fan ARGB input | Uses a 32-pixel transmit budget and temperature color mapping. Use level shifting for the fan's 5 V ARGB input. |
 | Front panel | Power button | `GPIO10` | input | Momentary switch to ground | Active low; firmware enables the internal pull-up. |
 | Front panel | Power LED | `GPIO9` | output | Front-panel LED driver/resistor | Active high PWM output. |
@@ -117,9 +117,9 @@ Temperatures between those points interpolate smoothly from blue to green to red
 
 The 4-wire fan tach output on `GPIO12` is now read by firmware for diagnostics. The current implementation assumes the standard PC-fan convention of two tach pulses per revolution, counts falling edges, and samples the result during the thermal polling loop. The diagnostics page shows the calculated `rpm` plus the raw pulse count from the latest sample window.
 
-For this first tach validation step, `GPIO13` is configured as an open-drain output and released high. The diagnostics page reports this as `pwm=rel/100%`. With 12 V fan power applied, this should let the fan run at its default/full-speed behavior so the tach reading can be checked against the TL-C14CW-S `1500 RPM +/-10%` rating.
+`GPIO13` is configured as a `25 kHz` open-drain PWM output for temporary hardware profiling. Firmware boots the PWM line released at `100%` duty so the fan controller is not held low before tach stabilizes. The main screen has a small `Fan selected/measured%` button. Each tap cycles the selected duty through `0%`, `10%`, `20%`, `30%`, `40%`, `50%`, `75%`, `100%`, then back to `0%`. The measured percentage is estimated from tach RPM using the validated `1500 rpm` full-speed reference. A second temporary `PWM on/off` button detaches GPIO13 and leaves it floating with the PWM channel stopped so tach behavior can be compared with and without active PWM switching.
 
-This does not yet add variable fan control behavior. Fan power is still relay-controlled through PCF8574AN `P4`, and active `25 kHz` PWM duty testing remains the next fan-speed-control pass.
+This is still a manual test profile, not closed-loop thermal fan control. Fan power is still relay-controlled through PCF8574AN `P4`, while the PWM duty button is used to learn how the TL-C14CW-S responds before adding the final temperature-to-demand curve and feedback behavior.
 
 ## Pull-Ups And Level Shifting
 
@@ -128,7 +128,7 @@ This does not yet add variable fan control behavior. Fan power is still relay-co
 | I2C `GPIO1`/`GPIO2` | External pull-ups to `3.3 V`, typically `4.7 k` to `10 k` depending on bus length and attached boards. Do not rely on ESP32 internal pull-ups for the PCB. |
 | 1-Wire temperature bus `GPIO11` | One external pull-up to `3.3 V`, typically `4.7 k`. |
 | Fan tach `GPIO12` | Pull up to `3.3 V`; do not pull tach up to the fan's 12 V rail. |
-| Fan PWM `GPIO13` | Firmware currently releases this open-drain output high for default/full-speed testing. Prefer open-drain or MOSFET level-shifted drive. On the WPI410, use the bidirectional `TXI` / `TXO` channel for PWM if level shifting is needed. |
+| Fan PWM `GPIO13` | Firmware currently drives a `25 kHz` open-drain PWM test output. Prefer open-drain or MOSFET level-shifted drive. On the WPI410, use the bidirectional `TXI` / `TXO` channel for PWM if level shifting is needed. |
 | External ARGB `GPIO14` | Level shift the data line if the ARGB device is powered from `5 V`. Firmware assumes WS2812-style 800 kHz ARGB signaling through the ESP-IDF `led_strip` component. |
 | Front-panel LED `GPIO9` | Use an appropriate resistor or transistor driver for the actual LED current. |
 
@@ -143,6 +143,6 @@ This does not yet add variable fan control behavior. Fan power is still relay-co
 | Front-panel button/LED | Implemented on `GPIO10` and `GPIO9`. |
 | Onboard status RGB | Implemented on `GPIO38`. |
 | Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
-| Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` is released high for default/full-speed tach validation, with active PWM duty testing still pending. |
+| Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now supports temporary `25 kHz` manual PWM duty testing from the main screen. |
 | External ARGB | Implemented on `GPIO14` as a hottest-sensor temperature indicator. |
 | Relay expander | Implemented for PCF8574AN at `0x3F` with active-low relay inputs. |

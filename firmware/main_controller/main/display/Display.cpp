@@ -26,7 +26,7 @@ constexpr int kPanelNativeHeight = 320;
 constexpr int kDisplayWidth = board::display::kSwapXY ? kPanelNativeHeight : kPanelNativeWidth;
 constexpr int kDisplayHeight = board::display::kSwapXY ? kPanelNativeWidth : kPanelNativeHeight;
 constexpr int kDisplayMaxTransferLines = 40;
-constexpr unsigned int kDisplayPixelClockHz = 40 * 1000 * 1000;
+constexpr unsigned int kDisplayPixelClockHz = 26 * 1000 * 1000;
 constexpr int kDisplayCommandBits = 8;
 constexpr int kDisplayParameterBits = 8;
 constexpr std::size_t kDisplayTransferQueueDepth = 4;
@@ -151,7 +151,9 @@ bool Display::init() {
     initialized_ = true;
     enabled_ = false;
     setBacklight(false);
-    ESP_LOGI(TAG, "ILI9341 SPI panel initialized in dark/disabled state");
+    ESP_LOGI(TAG,
+             "ILI9341 SPI panel initialized in dark/disabled state (pclk=%u Hz)",
+             kDisplayPixelClockHz);
     return true;
 }
 

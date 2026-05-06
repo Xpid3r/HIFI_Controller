@@ -70,7 +70,7 @@ Current repo mapping:
 
 Current TFT/LVGL performance baseline:
 - synchronous panel flushes; async queued flushes were backed out after they produced persistent main-screen redraw artifacts
-- ILI9341 SPI clock currently running at a validated `40 MHz`
+- ILI9341 SPI clock currently running at `26 MHz` as the fan-PWM noise-margin test baseline
 - LCD transaction queue depth currently `4`
 - LVGL partial draw buffers currently `40` lines each
 - LVGL default refresh cadence currently `16 ms`
@@ -249,9 +249,10 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - When Bluetooth is selected, the main screen shows the connected peer-device name in a dedicated top marquee and the artist/title metadata in a separate lower marquee; both are centered and scroll when the text is too long.
 - The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
+- Temporary main-screen fan buttons cycle manual PWM test duty and toggle the PWM output on/off for tach isolation; the duty button shows selected duty next to tach-estimated duty.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
-- The display/touch path now runs on the stable usability baseline: `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus.
+- The display/touch path now runs with `26 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. This intermediate SPI rate is the current fan-PWM noise-margin test baseline after the earlier `40 MHz` setting showed minor display artifacts while PWM was active and `20 MHz` tested clean.
 - The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB remains on `GPIO38`.
 - Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. The external ARGB fan uses the hottest valid reading as a simple blue-to-green-to-red temperature indicator while the system is running and lights are enabled.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
@@ -391,7 +392,7 @@ The front-panel LED policy is controller-owned:
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
 - external ARGB on `GPIO14` is implemented as a temperature-color indicator
 - fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page
-- fan PWM `GPIO13` is currently configured open-drain released-high for full-speed/default tach validation
+- fan PWM `GPIO13` is currently configured as a `25 kHz` open-drain output with a temporary main-screen duty-cycle test button and a released `100%` boot default
 
 ## Current fit and remaining incoherences
 The repo now fits the target architecture well overall. The main remaining gaps are in backend completeness rather than structure.
@@ -403,7 +404,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Closed-loop fan PWM behavior still needs final implementation and validation; the current active fan policy only controls fan power through the relay state, while PWM is held in a released/full-speed validation state.
+- Closed-loop fan PWM behavior still needs final implementation and validation; the current active fan policy only controls fan power through the relay state, while the temporary UI button can manually step PWM duty for hardware profiling.
 - External ARGB is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.
