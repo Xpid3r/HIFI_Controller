@@ -64,6 +64,8 @@ private:
     void refreshMainThermalStatus(const AppState& state);
     void refreshMainFanStatus(const AppState& state);
     void updateMainFanAnimation(uint32_t nowMs);
+    void setMainFanIconColor(lv_color_t color);
+    void setMainFanBladePhase(uint32_t phaseDegrees);
     void refreshMainVolumeLabel();
     void refreshMainVolumeVisual();
     void refreshMainSourceSwitch(const AppState& state);
@@ -116,7 +118,9 @@ private:
     lv_obj_t* mainTemperatureStem_ {nullptr};
     lv_obj_t* mainTemperatureBulb_ {nullptr};
     lv_obj_t* mainTemperatureLabel_ {nullptr};
-    lv_obj_t* mainFanIconLabel_ {nullptr};
+    std::array<lv_obj_t*, 3> mainFanBlades_ {};
+    lv_obj_t* mainFanHub_ {nullptr};
+    uint32_t mainFanBladePhaseDegrees_ {UINT32_MAX};
     lv_obj_t* mainFanRpmLabel_ {nullptr};
     lv_obj_t* mainSettingsButton_ {nullptr};
     lv_obj_t* mainEqButton_ {nullptr};

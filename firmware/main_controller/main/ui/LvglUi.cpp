@@ -44,7 +44,13 @@ constexpr int kMainTempLabelX = 31;
 constexpr int kMainTempLabelY = 5;
 constexpr int kMainTempLabelWidth = 62;
 constexpr int kMainFanStatusY = 54;
-constexpr int kMainFanIconWidth = 16;
+constexpr int kMainFanIconX = 10;
+constexpr int kMainFanIconY = 52;
+constexpr int kMainFanIconSize = 20;
+constexpr int kMainFanIconCenter = kMainFanIconSize / 2;
+constexpr int kMainFanBladeWidth = 8;
+constexpr int kMainFanBladeHeight = 4;
+constexpr int kMainFanHubSize = 6;
 constexpr int kMainFanRpmX = 31;
 constexpr int kMainFanRpmWidth = 62;
 constexpr int kMainNudgeButtonWidth = 36;
@@ -115,7 +121,9 @@ constexpr int kMainVolumeSliderMax =
 constexpr float kEqNudgeStepDb = 0.5f;
 constexpr std::array<const char*, config::kEqBandCount> kEqBandNames = {"63", "160", "400", "1k",
                                                                          "2.5k", "6.3k", "16k"};
-constexpr std::array<const char*, 4> kMainFanAnimationFrames = {"|", "/", "-", "\\"};
+constexpr uint32_t kMainFanAnimationSteps = 6;
+constexpr uint32_t kMainFanAnimationDegreesPerStep = 20;
+constexpr uint32_t kMainFanBladeSeparationDegrees = 120;
 
 struct EqPreset {
     const char* name;
@@ -528,6 +536,21 @@ void styleFlatControlButton(lv_obj_t* const button,
     lv_obj_set_style_border_width(button, 1, 0);
     lv_obj_set_style_border_color(button, borderColor, 0);
     lv_obj_set_style_text_color(button, lv_color_hex(0xEAF1F8), 0);
+}
+
+void styleMainFanPart(lv_obj_t* const part, const lv_color_t color, const lv_coord_t radius) {
+    if (part == nullptr) {
+        return;
+    }
+
+    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(part, color, 0);
+    lv_obj_set_style_border_width(part, 0, 0);
+    lv_obj_set_style_radius(part, radius, 0);
+    lv_obj_set_style_shadow_width(part, 0, 0);
+    lv_obj_set_style_pad_all(part, 0, 0);
+    lv_obj_clear_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(part, LV_OBJ_FLAG_CLICKABLE);
 }
 
 void closeDropdown(lv_obj_t* const dropdown) {
@@ -1420,13 +1443,36 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_text_line_space(mainTemperatureLabel_, 0, 0);
     lv_label_set_text_static(mainTemperatureLabel_, "TL--C\nTR--C\nTB--C");
 
-    mainFanIconLabel_ = lv_label_create(mainPanel_);
-    lv_obj_set_width(mainFanIconLabel_, kMainFanIconWidth);
-    lv_obj_align(mainFanIconLabel_, LV_ALIGN_TOP_LEFT, kScreenMargin + 3, kMainFanStatusY);
-    lv_obj_set_style_text_font(mainFanIconLabel_, &lv_font_montserrat_12_latin_ext, 0);
-    lv_obj_set_style_text_color(mainFanIconLabel_, lv_color_hex(0x6B7784), 0);
-    lv_obj_set_style_text_align(mainFanIconLabel_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text_static(mainFanIconLabel_, "*");
+    lv_obj_t* mainFanIcon = lv_obj_create(mainPanel_);
+    lv_obj_set_size(mainFanIcon, kMainFanIconSize, kMainFanIconSize);
+    lv_obj_align(mainFanIcon, LV_ALIGN_TOP_LEFT, kMainFanIconX, kMainFanIconY);
+    lv_obj_set_style_bg_opa(mainFanIcon, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(mainFanIcon, 0, 0);
+    lv_obj_set_style_radius(mainFanIcon, 0, 0);
+    lv_obj_set_style_pad_all(mainFanIcon, 0, 0);
+    lv_obj_clear_flag(mainFanIcon, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(mainFanIcon, LV_OBJ_FLAG_CLICKABLE);
+
+    const lv_color_t idleFanColor = lv_color_hex(0x52606C);
+    for (std::size_t index = 0; index < mainFanBlades_.size(); ++index) {
+        mainFanBlades_[index] = lv_obj_create(mainFanIcon);
+        lv_obj_set_size(mainFanBlades_[index], kMainFanBladeWidth, kMainFanBladeHeight);
+        lv_obj_set_pos(mainFanBlades_[index],
+                       kMainFanIconCenter,
+                       kMainFanIconCenter - (kMainFanBladeHeight / 2));
+        styleMainFanPart(mainFanBlades_[index], idleFanColor, LV_RADIUS_CIRCLE);
+        lv_obj_set_style_transform_pivot_x(mainFanBlades_[index], 0, 0);
+        lv_obj_set_style_transform_pivot_y(mainFanBlades_[index], kMainFanBladeHeight / 2, 0);
+    }
+
+    mainFanHub_ = lv_obj_create(mainFanIcon);
+    lv_obj_set_size(mainFanHub_, kMainFanHubSize, kMainFanHubSize);
+    lv_obj_set_pos(mainFanHub_,
+                   kMainFanIconCenter - (kMainFanHubSize / 2),
+                   kMainFanIconCenter - (kMainFanHubSize / 2));
+    styleMainFanPart(mainFanHub_, idleFanColor, LV_RADIUS_CIRCLE);
+    lv_obj_move_foreground(mainFanHub_);
+    setMainFanBladePhase(0);
 
     mainFanRpmLabel_ = lv_label_create(mainPanel_);
     lv_obj_set_width(mainFanRpmLabel_, kMainFanRpmWidth);
@@ -2705,8 +2751,40 @@ void LvglUi::refreshMainThermalStatus(const AppState& state) {
     lv_obj_set_style_bg_color(mainTemperatureBulb_, color, 0);
 }
 
+void LvglUi::setMainFanIconColor(const lv_color_t color) {
+    for (lv_obj_t* const blade : mainFanBlades_) {
+        if (blade != nullptr) {
+            lv_obj_set_style_bg_color(blade, color, 0);
+        }
+    }
+
+    if (mainFanHub_ != nullptr) {
+        lv_obj_set_style_bg_color(mainFanHub_, color, 0);
+    }
+}
+
+void LvglUi::setMainFanBladePhase(const uint32_t phaseDegrees) {
+    const uint32_t normalizedPhase = phaseDegrees % kMainFanBladeSeparationDegrees;
+    if (mainFanBladePhaseDegrees_ == normalizedPhase) {
+        return;
+    }
+
+    for (std::size_t index = 0; index < mainFanBlades_.size(); ++index) {
+        lv_obj_t* const blade = mainFanBlades_[index];
+        if (blade == nullptr) {
+            continue;
+        }
+
+        const uint32_t bladeDegrees =
+            normalizedPhase + (static_cast<uint32_t>(index) * kMainFanBladeSeparationDegrees);
+        lv_obj_set_style_transform_rotation(blade, static_cast<int32_t>(bladeDegrees * 10U), 0);
+    }
+
+    mainFanBladePhaseDegrees_ = normalizedPhase;
+}
+
 void LvglUi::refreshMainFanStatus(const AppState& state) {
-    if (mainFanIconLabel_ == nullptr || mainFanRpmLabel_ == nullptr) {
+    if (mainFanHub_ == nullptr || mainFanRpmLabel_ == nullptr) {
         return;
     }
 
@@ -2721,22 +2799,21 @@ void LvglUi::refreshMainFanStatus(const AppState& state) {
     const lv_color_t fanColor = fanPwmColorForDuty(pwmDutyForColor);
     setLabelTextIfChanged(mainFanRpmLabel_, text);
     lv_obj_set_style_text_color(mainFanRpmLabel_, fanColor, 0);
-    lv_obj_set_style_text_color(mainFanIconLabel_, state.relay.fanEnabled ? fanColor : lv_color_hex(0x52606C), 0);
+    setMainFanIconColor(state.relay.fanEnabled ? fanColor : lv_color_hex(0x52606C));
 }
 
 void LvglUi::updateMainFanAnimation(const uint32_t nowMs) {
-    if (mainFanIconLabel_ == nullptr) {
+    if (mainFanHub_ == nullptr) {
         return;
     }
 
     if (!lastState_.relay.fanEnabled) {
-        setLabelTextIfChanged(mainFanIconLabel_, "*");
+        setMainFanBladePhase(0);
         return;
     }
 
-    const std::size_t frameIndex =
-        (nowMs / kMainFanAnimationIntervalMs) % kMainFanAnimationFrames.size();
-    setLabelTextIfChanged(mainFanIconLabel_, kMainFanAnimationFrames[frameIndex]);
+    const uint32_t frameIndex = (nowMs / kMainFanAnimationIntervalMs) % kMainFanAnimationSteps;
+    setMainFanBladePhase(frameIndex * kMainFanAnimationDegreesPerStep);
 }
 
 std::array<float, config::kEqBandCount> LvglUi::currentEqGainsForUi() const {
