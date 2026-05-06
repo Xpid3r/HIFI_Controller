@@ -246,7 +246,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The UI shows audio readiness, signal-present status, and a simple input peak meter.
 - The main screen shows the current volume and `CLIP!` when the input stage is saturating.
 - The main screen now includes access to a dedicated EQ page with live bars, presets, and a saved custom slot.
-- The main screen also includes access to a Settings menu for Bluetooth pairing, touch calibration, diagnostics, and system/build information.
+- The main screen also includes access to a Settings menu for Bluetooth pairing, touch calibration, lights, diagnostics, and system/build information.
 - When Bluetooth is selected, the main screen shows the connected peer-device name in a dedicated top marquee and the artist/title metadata in a separate lower marquee; both are centered and scroll when the text is too long.
 - The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
@@ -256,7 +256,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.
 - The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB uses `GPIO38`.
-- Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. A single linked-lighting resolver maps the hottest valid reading to a blue-to-green-to-red accent color, then applies that same hardware-tested color to the external ARGB fan and onboard S3 RGB while the system is running and lights are enabled.
+- Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. A single linked-lighting resolver applies the same color to the external ARGB fan and onboard S3 RGB while the system is running and lights are enabled. The default mode maps the hottest valid reading to a blue-to-green-to-red accent; persisted fixed-color and rainbow modes are also available from Settings -> Lights.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -360,7 +360,7 @@ The front-panel LED policy is controller-owned:
 - UI reads real controller-owned state
 - UI commands flow through `CommandBus`
 - the UI now includes a full controller-owned EQ screen with `7` bands, built-in presets, one saved custom preset slot, save confirmation, and inactivity timeout
-- the Settings menu now owns pairing, touch calibration, diagnostics, and about/system information on-device
+- the Settings menu now owns pairing, touch calibration, linked lighting, diagnostics, and about/system information on-device
 - standby/mute relay sequencing is implemented in the controller
 - a stable wired-audio bring-up path now works with the Pmod I2S2 on `Line In`
 - the `Line In` source handoff now keeps relay mute asserted until audio is truly ready, which removed the unnecessary relay re-toggle that used to happen between source selection and first live audio
@@ -392,7 +392,7 @@ The front-panel LED policy is controller-owned:
 - front-panel indicator LED policy is implemented
 - PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block, with one logical speaker-mute command driving two mute relay outputs
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
-- linked external ARGB on `GPIO14` and onboard RGB on `GPIO38` are implemented and hardware-tested as one temperature-color indicator
+- linked external ARGB on `GPIO14` and onboard RGB on `GPIO38` are implemented as one lighting output with temperature, fixed-color, and rainbow modes
 - fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page
 - fan PWM `GPIO13` is configured as a `25 kHz` open-drain output driven from thermal demand while the fan relay is on
 
@@ -407,7 +407,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 
 ### Remaining gaps
 - Closed-loop fan feedback still needs final implementation and validation; the current fan policy is open-loop temperature-to-duty control with relay-off below the useful fan demand threshold.
-- Linked external ARGB/onboard RGB lighting is currently a hardware-tested temperature indicator; richer lighting behavior is intentionally left for later.
+- Linked external ARGB/onboard RGB lighting now has persisted temperature, fixed-color, and rainbow behavior; direct RGB numeric entry is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.
 - The current EQ feature is a strong first release slice, but it is still a global controller EQ:

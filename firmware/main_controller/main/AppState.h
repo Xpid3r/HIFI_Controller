@@ -47,6 +47,12 @@ enum class FrontPanelLedMode : uint8_t {
     UiNavigatePulse
 };
 
+enum class LightMode : uint8_t {
+    Temperature = 0,
+    Color,
+    Rainbow
+};
+
 enum class FaultFlag : uint32_t {
     None = 0,
     Overtemperature = 1U << 0,
@@ -164,6 +170,12 @@ struct PersistentSettings {
     bool customEqPresetSaved {false};
     uint8_t screenBrightness {80};
     bool lightsEnabled {true};
+    LightMode lightMode {LightMode::Temperature};
+    uint8_t fixedLightHue {85};
+    uint8_t fixedLightRed {0};
+    uint8_t fixedLightGreen {255};
+    uint8_t fixedLightBlue {0};
+    uint8_t rainbowSpeed {50};
 };
 
 struct AppState {
@@ -303,6 +315,19 @@ inline const char* toString(const FrontPanelLedMode mode) {
             return "nav";
         default:
             return "unk";
+    }
+}
+
+inline const char* toString(const LightMode mode) {
+    switch (mode) {
+        case LightMode::Temperature:
+            return "Temperature";
+        case LightMode::Color:
+            return "Color";
+        case LightMode::Rainbow:
+            return "Rainbow";
+        default:
+            return "Unknown";
     }
 }
 

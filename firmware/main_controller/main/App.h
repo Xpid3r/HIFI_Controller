@@ -57,6 +57,7 @@ private:
     [[nodiscard]] FrontPanelLedMode desiredFrontPanelLedModeLocked() const;
     [[nodiscard]] bool desiredLinkedAccentColorLocked(RgbColor* color) const;
     void applyLinkedAccentColor(bool show, RgbColor color);
+    void refreshLinkedAccentColor(TickType_t nowTicks, bool force);
 
     void handleCommand(const Command& command);
     void processRelayStateMachine(TickType_t nowTicks);
@@ -72,6 +73,10 @@ private:
     void setEqBandGains(const std::array<float, config::kEqBandCount>& gainsDb);
     void saveEqCustomPreset(const std::array<float, config::kEqBandCount>& gainsDb);
     void setUiEqScreenActive(bool active);
+    void setLightsEnabled(bool enabled);
+    void setLightMode(LightMode mode);
+    void setFixedLightHue(uint8_t hue);
+    void setRainbowSpeed(uint8_t speed);
     void updateTemperature(uint8_t sensorIndex, float temperatureC);
     void refreshFanControlFromState();
     void enterFault(FaultFlag flag, const char* reason);
@@ -111,6 +116,7 @@ private:
     TickType_t relaySequenceDeadlineTicks_ {0};
     AudioSource pendingSource_ {AudioSource::None};
     TickType_t frontPanelTapLastReleaseTicks_ {0};
+    TickType_t lastLinkedAccentRefreshTicks_ {0};
     uint8_t frontPanelTapCount_ {0};
     bool frontPanelPowerHoldArmedForStandby_ {false};
     bool frontPanelPowerLongPressTriggered_ {false};

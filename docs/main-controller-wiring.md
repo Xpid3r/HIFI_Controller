@@ -101,9 +101,9 @@ The three temperature probes are expected to be DS18B20-compatible sensors in ex
 
 At boot, firmware searches the 1-Wire bus and keeps up to three DS18B20 ROMs. Each thermal poll starts one shared conversion, waits for the 12-bit conversion window, then reads each discovered sensor individually. Missing or CRC-failed readings are marked invalid in the UI.
 
-The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` and the onboard ESP32-S3 RGB LED on `GPIO38` are linked as one hardware-tested temperature indicator based on the hottest valid sensor. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
+The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` and the onboard ESP32-S3 RGB LED on `GPIO38` are linked as one lighting output. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
 
-The linked lighting output follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when the front-panel 5-tap gesture disables lights. Future lighting profiles should resolve one final color and apply it to both physical outputs so the fan ARGB and onboard RGB stay matched.
+The linked lighting output follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when either the front-panel 5-tap gesture or the Settings -> Lights switch disables lights. The current persisted modes are `Temperature`, `Color`, and `Rainbow`; each mode resolves one final color and applies it to both physical outputs so the fan ARGB and onboard RGB stay matched.
 
 | Temperature | Linked lighting color |
 | --- | --- |
@@ -111,7 +111,7 @@ The linked lighting output follows the same user-facing lights policy as the fro
 | `45 C` | Normal green |
 | `75 C` and above | Hot red |
 
-Temperatures between those points interpolate smoothly from blue to green to red. Bench testing confirmed the external fan ARGB and onboard S3 RGB follow the same color. If no valid sensor reading is available, both linked lighting outputs are cleared.
+Temperatures between those points interpolate smoothly from blue to green to red. If no valid sensor reading is available while `Temperature` mode is active, both linked lighting outputs are cleared. `Color` mode stores a fixed hue plus RGB values; `Rainbow` mode stores a speed value and cycles smoothly around the same color wheel.
 
 ## Fan Control And Tach Diagnostics
 
@@ -146,5 +146,5 @@ The main screen presents the thermal state as a compact status cluster: a small 
 | Onboard status RGB | Implemented and hardware-tested on `GPIO38`; mirrors the linked lighting color. |
 | Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
 | Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now follows the thermal demand curve while fan power is relay-controlled through PCF8574AN `P6`. |
-| External ARGB | Implemented and hardware-tested on `GPIO14`; shares the hottest-sensor linked lighting color. |
+| External ARGB | Implemented and hardware-tested on `GPIO14`; shares the linked lighting color from temperature, fixed-color, or rainbow mode. |
 | Relay expander | Implemented for PCF8574AN at `0x3F` with active-low relay inputs. |

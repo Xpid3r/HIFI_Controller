@@ -22,6 +22,12 @@ constexpr const char* kKeyCustomEqBandTenthDb[config::kEqBandCount] = {"eq_c0", 
 constexpr const char* kKeyCustomEqSaved = "eq_c_sv";
 constexpr const char* kKeyBrightness = "bright";
 constexpr const char* kKeyLightsEnabled = "lights";
+constexpr const char* kKeyLightMode = "light_md";
+constexpr const char* kKeyFixedLightHue = "light_hue";
+constexpr const char* kKeyFixedLightRed = "light_r";
+constexpr const char* kKeyFixedLightGreen = "light_g";
+constexpr const char* kKeyFixedLightBlue = "light_b";
+constexpr const char* kKeyRainbowSpeed = "rb_spd";
 
 uint8_t readU8OrDefault(nvs_handle_t handle, const char* key, const uint8_t defaultValue) {
     uint8_t value = defaultValue;
@@ -99,17 +105,26 @@ PersistentSettings SettingsManager::loadSettings() {
     settings.customEqPresetSaved = readU8OrDefault(handle, kKeyCustomEqSaved, 0U) != 0U;
     settings.screenBrightness = readU8OrDefault(handle, kKeyBrightness, config::kDefaultScreenBrightness);
     settings.lightsEnabled = readU8OrDefault(handle, kKeyLightsEnabled, config::kDefaultLightsEnabled ? 1U : 0U) != 0U;
+    const uint8_t lightMode = readU8OrDefault(handle, kKeyLightMode, static_cast<uint8_t>(LightMode::Temperature));
+    settings.lightMode =
+        lightMode <= static_cast<uint8_t>(LightMode::Rainbow) ? static_cast<LightMode>(lightMode) : LightMode::Temperature;
+    settings.fixedLightHue = readU8OrDefault(handle, kKeyFixedLightHue, settings.fixedLightHue);
+    settings.fixedLightRed = readU8OrDefault(handle, kKeyFixedLightRed, settings.fixedLightRed);
+    settings.fixedLightGreen = readU8OrDefault(handle, kKeyFixedLightGreen, settings.fixedLightGreen);
+    settings.fixedLightBlue = readU8OrDefault(handle, kKeyFixedLightBlue, settings.fixedLightBlue);
+    settings.rainbowSpeed = std::clamp<uint8_t>(readU8OrDefault(handle, kKeyRainbowSpeed, settings.rainbowSpeed), 1U, 100U);
 
     nvs_close(handle);
 
     pendingSettings_ = settings;
     ESP_LOGI(TAG,
-             "Loaded settings: preferred=%s volume=%.1f dB eq=%d brightness=%u lights=%d",
+             "Loaded settings: preferred=%s volume=%.1f dB eq=%d brightness=%u lights=%d mode=%s",
              toString(settings.preferredSource),
              static_cast<double>(settings.volumeDb),
              settings.eqEnabled,
              settings.screenBrightness,
-             settings.lightsEnabled);
+             settings.lightsEnabled,
+             toString(settings.lightMode));
 
     if (legacyLineInTrimDb != 0.0f) {
         ESP_LOGI(TAG,
@@ -175,6 +190,24 @@ esp_err_t SettingsManager::saveSettings(const PersistentSettings& settings) {
         err = nvs_set_u8(handle, kKeyLightsEnabled, settings.lightsEnabled ? 1U : 0U);
     }
     if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyLightMode, static_cast<uint8_t>(settings.lightMode));
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyFixedLightHue, settings.fixedLightHue);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyFixedLightRed, settings.fixedLightRed);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyFixedLightGreen, settings.fixedLightGreen);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyFixedLightBlue, settings.fixedLightBlue);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kKeyRainbowSpeed, settings.rainbowSpeed);
+    }
+    if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
 
@@ -194,9 +227,7 @@ esp_err_t SettingsManager::saveSettings(const PersistentSettings& settings) {
 
 void SettingsManager::markDirty(const PersistentSettings& settings) {
     pendingSettings_ = settings;
-    if (!dirty_) {
-        dirtySince_ = xTaskGetTickCount();
-    }
+    dirtySince_ = xTaskGetTickCount();
     dirty_ = true;
 }
 

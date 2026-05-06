@@ -121,6 +121,49 @@ RgbColor interpolateColor(const RgbColor start, const RgbColor end, const float 
     return RgbColor {mix(start.red, end.red), mix(start.green, end.green), mix(start.blue, end.blue)};
 }
 
+RgbColor scaledColor(const RgbColor color) {
+    return RgbColor {
+        scaleLinkedLightComponent(color.red),
+        scaleLinkedLightComponent(color.green),
+        scaleLinkedLightComponent(color.blue),
+    };
+}
+
+RgbColor colorWheelColor(const uint8_t hue) {
+    const uint8_t region = hue / 43U;
+    const uint8_t remainder = static_cast<uint8_t>((hue - (region * 43U)) * 6U);
+    const uint8_t rising = remainder;
+    const uint8_t falling = static_cast<uint8_t>(255U - remainder);
+
+    switch (region) {
+        case 0:
+            return RgbColor {255, rising, 0};
+        case 1:
+            return RgbColor {falling, 255, 0};
+        case 2:
+            return RgbColor {0, 255, rising};
+        case 3:
+            return RgbColor {0, falling, 255};
+        case 4:
+            return RgbColor {rising, 0, 255};
+        case 5:
+        default:
+            return RgbColor {255, 0, falling};
+    }
+}
+
+uint32_t rainbowCycleMsForSpeed(const uint8_t speed) {
+    const uint32_t clampedSpeed = std::clamp<uint8_t>(speed, 1U, 100U);
+    const uint32_t span = config::kRainbowSlowCycleMs - config::kRainbowFastCycleMs;
+    return config::kRainbowSlowCycleMs - ((span * (clampedSpeed - 1U)) / 99U);
+}
+
+RgbColor rainbowColorFor(const uint32_t nowMs, const uint8_t speed) {
+    const uint32_t cycleMs = rainbowCycleMsForSpeed(speed);
+    const uint8_t hue = static_cast<uint8_t>(((nowMs % cycleMs) * 255U) / cycleMs);
+    return scaledColor(colorWheelColor(hue));
+}
+
 RgbColor temperatureAccentColor(const float temperatureC) {
     constexpr RgbColor cool {0, 0, 255};
     constexpr RgbColor normal {0, 255, 0};
@@ -419,10 +462,12 @@ void App::supervisorTask() {
         processRelayStateMachine(nowTicks);
         pollFrontPanelInputs(nowTicks);
         updateFrontPanelLed(nowTicks);
+        refreshLinkedAccentColor(nowTicks, false);
 
         if (commandBus_.receive(command, pdMS_TO_TICKS(config::kControllerTickMs))) {
             handleCommand(command);
             updateFrontPanelLed(xTaskGetTickCount());
+            refreshLinkedAccentColor(xTaskGetTickCount(), true);
         }
 
         const esp_err_t saveErr = saveSettingsIfDue(xTaskGetTickCount());
@@ -463,13 +508,33 @@ bool App::desiredLinkedAccentColorLocked(RgbColor* const color) const {
         return false;
     }
 
-    const float maxTempC = state_.temperatures.maxCelsius();
-    if (!std::isfinite(maxTempC)) {
-        return false;
+    RgbColor resolvedColor {};
+    switch (state_.settings.lightMode) {
+        case LightMode::Color:
+            resolvedColor = scaledColor(RgbColor {
+                state_.settings.fixedLightRed,
+                state_.settings.fixedLightGreen,
+                state_.settings.fixedLightBlue,
+            });
+            break;
+
+        case LightMode::Rainbow:
+            resolvedColor = rainbowColorFor(esp_log_timestamp(), state_.settings.rainbowSpeed);
+            break;
+
+        case LightMode::Temperature:
+        default: {
+            const float maxTempC = state_.temperatures.maxCelsius();
+            if (!std::isfinite(maxTempC)) {
+                return false;
+            }
+            resolvedColor = temperatureAccentColor(maxTempC);
+            break;
+        }
     }
 
     if (color != nullptr) {
-        *color = temperatureAccentColor(maxTempC);
+        *color = resolvedColor;
     }
     return true;
 }
@@ -483,6 +548,22 @@ void App::applyLinkedAccentColor(const bool show, const RgbColor color) {
 
     (void)externalArgbLed_.turnOff();
     (void)onboardRgbLed_.turnOff();
+}
+
+void App::refreshLinkedAccentColor(const TickType_t nowTicks, const bool force) {
+    if (!force && (nowTicks - lastLinkedAccentRefreshTicks_) < pdMS_TO_TICKS(config::kLinkedLightRefreshMs)) {
+        return;
+    }
+    lastLinkedAccentRefreshTicks_ = nowTicks;
+
+    bool showLinkedAccent = false;
+    RgbColor linkedAccentColor {};
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
+        xSemaphoreGive(stateMutex_);
+    }
+
+    applyLinkedAccentColor(showLinkedAccent, linkedAccentColor);
 }
 
 void App::pollFrontPanelInputs(const TickType_t nowTicks) {
@@ -1138,6 +1219,22 @@ void App::handleCommand(const Command& command) {
             setUiEqScreenActive(command.enabled);
             break;
 
+        case CommandType::SetLightsEnabled:
+            setLightsEnabled(command.enabled);
+            break;
+
+        case CommandType::SetLightMode:
+            setLightMode(command.lightMode);
+            break;
+
+        case CommandType::SetFixedLightHue:
+            setFixedLightHue(command.fixedLightHue);
+            break;
+
+        case CommandType::SetRainbowSpeed:
+            setRainbowSpeed(command.rainbowSpeed);
+            break;
+
         case CommandType::BtLinkReport: {
             bool relayMuteRequired = true;
             const uint16_t btSampleRateHz = command.btSampleRateHz;
@@ -1512,6 +1609,114 @@ void App::setUiEqScreenActive(const bool active) {
         resetFrontPanelTapSequenceLocked();
         xSemaphoreGive(stateMutex_);
     }
+}
+
+void App::setLightsEnabled(const bool enabled) {
+    assertSupervisorOwnsPersistence("setLightsEnabled");
+
+    PersistentSettings settings {};
+    bool changed = false;
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        if (state_.settings.lightsEnabled != enabled) {
+            state_.settings.lightsEnabled = enabled;
+            state_.frontPanel.powerLedMode = desiredFrontPanelLedModeLocked();
+            settings = state_.settings;
+            changed = true;
+        }
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    markSettingsDirty(settings);
+    refreshLinkedAccentColor(xTaskGetTickCount(), true);
+    ESP_LOGI(TAG, "Lights %s", enabled ? "enabled" : "disabled");
+}
+
+void App::setLightMode(const LightMode mode) {
+    assertSupervisorOwnsPersistence("setLightMode");
+
+    const LightMode normalizedMode =
+        mode <= LightMode::Rainbow ? mode : LightMode::Temperature;
+    PersistentSettings settings {};
+    bool changed = false;
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        if (state_.settings.lightMode != normalizedMode) {
+            state_.settings.lightMode = normalizedMode;
+            settings = state_.settings;
+            changed = true;
+        }
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    markSettingsDirty(settings);
+    refreshLinkedAccentColor(xTaskGetTickCount(), true);
+    ESP_LOGI(TAG, "Light mode -> %s", toString(normalizedMode));
+}
+
+void App::setFixedLightHue(const uint8_t hue) {
+    assertSupervisorOwnsPersistence("setFixedLightHue");
+
+    const RgbColor color = colorWheelColor(hue);
+    PersistentSettings settings {};
+    bool changed = false;
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        if (state_.settings.fixedLightHue != hue || state_.settings.fixedLightRed != color.red ||
+            state_.settings.fixedLightGreen != color.green || state_.settings.fixedLightBlue != color.blue) {
+            state_.settings.fixedLightHue = hue;
+            state_.settings.fixedLightRed = color.red;
+            state_.settings.fixedLightGreen = color.green;
+            state_.settings.fixedLightBlue = color.blue;
+            settings = state_.settings;
+            changed = true;
+        }
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    markSettingsDirty(settings);
+    refreshLinkedAccentColor(xTaskGetTickCount(), true);
+    ESP_LOGI(TAG,
+             "Fixed light color -> R%u G%u B%u",
+             static_cast<unsigned>(color.red),
+             static_cast<unsigned>(color.green),
+             static_cast<unsigned>(color.blue));
+}
+
+void App::setRainbowSpeed(const uint8_t speed) {
+    assertSupervisorOwnsPersistence("setRainbowSpeed");
+
+    const uint8_t clampedSpeed = std::clamp<uint8_t>(speed, 1U, 100U);
+    PersistentSettings settings {};
+    bool changed = false;
+
+    if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+        if (state_.settings.rainbowSpeed != clampedSpeed) {
+            state_.settings.rainbowSpeed = clampedSpeed;
+            settings = state_.settings;
+            changed = true;
+        }
+        xSemaphoreGive(stateMutex_);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    markSettingsDirty(settings);
+    refreshLinkedAccentColor(xTaskGetTickCount(), true);
+    ESP_LOGI(TAG, "Rainbow speed -> %u%%", static_cast<unsigned>(clampedSpeed));
 }
 
 void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC) {

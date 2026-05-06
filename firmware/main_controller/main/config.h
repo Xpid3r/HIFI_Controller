@@ -47,6 +47,9 @@ constexpr uint32_t kBtPlaybackCommandSettleMs = 4000;
 constexpr uint32_t kFrontPanelLedBreathPeriodMs = 1800;
 constexpr uint32_t kFrontPanelLedFaultBlinkMs = 500;
 constexpr uint32_t kFrontPanelLedPwmFrequencyHz = 5000;
+constexpr uint32_t kLinkedLightRefreshMs = 50;
+constexpr uint32_t kRainbowSlowCycleMs = 20000;
+constexpr uint32_t kRainbowFastCycleMs = 1500;
 
 constexpr float kOvertempTripC = 85.0f;
 constexpr float kFanChannelDemandStartC = 45.0f;

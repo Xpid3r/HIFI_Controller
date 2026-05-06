@@ -21,6 +21,10 @@ enum class CommandType : uint8_t {
     SetEqBandGains,
     SaveEqCustomPreset,
     SetUiEqScreenActive,
+    SetLightsEnabled,
+    SetLightMode,
+    SetFixedLightHue,
+    SetRainbowSpeed,
     BtLinkReport,
     BtMediaControl,
     AudioReady,
@@ -52,6 +56,9 @@ struct Command {
     float eqBandGainDb {0.0f};
     std::array<float, config::kEqBandCount> eqBandGainsDb {makeDefaultEqBandGains()};
     bool enabled {false};
+    LightMode lightMode {LightMode::Temperature};
+    uint8_t fixedLightHue {85};
+    uint8_t rainbowSpeed {50};
     bool linkOnline {false};
     uint8_t sensorIndex {0};
     float temperatureC {0.0f};
