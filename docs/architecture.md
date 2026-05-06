@@ -255,8 +255,8 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.
-- The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB remains on `GPIO38`.
-- Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. The external ARGB fan uses the hottest valid reading as a simple blue-to-green-to-red temperature indicator while the system is running and lights are enabled.
+- The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB uses `GPIO38`.
+- Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. A single linked-lighting resolver currently maps the hottest valid reading to a blue-to-green-to-red accent color, then applies that same color to the external ARGB fan and onboard S3 RGB while the system is running and lights are enabled.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -407,7 +407,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 
 ### Remaining gaps
 - Closed-loop fan feedback still needs final implementation and validation; the current fan policy is open-loop temperature-to-duty control with relay-off below the useful fan demand threshold.
-- External ARGB is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
+- Linked external ARGB/onboard RGB lighting is currently a simple temperature indicator; richer lighting behavior is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.
 - The current EQ feature is a strong first release slice, but it is still a global controller EQ:

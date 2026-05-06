@@ -14,7 +14,7 @@ The project is a practical prototype rather than a polished consumer product. It
 - Main screen with source selection, volume, mute, compact temperature/fan status, Bluetooth device/track metadata, progress display, EQ access, and settings access.
 - Front-panel momentary switch for power/standby, Bluetooth transport gestures, submenu back navigation, and LED feedback.
 - PCF8574AN relay-expander outputs for speaker mute, amp enable, inrush/soft-start, Bluetooth power, fan power, and three spare relay channels.
-- DS18B20-style temperature probes on a shared 1-Wire bus, with the external ARGB fan color driven from the hottest valid reading.
+- DS18B20-style temperature probes on a shared 1-Wire bus, with linked external fan ARGB and onboard S3 RGB color driven from the hottest valid reading.
 - Wired line-in path through a Digilent Pmod I2S2, with the ESP32-S3 as the I2S clock master.
 - Bluetooth audio handoff where the sidecar is an I2S slave transmitter and the main controller keeps ownership of the DAC/output path.
 - Persistent main volume, EQ state, custom EQ curve, preferred source, screen brightness setting, and front-panel light setting.
@@ -127,7 +127,7 @@ Useful starting points:
 ## Current Limitations
 
 - The main screen shows compact TL/TR/TB temperature readouts and fan RPM. Detailed fan tach diagnostics remain on the diagnostics page. Thermal fan control maps the highest relative temperature reading into a `0-100%` demand. The two channel probes and the box probe use separate temperature scales, the fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
-- External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
+- Linked lighting currently shows only temperature color on the external ARGB fan and onboard S3 RGB LED; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.
 - Main-screen LVGL bars intentionally use solid color fills instead of gradients because the ESP32-S3 software gradient renderer could stall the UI task during frequent thermal/tach updates.

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
-#include <limits>
 
 #include "board_pins.h"
 #include "config.h"
@@ -106,6 +105,35 @@ struct FanControlTarget {
     uint8_t demandDutyPercent {0};
     uint8_t pwmDutyPercent {config::kFanOffPwmDutyPercent};
 };
+
+uint8_t scaleLinkedLightComponent(const uint8_t component) {
+    const uint32_t scaled = (static_cast<uint32_t>(component) * config::kArgbTemperatureBrightness) / 255U;
+    return static_cast<uint8_t>(std::min<uint32_t>(scaled, 255U));
+}
+
+RgbColor interpolateColor(const RgbColor start, const RgbColor end, const float amount) {
+    const float clamped = std::clamp(amount, 0.0f, 1.0f);
+    const auto mix = [clamped](const uint8_t a, const uint8_t b) -> uint8_t {
+        const float value = static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * clamped;
+        return scaleLinkedLightComponent(static_cast<uint8_t>(std::clamp(value, 0.0f, 255.0f)));
+    };
+
+    return RgbColor {mix(start.red, end.red), mix(start.green, end.green), mix(start.blue, end.blue)};
+}
+
+RgbColor temperatureAccentColor(const float temperatureC) {
+    constexpr RgbColor cool {0, 0, 255};
+    constexpr RgbColor normal {0, 255, 0};
+    constexpr RgbColor hot {255, 0, 0};
+
+    if (temperatureC <= config::kArgbTemperatureNormalC) {
+        const float span = std::max(config::kArgbTemperatureNormalC - config::kArgbTemperatureCoolC, 1.0f);
+        return interpolateColor(cool, normal, (temperatureC - config::kArgbTemperatureCoolC) / span);
+    }
+
+    const float span = std::max(config::kArgbTemperatureHotC - config::kArgbTemperatureNormalC, 1.0f);
+    return interpolateColor(normal, hot, (temperatureC - config::kArgbTemperatureNormalC) / span);
+}
 
 uint8_t fanDemandDutyForSensor(const std::size_t sensorIndex, const float temperatureC) {
     const bool boxSensor = sensorIndex == 2U;
@@ -220,10 +248,10 @@ void App::btLinkTaskEntry(void* context) {
 
 bool App::initializeModules() {
     if (!onboardRgbLed_.init()) {
-        ESP_LOGW(TAG, "Onboard RGB LED shutdown failed, continuing startup");
+        ESP_LOGW(TAG, "Onboard RGB LED init failed, continuing startup");
     }
     if (!externalArgbLed_.init()) {
-        ESP_LOGW(TAG, "External ARGB temperature indicator failed, continuing startup");
+        ESP_LOGW(TAG, "External ARGB output init failed, continuing startup");
     }
 
     if (!settingsManager_.init()) {
@@ -430,7 +458,7 @@ FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
     }
 }
 
-bool App::desiredExternalArgbTemperatureLocked(float* const temperatureC) const {
+bool App::desiredLinkedAccentColorLocked(RgbColor* const color) const {
     if (state_.powerState != PowerState::Run || !state_.settings.lightsEnabled) {
         return false;
     }
@@ -440,10 +468,21 @@ bool App::desiredExternalArgbTemperatureLocked(float* const temperatureC) const 
         return false;
     }
 
-    if (temperatureC != nullptr) {
-        *temperatureC = maxTempC;
+    if (color != nullptr) {
+        *color = temperatureAccentColor(maxTempC);
     }
     return true;
+}
+
+void App::applyLinkedAccentColor(const bool show, const RgbColor color) {
+    if (show) {
+        (void)externalArgbLed_.setColor(color);
+        (void)onboardRgbLed_.setColor(color);
+        return;
+    }
+
+    (void)externalArgbLed_.turnOff();
+    (void)onboardRgbLed_.turnOff();
 }
 
 void App::pollFrontPanelInputs(const TickType_t nowTicks) {
@@ -479,9 +518,9 @@ void App::resolveFrontPanelTapSequence(const TickType_t nowTicks) {
     bool shouldDispatch = false;
     bool shouldSaveSettings = false;
     PersistentSettings settingsToSave {};
-    bool shouldApplyExternalArgb = false;
-    bool showExternalArgb = false;
-    float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
+    bool shouldApplyLinkedAccent = false;
+    bool showLinkedAccent = false;
+    RgbColor linkedAccentColor {};
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) != pdTRUE) {
         return;
@@ -535,20 +574,16 @@ void App::resolveFrontPanelTapSequence(const TickType_t nowTicks) {
             state_.settings.lightsEnabled = !state_.settings.lightsEnabled;
             settingsToSave = state_.settings;
             shouldSaveSettings = true;
-            shouldApplyExternalArgb = true;
-            showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
+            shouldApplyLinkedAccent = true;
+            showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
             ESP_LOGI(TAG, "Front-panel five tap -> lights %s", state_.settings.lightsEnabled ? "enabled" : "disabled");
             break;
     }
 
     xSemaphoreGive(stateMutex_);
 
-    if (shouldApplyExternalArgb) {
-        if (showExternalArgb) {
-            (void)externalArgbLed_.setTemperature(externalArgbTempC);
-        } else {
-            (void)externalArgbLed_.turnOff();
-        }
+    if (shouldApplyLinkedAccent) {
+        applyLinkedAccentColor(showLinkedAccent, linkedAccentColor);
     }
 
     if (shouldSaveSettings) {
@@ -887,20 +922,16 @@ void App::processRelayStateMachine(const TickType_t nowTicks) {
             relayManager_.setAmpEnabled(true);
             relayManager_.setInrushEnabled(false);
 
-            bool showExternalArgb = false;
-            float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
+            bool showLinkedAccent = false;
+            RgbColor linkedAccentColor {};
             if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
                 state_.powerState = PowerState::Run;
                 state_.relay.ampEnabled = true;
                 state_.relay.inrushEnabled = false;
-                showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
+                showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
                 xSemaphoreGive(stateMutex_);
             }
-            if (showExternalArgb) {
-                (void)externalArgbLed_.setTemperature(externalArgbTempC);
-            } else {
-                (void)externalArgbLed_.turnOff();
-            }
+            applyLinkedAccentColor(showLinkedAccent, linkedAccentColor);
 
             queueSourceSelection(pendingSource_, nowTicks);
             break;
@@ -1280,7 +1311,7 @@ void App::transitionToStandby() {
     // bring-up cycle before the next real source activation.
     audioManager_.setSource(AudioSource::None);
     applySpeakerMuteState(true);
-    (void)externalArgbLed_.turnOff();
+    applyLinkedAccentColor(false, {});
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.powerState = PowerState::Standby;
@@ -1466,22 +1497,18 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         return;
     }
 
-    bool showExternalArgb = false;
-    float externalArgbTempC = std::numeric_limits<float>::quiet_NaN();
+    bool showLinkedAccent = false;
+    RgbColor linkedAccentColor {};
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
         state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
         state_.temperatures.sensors[sensorIndex].valid = std::isfinite(temperatureC);
-        showExternalArgb = desiredExternalArgbTemperatureLocked(&externalArgbTempC);
+        showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
         xSemaphoreGive(stateMutex_);
     }
 
     refreshFanControlFromState();
-    if (showExternalArgb) {
-        (void)externalArgbLed_.setTemperature(externalArgbTempC);
-    } else {
-        (void)externalArgbLed_.turnOff();
-    }
+    applyLinkedAccentColor(showLinkedAccent, linkedAccentColor);
 }
 
 void App::refreshFanControlFromState() {

@@ -42,11 +42,43 @@ bool OnboardRgbLed::init() {
 
     stripHandle_ = stripHandle;
     initialized_ = true;
+    hasLastColor_ = false;
     return turnOff();
+}
+
+bool OnboardRgbLed::setColor(const RgbColor color) {
+    if (!initialized_ || stripHandle_ == nullptr) {
+        return true;
+    }
+
+    if (hasLastColor_ && lastColor_ == color) {
+        return true;
+    }
+
+    const esp_err_t setErr = led_strip_set_pixel(stripHandle_, 0, color.red, color.green, color.blue);
+    if (setErr != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set onboard RGB LED: %s", esp_err_to_name(setErr));
+        return false;
+    }
+
+    const esp_err_t refreshErr = led_strip_refresh(stripHandle_);
+    if (refreshErr != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to refresh onboard RGB LED: %s", esp_err_to_name(refreshErr));
+        return false;
+    }
+
+    lastColor_ = color;
+    hasLastColor_ = true;
+    return true;
 }
 
 bool OnboardRgbLed::turnOff() {
     if (!initialized_ || stripHandle_ == nullptr) {
+        return true;
+    }
+
+    const RgbColor off {};
+    if (hasLastColor_ && lastColor_ == off) {
         return true;
     }
 
@@ -56,5 +88,7 @@ bool OnboardRgbLed::turnOff() {
         return false;
     }
 
+    lastColor_ = off;
+    hasLastColor_ = true;
     return true;
 }

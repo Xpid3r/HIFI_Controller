@@ -55,7 +55,8 @@ private:
     void resetFrontPanelTapSequenceLocked();
     void registerFrontPanelShortPressLocked(TickType_t nowTicks);
     [[nodiscard]] FrontPanelLedMode desiredFrontPanelLedModeLocked() const;
-    [[nodiscard]] bool desiredExternalArgbTemperatureLocked(float* temperatureC) const;
+    [[nodiscard]] bool desiredLinkedAccentColorLocked(RgbColor* color) const;
+    void applyLinkedAccentColor(bool show, RgbColor color);
 
     void handleCommand(const Command& command);
     void processRelayStateMachine(TickType_t nowTicks);

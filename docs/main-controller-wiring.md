@@ -43,10 +43,10 @@ The current main-controller board is an `ESP32-S3-WROOM-2-N32R16V` / DevKitC-sty
 | Temperature sensors | 1-Wire data | `GPIO11` | bidirectional | All three DS18B20-style sensors | One shared bus for all sensors; use one external pull-up to `3.3 V`. |
 | 4-wire fan | Tach | `GPIO12` | input | Fan tach output | Firmware counts falling edges for RPM display and diagnostics. Fan tach is normally open-collector; use a pull-up to `3.3 V`. |
 | 4-wire fan | PWM | `GPIO13` | open-drain PWM output | Fan PWM input | Firmware drives `25 kHz` thermal-demand PWM only while the fan relay is on. Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
-| External ARGB | Data | `GPIO14` | output | Thermalright TL-C14CW-S fan ARGB input | Uses a 32-pixel transmit budget and temperature color mapping. Use level shifting for the fan's 5 V ARGB input. |
+| External ARGB | Data | `GPIO14` | output | Thermalright TL-C14CW-S fan ARGB input | Uses a 32-pixel transmit budget and the linked lighting color. Use level shifting for the fan's 5 V ARGB input. |
 | Front panel | Power button | `GPIO10` | input | Momentary switch to ground | Active low; firmware enables the internal pull-up. |
 | Front panel | Power LED | `GPIO9` | output | Front-panel LED driver/resistor | Active high PWM output. |
-| Onboard status RGB | Data | `GPIO38` | output | Onboard addressable RGB LED | DevKitC onboard status LED; no external wiring. |
+| Onboard status RGB | Data | `GPIO38` | output | Onboard addressable RGB LED | DevKitC onboard status LED; mirrors the linked lighting color, no external wiring. |
 
 ## Bluetooth Sidecar Pin Map
 
@@ -101,17 +101,17 @@ The three temperature probes are expected to be DS18B20-compatible sensors in ex
 
 At boot, firmware searches the 1-Wire bus and keeps up to three DS18B20 ROMs. Each thermal poll starts one shared conversion, waits for the 12-bit conversion window, then reads each discovered sensor individually. Missing or CRC-failed readings are marked invalid in the UI.
 
-The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` is currently used as a simple temperature indicator based on the hottest valid sensor. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
+The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` and the onboard ESP32-S3 RGB LED on `GPIO38` are currently linked as one temperature indicator based on the hottest valid sensor. Thermalright does not publish the fan's internal addressable-LED count in the basic specification; firmware sends 32 pixels, which safely covers ordinary single-fan ARGB strings because extra pixels after the physical end of the chain are ignored.
 
-The ARGB temperature indicator follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when the front-panel 5-tap gesture disables lights.
+The linked lighting output follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when the front-panel 5-tap gesture disables lights. Future lighting profiles should resolve one final color and apply it to both physical outputs so the fan ARGB and onboard RGB stay matched.
 
-| Temperature | ARGB color |
+| Temperature | Linked lighting color |
 | --- | --- |
 | `25 C` and below | Cool blue |
 | `45 C` | Normal green |
 | `75 C` and above | Hot red |
 
-Temperatures between those points interpolate smoothly from blue to green to red. If no valid sensor reading is available, the external ARGB output is cleared.
+Temperatures between those points interpolate smoothly from blue to green to red. If no valid sensor reading is available, both linked lighting outputs are cleared.
 
 ## Fan Control And Tach Diagnostics
 
@@ -143,8 +143,8 @@ The main screen presents the thermal state as a compact status cluster: a small 
 | Pmod I2S2 wired audio | Implemented on `GPIO4`-`GPIO7` and `GPIO15`. |
 | Bluetooth sidecar UART/I2S | Implemented and hardware-tested on the consolidated map. |
 | Front-panel button/LED | Implemented on `GPIO10` and `GPIO9`. |
-| Onboard status RGB | Implemented on `GPIO38`. |
+| Onboard status RGB | Implemented on `GPIO38`; mirrors the linked lighting color. |
 | Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
 | Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now follows the thermal demand curve while fan power is relay-controlled through PCF8574AN `P4`. |
-| External ARGB | Implemented on `GPIO14` as a hottest-sensor temperature indicator. |
+| External ARGB | Implemented on `GPIO14`; shares the hottest-sensor linked lighting color. |
 | Relay expander | Implemented for PCF8574AN at `0x3F` with active-low relay inputs. |
