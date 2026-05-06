@@ -5,7 +5,15 @@ This project is being developed incrementally on versioned branches.
 The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
-- Added linked lighting for the onboard ESP32-S3 RGB LED and the external fan ARGB output, with both outputs driven from the same final accent color.
+
+## 0.2.9 - 2026-05-06
+- Added the public README and MIT license for the project.
+- Consolidated the main-controller wiring documentation around the current ESP32-S3 breakout/PCB test build, including the PCF8574AN relay expander, shared I2C bus, DS18B20 temperature bus, fan tach/PWM pins, external ARGB, and onboard RGB.
+- Brought up the PCF8574AN relay expander at `0x3F` with active-low safe defaults and documented the tested address/polarity assumptions.
+- Added DS18B20-compatible thermal polling on the shared `GPIO11` 1-Wire bus, external ARGB temperature lighting, front-panel light policy integration, and linked onboard ESP32-S3 RGB mirroring.
+- Added thermal fan demand control, fan relay gating, `25 kHz` open-drain PWM output, tach RPM sampling, diagnostics, and compact main-screen temperature/fan status.
+- Restored the validated `40 MHz` TFT SPI baseline and stabilized LVGL redraw behavior after the thermal/fan UI additions.
+- Rearranged the PCF8574AN relay channel map for the current breakout: `P0` amp enable, `P1` inrush, `P3`/`P4` speaker mute pair, `P6` fan enable, `P7` Bluetooth enable, with `P2`/`P5` spare.
 - Hardware-tested the current temperature lighting behavior: hottest valid sensor maps blue-to-green-to-red across both linked RGB outputs, and both turn off in standby or when the front-panel lights toggle is disabled.
 
 ## 0.2.8 - 2026-04-26

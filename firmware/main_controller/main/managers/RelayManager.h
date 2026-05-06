@@ -25,6 +25,7 @@ private:
     bool configureExpander();
     bool writeOutputLatch() const;
     bool setRelayChannel(std::uint8_t channel, bool enabled);
+    bool setRelayChannels(std::uint8_t firstChannel, std::uint8_t secondChannel, bool enabled);
     void applyRelayChannelToLatch(std::uint8_t channel, bool enabled, std::uint8_t* latch) const;
     [[nodiscard]] std::uint8_t relayMask(std::uint8_t channel) const;
     [[nodiscard]] std::uint8_t inactiveLatch() const;

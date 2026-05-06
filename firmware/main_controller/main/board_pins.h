@@ -43,14 +43,14 @@ constexpr uint8_t kI2cAddress = 0x3F;
 constexpr bool kActiveHigh = false;
 constexpr bool kEnabled = true;
 
-constexpr uint8_t kSpeakerMute = 0;
-constexpr uint8_t kAmpEnable = 1;
-constexpr uint8_t kSoftStart = 2;
-constexpr uint8_t kBtPower = 3;
-constexpr uint8_t kFanPower = 4;
-constexpr uint8_t kSpare1 = 5;
-constexpr uint8_t kSpare2 = 6;
-constexpr uint8_t kSpare3 = 7;
+constexpr uint8_t kAmpEnable = 0;
+constexpr uint8_t kSoftStart = 1;
+constexpr uint8_t kSpare1 = 2;
+constexpr uint8_t kSpeakerMute1 = 3;
+constexpr uint8_t kSpeakerMute2 = 4;
+constexpr uint8_t kSpare2 = 5;
+constexpr uint8_t kFanPower = 6;
+constexpr uint8_t kBtPower = 7;
 
 }  // namespace relay
 
@@ -114,7 +114,8 @@ constexpr gpio_num_t kTempSensor2 = kTempSensorBus;
 
 namespace fan {
 
-// Four-wire fan header data pins. Power is switched separately by relay RLY5.
+// Four-wire fan header data pins. Power is switched separately by the fan relay
+// output on the PCF8574AN expander.
 constexpr gpio_num_t kTach = GPIO_NUM_12;
 constexpr gpio_num_t kPwm = GPIO_NUM_13;
 

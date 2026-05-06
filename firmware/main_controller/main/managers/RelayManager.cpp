@@ -43,7 +43,7 @@ void RelayManager::setAllSafe() {
 }
 
 void RelayManager::setSpeakerMute(const bool enabled) {
-    if (setRelayChannel(board::relay::kSpeakerMute, enabled)) {
+    if (setRelayChannels(board::relay::kSpeakerMute1, board::relay::kSpeakerMute2, enabled)) {
         speakerMuted_ = enabled;
     }
 }
@@ -161,7 +161,8 @@ bool RelayManager::initializeBus() {
 
 bool RelayManager::configureExpander() {
     outputLatch_ = inactiveLatch();
-    applyRelayChannelToLatch(board::relay::kSpeakerMute, true, &outputLatch_);
+    applyRelayChannelToLatch(board::relay::kSpeakerMute1, true, &outputLatch_);
+    applyRelayChannelToLatch(board::relay::kSpeakerMute2, true, &outputLatch_);
     return writeOutputLatch();
 }
 
@@ -198,6 +199,41 @@ bool RelayManager::setRelayChannel(const std::uint8_t channel, const bool enable
 
     const std::uint8_t previousLatch = outputLatch_;
     applyRelayChannelToLatch(channel, enabled, &outputLatch_);
+
+    if (outputLatch_ == previousLatch) {
+        return true;
+    }
+
+    if (!writeOutputLatch()) {
+        outputLatch_ = previousLatch;
+        return false;
+    }
+
+    return true;
+}
+
+bool RelayManager::setRelayChannels(const std::uint8_t firstChannel,
+                                    const std::uint8_t secondChannel,
+                                    const bool enabled) {
+    if (!expanderAvailable_) {
+        if (!unavailableWarningLogged_) {
+            ESP_LOGW(TAG, "Relay output request ignored because the I2C expander is unavailable");
+            unavailableWarningLogged_ = true;
+        }
+        return false;
+    }
+
+    if (relayMask(firstChannel) == 0 || relayMask(secondChannel) == 0) {
+        ESP_LOGE(TAG,
+                 "Ignoring invalid relay expander channel pair %u/%u",
+                 static_cast<unsigned>(firstChannel),
+                 static_cast<unsigned>(secondChannel));
+        return false;
+    }
+
+    const std::uint8_t previousLatch = outputLatch_;
+    applyRelayChannelToLatch(firstChannel, enabled, &outputLatch_);
+    applyRelayChannelToLatch(secondChannel, enabled, &outputLatch_);
 
     if (outputLatch_ == previousLatch) {
         return true;

@@ -46,7 +46,7 @@ Use this when working specifically on the second ESP board.
 - Audio interface: PMOD I2S2 for wired audio input/output
 - Amplifier: custom class-AB amplifier board
 - Sensors: up to 3 temperature sensors
-- Relay board: inrush, speaker mute, amp enable, Bluetooth power, fan control
+- Relay board: amp enable, inrush, paired speaker mute, fan control, Bluetooth power
 - Auxiliary PSU: powers ESP boards, fans, relays, and low-voltage logic
 - Front-panel switch: momentary power/standby input with LED indicator
 
@@ -390,7 +390,7 @@ The front-panel LED policy is controller-owned:
 - relay state debug is visible on screen
 - front-panel power button is implemented, including main-screen Bluetooth transport gestures and submenu back behavior
 - front-panel indicator LED policy is implemented
-- PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block
+- PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block, with one logical speaker-mute command driving two mute relay outputs
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
 - linked external ARGB on `GPIO14` and onboard RGB on `GPIO38` are implemented and hardware-tested as one temperature-color indicator
 - fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page

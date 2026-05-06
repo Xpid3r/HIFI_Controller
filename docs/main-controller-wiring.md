@@ -82,18 +82,18 @@ Do not use all-low address pins on the `PCF8574A` family here. In 7-bit firmware
 
 Relay channel allocation:
 
-| PCF8574 pin | Relay function |
-| --- | --- |
-| `P0` | Speaker mute |
-| `P1` | Amplifier enable |
-| `P2` | Soft-start / inrush |
-| `P3` | Bluetooth sidecar power |
-| `P4` | Fan power enable |
-| `P5` | Spare relay output |
-| `P6` | Spare relay output |
-| `P7` | Spare relay output |
+| PCF8574 pin | Relay function | Active state |
+| --- | --- | --- |
+| `P0` | Amplifier enable | Low to enable |
+| `P1` | Soft-start / inrush | Low to enable |
+| `P2` | Spare relay output | Low to enable if used |
+| `P3` | Speaker mute 1 | Low to enable mute |
+| `P4` | Speaker mute 2 | Low to enable mute |
+| `P5` | Spare relay output | Low to enable if used |
+| `P6` | Fan power enable | Low to enable |
+| `P7` | Bluetooth sidecar power | Low to enable |
 
-Firmware now uses PCF8574 byte-latch semantics, address `0x3F`, active-low polarity, and a PCF8574-safe `100 kHz` I2C device speed. The shared bus still allows the FT6206 touch controller to keep its own faster device speed.
+Firmware now uses PCF8574 byte-latch semantics, address `0x3F`, active-low polarity, and a PCF8574-safe `100 kHz` I2C device speed. The shared bus still allows the FT6206 touch controller to keep its own faster device speed. The two speaker mute outputs are driven together by one logical mute command, so standby, source-change, Bluetooth-warmup, and fault mute sequencing applies to both speakers at the same time.
 
 ## Temperature And ARGB Behavior
 
@@ -119,7 +119,7 @@ The 4-wire fan tach output on `GPIO12` is read by firmware for the main-screen f
 
 `GPIO13` is configured as a `25 kHz` open-drain PWM output for thermal fan control. Firmware maps the left/right channel probes from `45 C` to `75 C`, and the box probe from `35 C` to `55 C`, into relative `0-100%` fan demand values. The highest relative demand wins. The fan relay turns on once demand rises above `25%`; while the relay is off, the PWM output is detached/floating to avoid biasing the unpowered fan electronics. When the relay is on, firmware enables the PWM output and sends the requested duty.
 
-The Thermalright TL-C14CW-S tested with an internal minimum running floor around `24-26%` tach-estimated speed even at `0%` PWM, so true fan-off behavior is handled by the PCF8574AN `P4` relay output. Closed-loop tach feedback and start-boost/down-ramp behavior remain later refinements.
+The Thermalright TL-C14CW-S tested with an internal minimum running floor around `24-26%` tach-estimated speed even at `0%` PWM, so true fan-off behavior is handled by the PCF8574AN `P6` relay output. Closed-loop tach feedback and start-boost/down-ramp behavior remain later refinements.
 
 The main screen presents the thermal state as a compact status cluster: a small color-changing thermometer icon, TL/TR/TB temperature readouts, an animated fan icon, and current tach RPM. The thermometer color follows the highest relative fan-demand value, while the fan icon/RPM color follows the active PWM duty. The related LVGL style updates are cached, and the main volume/progress bars intentionally use solid fills instead of LVGL gradients to avoid UI watchdog stalls during frequent tach and temperature updates.
 
@@ -145,6 +145,6 @@ The main screen presents the thermal state as a compact status cluster: a small 
 | Front-panel button/LED | Implemented on `GPIO10` and `GPIO9`. |
 | Onboard status RGB | Implemented and hardware-tested on `GPIO38`; mirrors the linked lighting color. |
 | Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
-| Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now follows the thermal demand curve while fan power is relay-controlled through PCF8574AN `P4`. |
+| Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now follows the thermal demand curve while fan power is relay-controlled through PCF8574AN `P6`. |
 | External ARGB | Implemented and hardware-tested on `GPIO14`; shares the hottest-sensor linked lighting color. |
 | Relay expander | Implemented for PCF8574AN at `0x3F` with active-low relay inputs. |

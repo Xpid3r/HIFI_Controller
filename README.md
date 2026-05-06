@@ -13,7 +13,7 @@ The project is a practical prototype rather than a polished consumer product. It
 - LVGL touchscreen UI on an ILI9341 landscape TFT with FT6206 capacitive touch.
 - Main screen with source selection, volume, mute, compact temperature/fan status, Bluetooth device/track metadata, progress display, EQ access, and settings access.
 - Front-panel momentary switch for power/standby, Bluetooth transport gestures, submenu back navigation, and LED feedback.
-- PCF8574AN relay-expander outputs for speaker mute, amp enable, inrush/soft-start, Bluetooth power, fan power, and three spare relay channels.
+- PCF8574AN relay-expander outputs for amp enable, inrush/soft-start, paired speaker mute relays, fan power, Bluetooth power, and two spare relay channels.
 - DS18B20-style temperature probes on a shared 1-Wire bus, with hardware-tested linked external fan ARGB and onboard S3 RGB color driven from the hottest valid reading.
 - Wired line-in path through a Digilent Pmod I2S2, with the ESP32-S3 as the I2S clock master.
 - Bluetooth audio handoff where the sidecar is an I2S slave transmitter and the main controller keeps ownership of the DAC/output path.
@@ -45,7 +45,7 @@ The current prototype is built around:
 - Touch: FT6206 capacitive touch over I2C.
 - Audio interface: Digilent Pmod I2S2 for wired ADC/DAC audio.
 - Amplifier: external custom class-AB power amplifier.
-- Outputs: PCF8574AN I2C relay-expander block for speaker mute, amplifier enable, inrush/soft-start, Bluetooth power, fan enable, and three spare relay outputs.
+- Outputs: PCF8574AN I2C relay-expander block for amplifier enable, inrush/soft-start, two speaker mute relays, fan enable, Bluetooth power, and two spare relay outputs.
 - Input: front-panel momentary power switch with an LED indicator.
 
 The current consolidated GPIO map is documented in `docs/main-controller-wiring.md`. It includes the pins to keep unused on the ESP32-S3 module, the full S3 device map, the Bluetooth-sidecar handoff map, pull-up and level-shifter notes, and the relay-expander implementation.
