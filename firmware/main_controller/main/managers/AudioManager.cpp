@@ -98,6 +98,7 @@ void AudioManager::armStartupPrimeLocked() {
     startupFailureLatched_ = false;
     startupPersistentIssueLogged_ = false;
     clipWarningBlocksRemaining_ = 0;
+    clipBackoffRepeatBlocksRemaining_ = 0;
     actualClipActive_ = false;
     lastAudioValid_ = false;
     clearInputMeter();
@@ -108,6 +109,7 @@ void AudioManager::clearRuntimeStateLocked() {
     lastDebugLogMs_ = 0;
     lastBtClipDiagLogMs_ = 0;
     clipWarningBlocksRemaining_ = 0;
+    clipBackoffRepeatBlocksRemaining_ = 0;
     actualClipActive_ = false;
     startupPrimeBlocksRemaining_ = 0;
     startupRecoveryBlocksRemaining_ = 0;
@@ -166,6 +168,7 @@ bool AudioManager::init() {
     lastDebugLogMs_ = 0;
     lastBtClipDiagLogMs_ = 0;
     clipWarningBlocksRemaining_ = 0;
+    clipBackoffRepeatBlocksRemaining_ = 0;
     clipEventCount_ = 0;
     actualClipActive_ = false;
     startupResyncAttempts_ = 0;
@@ -584,8 +587,9 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
     }
     const bool actualClipDetected =
         shouldRunPassthrough && (blockPeakPermille >= config::kAudioClipInputThresholdPermille || txClipped);
-    if (actualClipDetected && !actualClipActive_) {
+    if (actualClipDetected && (clipBackoffRepeatBlocksRemaining_ == 0 || !actualClipActive_)) {
         clipEventCount_ += 1;
+        clipBackoffRepeatBlocksRemaining_ = config::kAudioClipBackoffRepeatBlocks;
         if (activeSource_ == AudioSource::Bluetooth) {
             // Retain a low-rate forensic log for BT clipping while the receive-path suppressor
             // remains a mitigation layer rather than a verified root-cause fix.
@@ -608,8 +612,14 @@ AudioLoopEvent AudioManager::process(const AppState& state) {
 
     if (actualClipDetected) {
         clipWarningBlocksRemaining_ = config::kAudioClipHoldBlocks;
+        if (clipBackoffRepeatBlocksRemaining_ > 0) {
+            clipBackoffRepeatBlocksRemaining_ -= 1;
+        }
     } else if (clipWarningBlocksRemaining_ > 0) {
         clipWarningBlocksRemaining_ -= 1;
+        clipBackoffRepeatBlocksRemaining_ = 0;
+    } else {
+        clipBackoffRepeatBlocksRemaining_ = 0;
     }
 
     rxTimeoutCount_ = 0;

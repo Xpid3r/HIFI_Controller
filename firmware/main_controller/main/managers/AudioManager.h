@@ -65,6 +65,7 @@ private:
     bool signalPresent_ {false};
     uint16_t inputPeakPermille_ {0};
     uint32_t clipWarningBlocksRemaining_ {0};
+    uint32_t clipBackoffRepeatBlocksRemaining_ {0};
     uint32_t clipEventCount_ {0};
     bool actualClipActive_ {false};
     uint32_t lastBtClipDiagLogMs_ {0};

@@ -95,6 +95,7 @@ constexpr uint8_t kAudioStartupMandatoryRestartPasses = 0;
 constexpr uint32_t kAudioStartupRecoveryBlocks = 400;
 constexpr uint8_t kAudioStartupResyncMaxRetries = 2;
 constexpr uint32_t kAudioClipHoldBlocks = 200;
+constexpr uint32_t kAudioClipBackoffRepeatBlocks = 100;
 constexpr uint32_t kAudioTestToneFrequencyHz = 1000;
 constexpr uint32_t kAudioTestToneDurationMs = 1000;
 constexpr uint16_t kAudioTestToneAmplitudePermille = 125;

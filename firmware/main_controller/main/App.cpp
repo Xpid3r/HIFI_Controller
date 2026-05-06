@@ -1355,17 +1355,39 @@ void App::setMuteState(const MuteState muteState) {
 void App::setVolume(const float volumeDb) {
     assertSupervisorOwnsPersistence("setVolume");
 
-    const float clampedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
-    audioManager_.setVolumeDb(clampedVolumeDb);
-
+    const float requestedVolumeDb = std::clamp(volumeDb, config::kVolumeMinDb, config::kVolumeMaxDb);
+    float targetVolumeDb = requestedVolumeDb;
     PersistentSettings settings {};
+    bool changed = false;
+    bool blockedByClipProtection = false;
+
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.volumeDb = clampedVolumeDb;
-        state_.settings.volumeDb = clampedVolumeDb;
-        settings = state_.settings;
+        const float currentVolumeDb = state_.volumeDb;
+        if (state_.audioClipWarning && requestedVolumeDb > currentVolumeDb) {
+            targetVolumeDb = currentVolumeDb;
+            blockedByClipProtection = true;
+        }
+
+        if (std::fabs(targetVolumeDb - currentVolumeDb) >= 0.01f) {
+            state_.volumeDb = targetVolumeDb;
+            state_.settings.volumeDb = targetVolumeDb;
+            settings = state_.settings;
+            changed = true;
+        }
         xSemaphoreGive(stateMutex_);
     }
 
+    if (blockedByClipProtection) {
+        ESP_LOGW(TAG,
+                 "Ignoring volume increase to %.1f dB while clip protection is active",
+                 static_cast<double>(requestedVolumeDb));
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    audioManager_.setVolumeDb(targetVolumeDb);
     markSettingsDirty(settings);
 }
 

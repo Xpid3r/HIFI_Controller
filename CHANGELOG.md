@@ -5,6 +5,7 @@ This project is being developed incrementally on versioned branches.
 The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
+- Made clip protection continue reducing volume during sustained clipping and block UI volume increases while the clip warning is active.
 
 ## 0.2.9 - 2026-05-06
 - Added the public README and MIT license for the project.
