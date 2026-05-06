@@ -782,7 +782,6 @@ uint32_t LvglUi::process() {
     }
 
     uint32_t nextDelayMs = lv_timer_handler();
-    const bool viewChanged = applyPendingViewChange();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     refreshBtProgressBar(lastState_, nowMs);
     refreshBtProgressLabels(lastState_, nowMs);
@@ -811,10 +810,6 @@ uint32_t LvglUi::process() {
     updateTouchStatusLabel();
 
     if (touchPressed_) {
-        return config::kUiRefreshMinMs;
-    }
-
-    if (viewChanged) {
         return config::kUiRefreshMinMs;
     }
 
@@ -976,7 +971,7 @@ void LvglUi::onEqButtonClicked(lv_event_t* event) {
     }
 
     self->noteEqInteraction();
-    self->requestActiveView(View::Eq);
+    self->setActiveView(View::Eq);
     self->recordUiAction("EQ");
 }
 
@@ -986,7 +981,7 @@ void LvglUi::onSettingsButtonClicked(lv_event_t* event) {
         return;
     }
 
-    self->requestActiveView(View::Settings);
+    self->setActiveView(View::Settings);
     self->recordUiAction("Settings");
 }
 
@@ -997,7 +992,11 @@ void LvglUi::onSettingsBackButtonClicked(lv_event_t* event) {
     }
 
     if (lv_menu_back_button_is_root(self->settingsMenu_, self->settingsBackButton_)) {
-        self->requestActiveView(View::Main);
+        lv_menu_clear_history(self->settingsMenu_);
+        if (self->settingsRootPage_ != nullptr) {
+            lv_menu_set_page(self->settingsMenu_, self->settingsRootPage_);
+        }
+        self->setActiveView(View::Main);
         self->recordUiAction("Back");
     }
 }
@@ -2250,25 +2249,6 @@ void LvglUi::setActiveView(const View view) {
     }
 }
 
-void LvglUi::requestActiveView(const View view) {
-    pendingView_ = view;
-    viewChangePending_ = true;
-}
-
-bool LvglUi::applyPendingViewChange() {
-    if (!viewChangePending_) {
-        return false;
-    }
-
-    viewChangePending_ = false;
-    if (pendingView_ == activeView_) {
-        return false;
-    }
-
-    setActiveView(pendingView_);
-    return true;
-}
-
 void LvglUi::syncVolumeSliderFromState(const AppState& state) {
     if (mainVolumeSlider_ == nullptr || volumePreviewActive_) {
         return;
@@ -2405,7 +2385,7 @@ void LvglUi::updateEqNavigationCueAnimation() {
 void LvglUi::navigateBackFromActiveView(const char* const actionName) {
     if (activeView_ == View::Eq) {
         setEqSaveConfirmVisible(false);
-        requestActiveView(View::Main);
+        setActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
         return;
     }
@@ -2434,7 +2414,7 @@ void LvglUi::navigateBackFromActiveView(const char* const actionName) {
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
         }
-        requestActiveView(View::Main);
+        setActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
     }
 }
@@ -2904,13 +2884,13 @@ void LvglUi::refreshMainVolumeVisual() {
 
     const bool aboveZeroDb = volumePreviewDb_ > 0.0f;
     const lv_color_t fillColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeColorForDb(volumePreviewDb_);
-    if (mainVolumeVisualValid_ && lv_color_eq(mainVolumeLeadColor_, fillColor)) {
+    if (mainVolumeVisualValid_ && lv_color_eq(mainVolumeFillColor_, fillColor)) {
         return;
     }
 
     lv_obj_set_style_bg_color(mainVolumeSlider_, fillColor, LV_PART_INDICATOR);
     lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_NONE, LV_PART_INDICATOR);
-    mainVolumeLeadColor_ = fillColor;
+    mainVolumeFillColor_ = fillColor;
     mainVolumeVisualValid_ = true;
 }
 

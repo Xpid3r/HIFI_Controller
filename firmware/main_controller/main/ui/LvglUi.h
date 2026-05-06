@@ -80,8 +80,6 @@ private:
     void setEqSaveConfirmVisible(bool visible);
     void updateEqSaveButtonVisibility(const AppState& state);
     [[nodiscard]] bool eqCustomPresetDirty(const AppState& state) const;
-    void requestActiveView(View view);
-    [[nodiscard]] bool applyPendingViewChange();
     void noteEqInteraction();
     void noteSettingsInteraction();
     void updateEqNavigationCueAnimation();
@@ -128,7 +126,7 @@ private:
     lv_color_t mainTemperatureColor_ {};
     lv_color_t mainFanIconColor_ {};
     lv_color_t mainFanRpmColor_ {};
-    lv_color_t mainVolumeLeadColor_ {};
+    lv_color_t mainVolumeFillColor_ {};
     lv_obj_t* mainSettingsButton_ {nullptr};
     lv_obj_t* mainEqButton_ {nullptr};
     lv_obj_t* mainStatusLabel_ {nullptr};
@@ -204,7 +202,6 @@ private:
     std::size_t selectedEqBandIndex_ {3};
     bool eqPresetDropdownSyncing_ {false};
     View activeView_ {View::Main};
-    View pendingView_ {View::Main};
     AudioSource pairingRestoreSource_ {AudioSource::None};
     uint16_t lastTouchX_ {0};
     uint16_t lastTouchY_ {0};
@@ -230,7 +227,6 @@ private:
     bool calibrationActive_ {false};
     bool calibrationTouchDown_ {false};
     bool touchPressed_ {false};
-    bool viewChangePending_ {false};
     bool mainTemperatureColorValid_ {false};
     bool mainFanIconColorValid_ {false};
     bool mainFanRpmColorValid_ {false};

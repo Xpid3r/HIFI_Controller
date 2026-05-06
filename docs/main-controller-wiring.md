@@ -121,7 +121,7 @@ The 4-wire fan tach output on `GPIO12` is read by firmware for the main-screen f
 
 The Thermalright TL-C14CW-S tested with an internal minimum running floor around `24-26%` tach-estimated speed even at `0%` PWM, so true fan-off behavior is handled by the PCF8574AN `P4` relay output. Closed-loop tach feedback and start-boost/down-ramp behavior remain later refinements.
 
-The main screen presents the thermal state as a compact status cluster: a small color-changing thermometer icon, TL/TR/TB temperature readouts, an animated fan icon, and current tach RPM. The thermometer color follows the highest relative fan-demand value, while the fan icon/RPM color follows the active PWM duty.
+The main screen presents the thermal state as a compact status cluster: a small color-changing thermometer icon, TL/TR/TB temperature readouts, an animated fan icon, and current tach RPM. The thermometer color follows the highest relative fan-demand value, while the fan icon/RPM color follows the active PWM duty. The related LVGL style updates are cached, and the main volume/progress bars intentionally use solid fills instead of LVGL gradients to avoid UI watchdog stalls during frequent tach and temperature updates.
 
 ## Pull-Ups And Level Shifting
 

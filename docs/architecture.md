@@ -76,6 +76,7 @@ Current TFT/LVGL performance baseline:
 - LVGL default refresh cadence currently `16 ms`
 - direct swapped-RGB565 rendering, so the UI no longer does a software byte-swap on every display flush
 - UI task sleep is now driven by LVGL's requested next wake time, clamped into a safe `5-16 ms` range instead of a permanently fixed loop delay
+- Main-screen slider/progress indicators use solid fills rather than LVGL background gradients. The gradient renderer proved too expensive under frequent tach/thermal state updates and could hold `ui_task` long enough to trip the task watchdog.
 - FT6206 touch currently shares I2C on `GPIO1`/`GPIO2` with the relay expander and uses polling; `GPIO8` is reserved for optional IRQ assist if the interrupt wire is added later
 - FT6206 I2C touch timeouts are intentionally short enough that touch-bus hiccups do not stall the UI task for a visibly long period
 
@@ -250,6 +251,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The Bluetooth progress bar is shown above the lower metadata marquee when track length is known, with elapsed and total time labels on the sides and a centered playback icon overlay.
 - The playback overlay normally reflects the current play/pause state and temporarily switches to next/previous feedback after those commands.
 - Main-screen thermal status is a compact top-left cluster with a color-changing thermometer, TL/TR/TB readings, an animated fan icon, and fan tach RPM. Detailed diagnostics show demand, PWM output state, tach RPM, pulse counts, and raw tach GPIO level.
+- Main-screen thermal/fan colors and volume-fill colors are cached before writing LVGL styles, so frequent tach and temperature updates do not continuously invalidate unchanged widgets.
 - The EQ page now uses a center-weighted rainbow bar gradient and a throttled pulsing back-arrow cue; the effect remains visible, but the redraw policy is lighter than the first naive animation pass.
 - The Settings and EQ pages now share the same front-panel back behavior and both return to the main screen automatically after `60 s` of inactivity.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.

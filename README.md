@@ -130,6 +130,7 @@ Useful starting points:
 - External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.
+- Main-screen LVGL bars intentionally use solid color fills instead of gradients because the ESP32-S3 software gradient renderer could stall the UI task during frequent thermal/tach updates.
 - The Settings display/lights page is still a placeholder.
 - Bluetooth progress is display-only; interactive seeking was removed after testing because the source device did not reliably honor the tested AVRCP seek path.
 - The intermittent Pmod I2S2 startup issue is mitigated, not fully root-caused. Future hardware should ideally give firmware a way to power-cycle or reset the audio codec path.
