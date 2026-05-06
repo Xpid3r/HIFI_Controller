@@ -5,6 +5,8 @@ This project is being developed incrementally on versioned branches.
 The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
+- Added linked lighting for the onboard ESP32-S3 RGB LED and the external fan ARGB output, with both outputs driven from the same final accent color.
+- Hardware-tested the current temperature lighting behavior: hottest valid sensor maps blue-to-green-to-red across both linked RGB outputs, and both turn off in standby or when the front-panel lights toggle is disabled.
 
 ## 0.2.8 - 2026-04-26
 - Added Bluetooth remembered-peer auto-reconnect on the sidecar: the last connected address is stored in BT-module NVS, `Ready` mode tries that peer first, and a single bonded-device fallback is used when no explicit remembered peer is available.
