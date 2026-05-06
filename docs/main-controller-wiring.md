@@ -1,6 +1,6 @@
 # Main Controller Wiring
 
-This is the consolidated ESP32-S3 wiring baseline for the current prototype branch.
+This is the consolidated ESP32-S3 wiring baseline for the current prototype.
 
 Power and ground are intentionally not listed as per-pin wiring in the tables below. The PCB should feed device power, relay power, fan power, ARGB power, and grounds from the planned distribution rails, with a common logic ground between boards.
 
@@ -41,8 +41,8 @@ The current main-controller board is an `ESP32-S3-WROOM-2-N32R16V` / DevKitC-sty
 | Bluetooth sidecar UART | RX | `GPIO18` | input | BT sidecar `GPIO19` | Sidecar-to-controller UART. |
 | Bluetooth sidecar I2S | DIN | `GPIO16` | input | BT sidecar `GPIO21` | Decoded Bluetooth PCM return. |
 | Temperature sensors | 1-Wire data | `GPIO11` | bidirectional | All three DS18B20-style sensors | One shared bus for all sensors; use one external pull-up to `3.3 V`. |
-| 4-wire fan | Tach | `GPIO12` | input | Fan tach output | Firmware counts falling edges as a diagnostics RPM value. Fan tach is normally open-collector; use a pull-up to `3.3 V`. |
-| 4-wire fan | PWM | `GPIO13` | open-drain PWM output | Fan PWM input | Current firmware drives temporary `25 kHz` duty-cycle tests from the main screen. Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
+| 4-wire fan | Tach | `GPIO12` | input | Fan tach output | Firmware counts falling edges for RPM display and diagnostics. Fan tach is normally open-collector; use a pull-up to `3.3 V`. |
+| 4-wire fan | PWM | `GPIO13` | open-drain PWM output | Fan PWM input | Firmware drives `25 kHz` thermal-demand PWM only while the fan relay is on. Use an open-drain/level-shifted drive if the fan harness expects 5 V PWM signaling. |
 | External ARGB | Data | `GPIO14` | output | Thermalright TL-C14CW-S fan ARGB input | Uses a 32-pixel transmit budget and temperature color mapping. Use level shifting for the fan's 5 V ARGB input. |
 | Front panel | Power button | `GPIO10` | input | Momentary switch to ground | Active low; firmware enables the internal pull-up. |
 | Front panel | Power LED | `GPIO9` | output | Front-panel LED driver/resistor | Active high PWM output. |
@@ -113,13 +113,15 @@ The ARGB temperature indicator follows the same user-facing lights policy as the
 
 Temperatures between those points interpolate smoothly from blue to green to red. If no valid sensor reading is available, the external ARGB output is cleared.
 
-## Fan Tach Diagnostics
+## Fan Control And Tach Diagnostics
 
-The 4-wire fan tach output on `GPIO12` is now read by firmware for diagnostics. The current implementation assumes the standard PC-fan convention of two tach pulses per revolution, counts falling edges, and samples the result during the thermal polling loop. The diagnostics page shows the calculated `rpm` plus the raw pulse count from the latest sample window.
+The 4-wire fan tach output on `GPIO12` is read by firmware for the main-screen fan RPM readout and the diagnostics page. The current implementation assumes the standard PC-fan convention of two tach pulses per revolution, counts falling edges, and samples the result during the thermal polling loop. The diagnostics page shows the calculated `rpm` plus the raw pulse count from the latest sample window.
 
 `GPIO13` is configured as a `25 kHz` open-drain PWM output for thermal fan control. Firmware maps the left/right channel probes from `45 C` to `75 C`, and the box probe from `35 C` to `55 C`, into relative `0-100%` fan demand values. The highest relative demand wins. The fan relay turns on once demand rises above `25%`; while the relay is off, the PWM output is detached/floating to avoid biasing the unpowered fan electronics. When the relay is on, firmware enables the PWM output and sends the requested duty.
 
 The Thermalright TL-C14CW-S tested with an internal minimum running floor around `24-26%` tach-estimated speed even at `0%` PWM, so true fan-off behavior is handled by the PCF8574AN `P4` relay output. Closed-loop tach feedback and start-boost/down-ramp behavior remain later refinements.
+
+The main screen presents the thermal state as a compact status cluster: a small color-changing thermometer icon, TL/TR/TB temperature readouts, an animated fan icon, and current tach RPM. The thermometer color follows the highest relative fan-demand value, while the fan icon/RPM color follows the active PWM duty.
 
 ## Pull-Ups And Level Shifting
 

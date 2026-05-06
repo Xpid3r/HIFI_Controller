@@ -64,9 +64,14 @@ bool FanPwmManager::init() {
         outputEnabled_ = false;
         return false;
     }
+    if (!setOutputEnabled(false)) {
+        available_ = false;
+        outputEnabled_ = false;
+        return false;
+    }
 
     ESP_LOGI(TAG,
-             "Fan PWM on GPIO%d configured for %lu Hz open-drain test control",
+             "Fan PWM on GPIO%d configured for %lu Hz open-drain thermal control",
              static_cast<int>(pwmPin_),
              static_cast<unsigned long>(config::kFanPwmFrequencyHz));
     return true;
@@ -146,7 +151,7 @@ bool FanPwmManager::setOutputEnabled(const bool enabled) {
 
         outputEnabled_ = false;
         released_ = true;
-        ESP_LOGI(TAG, "Fan PWM GPIO%d detached and floating for tach isolation test", static_cast<int>(pwmPin_));
+        ESP_LOGI(TAG, "Fan PWM GPIO%d detached and floating while fan relay is off", static_cast<int>(pwmPin_));
         return true;
     }
 

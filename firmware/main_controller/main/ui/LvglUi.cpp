@@ -256,10 +256,6 @@ lv_color_t mainVolumeColorForDb(const float volumeDb) {
     return interpolateColorStops(volumeDb, kVolumeStops, kVolumeColors);
 }
 
-lv_color_t mainVolumeTrailColorForDb(const float volumeDb) {
-    return lv_color_mix(mainVolumeColorForDb(volumeDb), lv_color_hex(0x16212C), 96);
-}
-
 uint8_t fanTachDutyPercent(const AppState& state) {
     if (!state.fanTachValid || config::kFanFullSpeedRpm == 0U) {
         return 0;
@@ -786,6 +782,7 @@ uint32_t LvglUi::process() {
     }
 
     uint32_t nextDelayMs = lv_timer_handler();
+    const bool viewChanged = applyPendingViewChange();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     refreshBtProgressBar(lastState_, nowMs);
     refreshBtProgressLabels(lastState_, nowMs);
@@ -814,6 +811,10 @@ uint32_t LvglUi::process() {
     updateTouchStatusLabel();
 
     if (touchPressed_) {
+        return config::kUiRefreshMinMs;
+    }
+
+    if (viewChanged) {
         return config::kUiRefreshMinMs;
     }
 
@@ -975,7 +976,7 @@ void LvglUi::onEqButtonClicked(lv_event_t* event) {
     }
 
     self->noteEqInteraction();
-    self->setActiveView(View::Eq);
+    self->requestActiveView(View::Eq);
     self->recordUiAction("EQ");
 }
 
@@ -985,7 +986,7 @@ void LvglUi::onSettingsButtonClicked(lv_event_t* event) {
         return;
     }
 
-    self->setActiveView(View::Settings);
+    self->requestActiveView(View::Settings);
     self->recordUiAction("Settings");
 }
 
@@ -996,11 +997,7 @@ void LvglUi::onSettingsBackButtonClicked(lv_event_t* event) {
     }
 
     if (lv_menu_back_button_is_root(self->settingsMenu_, self->settingsBackButton_)) {
-        lv_menu_clear_history(self->settingsMenu_);
-        if (self->settingsRootPage_ != nullptr) {
-            lv_menu_set_page(self->settingsMenu_, self->settingsRootPage_);
-        }
-        self->setActiveView(View::Main);
+        self->requestActiveView(View::Main);
         self->recordUiAction("Back");
     }
 }
@@ -1543,8 +1540,7 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x202B36), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0x275E9A), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_color(mainVolumeSlider_, lv_color_hex(0x3AA7D8), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_NONE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(mainVolumeSlider_, lv_color_hex(0xEAF1F8), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(mainVolumeSlider_, LV_OPA_COVER, LV_PART_KNOB);
@@ -1643,8 +1639,7 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_border_width(mainProgressBar_, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(mainProgressBar_, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(mainProgressBar_, lv_color_hex(0x204B73), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_color(mainProgressBar_, lv_color_hex(0x204B73), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_dir(mainProgressBar_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainProgressBar_, LV_GRAD_DIR_NONE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(mainProgressBar_, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_add_flag(mainProgressBar_, LV_OBJ_FLAG_HIDDEN);
 
@@ -2197,6 +2192,10 @@ void LvglUi::setActiveView(const View view) {
     if (previousView == View::Eq && view != View::Eq) {
         closeDropdown(eqPresetDropdown_);
     }
+    if (previousView != view && touchIndev_ != nullptr) {
+        lv_indev_reset(touchIndev_, nullptr);
+        touchPressed_ = false;
+    }
 
     activeView_ = view;
 
@@ -2249,6 +2248,25 @@ void LvglUi::setActiveView(const View view) {
             postCommand(command);
         }
     }
+}
+
+void LvglUi::requestActiveView(const View view) {
+    pendingView_ = view;
+    viewChangePending_ = true;
+}
+
+bool LvglUi::applyPendingViewChange() {
+    if (!viewChangePending_) {
+        return false;
+    }
+
+    viewChangePending_ = false;
+    if (pendingView_ == activeView_) {
+        return false;
+    }
+
+    setActiveView(pendingView_);
+    return true;
 }
 
 void LvglUi::syncVolumeSliderFromState(const AppState& state) {
@@ -2387,7 +2405,7 @@ void LvglUi::updateEqNavigationCueAnimation() {
 void LvglUi::navigateBackFromActiveView(const char* const actionName) {
     if (activeView_ == View::Eq) {
         setEqSaveConfirmVisible(false);
-        setActiveView(View::Main);
+        requestActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
         return;
     }
@@ -2416,7 +2434,7 @@ void LvglUi::navigateBackFromActiveView(const char* const actionName) {
                 lv_menu_set_page(settingsMenu_, settingsRootPage_);
             }
         }
-        setActiveView(View::Main);
+        requestActiveView(View::Main);
         recordUiAction(actionName == nullptr ? "Back" : actionName);
     }
 }
@@ -2773,11 +2791,21 @@ void LvglUi::refreshMainThermalStatus(const AppState& state) {
     setLabelTextIfChanged(mainTemperatureLabel_, text);
 
     const lv_color_t color = thermalColorForDemand(state.fanDemandDutyPercent);
+    if (mainTemperatureColorValid_ && lv_color_eq(mainTemperatureColor_, color)) {
+        return;
+    }
+
     lv_obj_set_style_bg_color(mainTemperatureStem_, color, 0);
     lv_obj_set_style_bg_color(mainTemperatureBulb_, color, 0);
+    mainTemperatureColor_ = color;
+    mainTemperatureColorValid_ = true;
 }
 
 void LvglUi::setMainFanIconColor(const lv_color_t color) {
+    if (mainFanIconColorValid_ && lv_color_eq(mainFanIconColor_, color)) {
+        return;
+    }
+
     for (lv_obj_t* const blade : mainFanBlades_) {
         if (blade != nullptr) {
             lv_obj_set_style_bg_color(blade, color, 0);
@@ -2787,6 +2815,8 @@ void LvglUi::setMainFanIconColor(const lv_color_t color) {
     if (mainFanHub_ != nullptr) {
         lv_obj_set_style_bg_color(mainFanHub_, color, 0);
     }
+    mainFanIconColor_ = color;
+    mainFanIconColorValid_ = true;
 }
 
 void LvglUi::setMainFanBladePhase(const uint32_t phaseDegrees) {
@@ -2824,7 +2854,11 @@ void LvglUi::refreshMainFanStatus(const AppState& state) {
     const uint8_t pwmDutyForColor = state.fanPwmOutputEnabled ? state.fanPwmDutyPercent : 0;
     const lv_color_t fanColor = fanPwmColorForDuty(pwmDutyForColor);
     setLabelTextIfChanged(mainFanRpmLabel_, text);
-    lv_obj_set_style_text_color(mainFanRpmLabel_, fanColor, 0);
+    if (!mainFanRpmColorValid_ || !lv_color_eq(mainFanRpmColor_, fanColor)) {
+        lv_obj_set_style_text_color(mainFanRpmLabel_, fanColor, 0);
+        mainFanRpmColor_ = fanColor;
+        mainFanRpmColorValid_ = true;
+    }
     setMainFanIconColor(state.relay.fanEnabled ? fanColor : lv_color_hex(0x52606C));
 }
 
@@ -2833,7 +2867,7 @@ void LvglUi::updateMainFanAnimation(const uint32_t nowMs) {
         return;
     }
 
-    if (!lastState_.relay.fanEnabled) {
+    if (activeView_ != View::Main || !lastState_.relay.fanEnabled) {
         setMainFanBladePhase(0);
         return;
     }
@@ -2869,11 +2903,15 @@ void LvglUi::refreshMainVolumeVisual() {
     }
 
     const bool aboveZeroDb = volumePreviewDb_ > 0.0f;
-    const lv_color_t leadColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeColorForDb(volumePreviewDb_);
-    const lv_color_t trailColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeTrailColorForDb(volumePreviewDb_);
-    lv_obj_set_style_bg_color(mainVolumeSlider_, trailColor, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_color(mainVolumeSlider_, leadColor, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    const lv_color_t fillColor = aboveZeroDb ? lv_color_hex(0xE24739) : mainVolumeColorForDb(volumePreviewDb_);
+    if (mainVolumeVisualValid_ && lv_color_eq(mainVolumeLeadColor_, fillColor)) {
+        return;
+    }
+
+    lv_obj_set_style_bg_color(mainVolumeSlider_, fillColor, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(mainVolumeSlider_, LV_GRAD_DIR_NONE, LV_PART_INDICATOR);
+    mainVolumeLeadColor_ = fillColor;
+    mainVolumeVisualValid_ = true;
 }
 
 void LvglUi::refreshMainSourceSwitch(const AppState& state) {

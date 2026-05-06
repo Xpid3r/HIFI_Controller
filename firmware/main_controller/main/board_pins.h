@@ -7,7 +7,7 @@
 
 namespace board {
 
-// Consolidated test pinout for the ESP32-S3-DevKitC-1-N32R16V.
+// Consolidated pinout for the ESP32-S3-DevKitC-1-N32R16V.
 //
 // Keep clear on this module/board:
 //   - GPIO0/3/45/46: boot strapping pins
@@ -60,14 +60,14 @@ constexpr uint8_t kSpare3 = 7;
 constexpr gpio_num_t kBtLinkUartTx = GPIO_NUM_17;
 constexpr gpio_num_t kBtLinkUartRx = GPIO_NUM_18;
 
-// Pmod I2S2 wired-audio test path.
+// Pmod I2S2 wired-audio path.
 //
 // Naming translation:
 //   - ESP-IDF `mclk` == Pmod `MCLK`
 //   - ESP-IDF `ws`   == Pmod `LRCK` / `LRCLK`
 //   - ESP-IDF `bclk` == Pmod `SCLK`
 //
-// Step 1 assumes the Digilent Pmod I2S2 line-in converter is strapped for SLV
+// The Digilent Pmod I2S2 line-in converter is strapped for SLV
 // mode so the ESP32-S3 is the only clock master.
 //
 // Digilent Pmod I2S2 J1 pin map:

@@ -11,7 +11,7 @@ The project is a practical prototype rather than a polished consumer product. It
 - ESP32-S3 main controller firmware using ESP-IDF through PlatformIO.
 - Separate ESP32 Bluetooth sidecar firmware for Classic Bluetooth A2DP sink and AVRCP controller behavior.
 - LVGL touchscreen UI on an ILI9341 landscape TFT with FT6206 capacitive touch.
-- Main screen with source selection, volume, mute, Bluetooth device/track metadata, progress display, EQ access, and settings access.
+- Main screen with source selection, volume, mute, compact temperature/fan status, Bluetooth device/track metadata, progress display, EQ access, and settings access.
 - Front-panel momentary switch for power/standby, Bluetooth transport gestures, submenu back navigation, and LED feedback.
 - PCF8574AN relay-expander outputs for speaker mute, amp enable, inrush/soft-start, Bluetooth power, fan power, and three spare relay channels.
 - DS18B20-style temperature probes on a shared 1-Wire bus, with the external ARGB fan color driven from the hottest valid reading.
@@ -126,7 +126,7 @@ Useful starting points:
 
 ## Current Limitations
 
-- Fan tach is visible on the diagnostics page, and thermal fan control now maps the highest relative temperature reading into a `0-100%` demand. The two channel probes and the box probe use separate temperature scales, the fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
+- The main screen shows compact TL/TR/TB temperature readouts and fan RPM. Detailed fan tach diagnostics remain on the diagnostics page. Thermal fan control maps the highest relative temperature reading into a `0-100%` demand. The two channel probes and the box probe use separate temperature scales, the fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
 - External ARGB currently shows only temperature color; richer lighting modes are not implemented yet.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.

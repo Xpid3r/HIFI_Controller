@@ -250,7 +250,7 @@ bool App::initializeModules() {
     }
 
     if (!fanPwmManager_.init()) {
-        ESP_LOGW(TAG, "Fan PWM default release failed, continuing without PWM diagnostics");
+        ESP_LOGW(TAG, "Fan PWM initialization failed, continuing with relay-only fan control");
     }
 
     if (!frontPanelLedManager_.init()) {
