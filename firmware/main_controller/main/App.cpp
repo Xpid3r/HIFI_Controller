@@ -293,8 +293,12 @@ bool App::initializeModules() {
     if (!onboardRgbLed_.init()) {
         ESP_LOGW(TAG, "Onboard RGB LED init failed, continuing startup");
     }
-    if (!externalArgbLed_.init()) {
-        ESP_LOGW(TAG, "External ARGB output init failed, continuing startup");
+    if (config::kExternalArgbOutputEnabled) {
+        if (!externalArgbLed_.init()) {
+            ESP_LOGW(TAG, "External ARGB output init failed, continuing startup");
+        }
+    } else {
+        ESP_LOGI(TAG, "External ARGB output disabled for display/noise isolation");
     }
 
     if (!settingsManager_.init()) {
@@ -482,12 +486,12 @@ FrontPanelLedMode App::desiredFrontPanelLedModeLocked() const {
         return FrontPanelLedMode::FaultBlink;
     }
 
-    if (state_.powerState == PowerState::Run && state_.uiEqScreenActive) {
-        return FrontPanelLedMode::UiNavigatePulse;
-    }
-
     if (!state_.settings.lightsEnabled) {
         return FrontPanelLedMode::Off;
+    }
+
+    if (state_.powerState == PowerState::Run && state_.uiEqScreenActive) {
+        return FrontPanelLedMode::UiNavigatePulse;
     }
 
     switch (state_.powerState) {
@@ -541,12 +545,16 @@ bool App::desiredLinkedAccentColorLocked(RgbColor* const color) const {
 
 void App::applyLinkedAccentColor(const bool show, const RgbColor color) {
     if (show) {
-        (void)externalArgbLed_.setColor(color);
+        if (config::kExternalArgbOutputEnabled) {
+            (void)externalArgbLed_.setColor(color);
+        }
         (void)onboardRgbLed_.setColor(color);
         return;
     }
 
-    (void)externalArgbLed_.turnOff();
+    if (config::kExternalArgbOutputEnabled) {
+        (void)externalArgbLed_.turnOff();
+    }
     (void)onboardRgbLed_.turnOff();
 }
 

@@ -105,6 +105,8 @@ The Thermalright TL-C14CW-S fan's 3-pin `5 V` ARGB input on `GPIO14` and the onb
 
 The linked lighting output follows the same user-facing lights policy as the front-panel LED. It is off in `Standby` / `Off`, and it also turns off when either the front-panel 5-tap gesture or the Settings -> Lights switch disables lights. The current persisted modes are `Temperature`, `Color`, and `Rainbow`; each mode resolves one final color and applies it to both physical outputs so the fan ARGB and onboard RGB stay matched.
 
+The Settings -> Lights page deliberately uses simple solid LVGL controls rather than nested menu rows or gradient widgets. Hardware testing showed the front-panel LED PWM on `GPIO9` and external ARGB output on `GPIO14` can remain enabled, but the Lights page itself must avoid expensive redraw/update churn to keep the UI task responsive.
+
 | Temperature | Linked lighting color |
 | --- | --- |
 | `25 C` and below | Cool blue |
@@ -142,7 +144,7 @@ The main screen presents the thermal state as a compact status cluster: a small 
 | FT6206 touch | Implemented and hardware-tested on shared I2C `GPIO1`/`GPIO2` with polling. |
 | Pmod I2S2 wired audio | Implemented on `GPIO4`-`GPIO7` and `GPIO15`. |
 | Bluetooth sidecar UART/I2S | Implemented and hardware-tested on the consolidated map. |
-| Front-panel button/LED | Implemented on `GPIO10` and `GPIO9`. |
+| Front-panel button/LED | Implemented on `GPIO10` and PWM-driven `GPIO9`. |
 | Onboard status RGB | Implemented and hardware-tested on `GPIO38`; mirrors the linked lighting color. |
 | Temperature sensors | Implemented for up to three DS18B20-compatible probes on shared 1-Wire `GPIO11`. |
 | Fan tach/PWM | Tach diagnostics implemented on `GPIO12`; `GPIO13` now follows the thermal demand curve while fan power is relay-controlled through PCF8574AN `P6`. |

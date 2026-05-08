@@ -128,6 +128,7 @@ Useful starting points:
 
 - The main screen shows compact TL/TR/TB temperature readouts and fan RPM. Detailed fan tach diagnostics remain on the diagnostics page. Thermal fan control maps the highest relative temperature reading into a `0-100%` demand. The two channel probes and the box probe use separate temperature scales, the fan relay turns on only above `25%` demand, then the controller enables the `25 kHz` PWM output and sends the requested duty. The tested fan still has an internal minimum speed around `24-26%`, so true off is handled by the fan relay.
 - Linked lighting supports the existing temperature color behavior plus fixed-color and rainbow modes from the Settings -> Lights menu. The fixed-color slider is built from small solid color segments instead of LVGL gradients.
+- The Lights settings page intentionally uses simple solid LVGL controls and only refreshes the active page. Earlier heavier menu-row rendering and hidden main-screen animation updates could stall the UI task during rapid mode changes.
 - Only Line In 1 and Bluetooth are selectable in the current UI; additional line inputs are reserved in the state model.
 - Display brightness is persisted as a setting, but the prototype currently uses TFT backlight on/off control rather than PWM dimming.
 - Main-screen LVGL bars intentionally use solid color fills instead of gradients because the ESP32-S3 software gradient renderer could stall the UI task during frequent thermal/tach updates.

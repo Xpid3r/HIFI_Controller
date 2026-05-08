@@ -546,6 +546,16 @@ bool displayedStateEquals(const AppState& left, const AppState& right) {
            left.settings.rainbowSpeed == right.settings.rainbowSpeed;
 }
 
+bool lightsSettingsEqual(const AppState& left, const AppState& right) {
+    return left.settings.lightsEnabled == right.settings.lightsEnabled &&
+           left.settings.lightMode == right.settings.lightMode &&
+           left.settings.fixedLightHue == right.settings.fixedLightHue &&
+           left.settings.fixedLightRed == right.settings.fixedLightRed &&
+           left.settings.fixedLightGreen == right.settings.fixedLightGreen &&
+           left.settings.fixedLightBlue == right.settings.fixedLightBlue &&
+           left.settings.rainbowSpeed == right.settings.rainbowSpeed;
+}
+
 void setLabelTextIfChanged(lv_obj_t* const label, const char* const text) {
     if (label == nullptr || text == nullptr) {
         return;
@@ -618,34 +628,25 @@ lv_obj_t* createSettingsMenuItem(lv_obj_t* const parent, const char* const icon,
     return item;
 }
 
-void styleSettingsChoiceRow(lv_obj_t* const row) {
-    if (row == nullptr) {
-        return;
-    }
-
-    lv_obj_set_style_radius(row, 0, 0);
-    lv_obj_set_style_shadow_width(row, 0, 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-}
-
-lv_obj_t* createSettingsChoiceRow(lv_obj_t* const section,
-                                  const char* const text,
-                                  lv_event_cb_t eventCallback,
-                                  void* const userData,
-                                  lv_obj_t** const rowOut,
-                                  lv_obj_t** const valueLabelOut = nullptr) {
-    lv_obj_t* item = lv_menu_cont_create(section);
+lv_obj_t* createSettingsPlainButton(lv_obj_t* const parent,
+                                    const char* const text,
+                                    lv_event_cb_t eventCallback,
+                                    void* const userData,
+                                    lv_obj_t** const rowOut,
+                                    lv_obj_t** const valueLabelOut = nullptr) {
+    lv_obj_t* item = lv_button_create(parent);
     if (item == nullptr) {
         return nullptr;
     }
 
-    styleSettingsChoiceRow(item);
+    styleFlatControlButton(item, lv_color_hex(0x111A22), lv_color_hex(0x263543), 4);
     lv_obj_set_width(item, LV_PCT(100));
-    lv_obj_set_style_pad_ver(item, 8, 0);
+    lv_obj_set_height(item, 34);
+    lv_obj_set_style_pad_hor(item, 8, 0);
+    lv_obj_set_style_pad_ver(item, 4, 0);
+    lv_obj_set_style_margin_bottom(item, 4, 0);
     lv_obj_set_flex_flow(item, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(item, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t* label = lv_label_create(item);
     lv_label_set_text(label, text == nullptr ? "" : text);
@@ -656,7 +657,7 @@ lv_obj_t* createSettingsChoiceRow(lv_obj_t* const section,
     lv_obj_t* valueLabel = lv_label_create(item);
     lv_label_set_text_static(valueLabel, "");
     lv_label_set_long_mode(valueLabel, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_width(valueLabel, 92);
+    lv_obj_set_width(valueLabel, 94);
     lv_obj_set_style_text_align(valueLabel, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_color(valueLabel, lv_color_hex(0x9FB2C5), 0);
 
@@ -812,6 +813,23 @@ void LvglUi::updateState(const AppState& state) {
         }
     }
 
+    if (activeView_ == View::Settings) {
+        const AppState previousState = lastState_;
+        lastState_ = state;
+
+        if (settingsMenu_ != nullptr) {
+            lv_obj_t* const currentPage = lv_menu_get_cur_main_page(settingsMenu_);
+            if (currentPage == settingsLightsPage_) {
+                if (!lightsSettingsEqual(previousState, state)) {
+                    refreshSettingsLightsPage(lastState_);
+                }
+            } else if (!displayedStateEquals(previousState, state)) {
+                refreshActiveSettingsPage(lastState_);
+            }
+        }
+        return;
+    }
+
     if (volumePreviewActive_) {
         const bool volumeCommitted = floatEquals(state.volumeDb, volumePreviewDb_);
         const bool appVolumeChanged = !floatEquals(state.volumeDb, lastState_.volumeDb);
@@ -861,11 +879,14 @@ uint32_t LvglUi::process() {
 
     uint32_t nextDelayMs = lv_timer_handler();
     const uint32_t nowMs = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    refreshBtProgressBar(lastState_, nowMs);
-    refreshBtProgressLabels(lastState_, nowMs);
-    refreshBtTransportOverlay(lastState_, nowMs);
-    updateMainFanAnimation(nowMs);
-    updateEqNavigationCueAnimation();
+    if (activeView_ == View::Main) {
+        refreshBtProgressBar(lastState_, nowMs);
+        refreshBtProgressLabels(lastState_, nowMs);
+        refreshBtTransportOverlay(lastState_, nowMs);
+        updateMainFanAnimation(nowMs);
+    } else if (activeView_ == View::Eq) {
+        updateEqNavigationCueAnimation();
+    }
     updatePairingFlow(nowMs);
     updateCalibrationFlow();
 
@@ -2260,45 +2281,42 @@ bool LvglUi::createWidgets() {
     lv_obj_set_style_text_color(settingsCalibrationStatusLabel_, lv_color_hex(0xA9B7C4), 0);
     lv_obj_set_style_pad_top(settingsCalibrationStatusLabel_, 8, 0);
 
-    lv_obj_t* lightsPrimarySection = lv_menu_section_create(lightsPage);
-    createSettingsChoiceRow(lightsPrimarySection,
-                            "Lights",
-                            &LvglUi::onSettingsLightsSwitchChanged,
-                            this,
-                            &settingsLightsSwitch_,
-                            &settingsLightsValueLabel_);
-
-    lv_obj_t* lightsModeSection = lv_menu_section_create(lightsPage);
-    createSettingsChoiceRow(lightsModeSection,
-                            "Temperature",
-                            &LvglUi::onSettingsLightModeSwitchChanged,
-                            this,
-                            &settingsTemperatureModeSwitch_,
-                            &settingsTemperatureModeValueLabel_);
-    createSettingsChoiceRow(lightsModeSection,
-                            "Color",
-                            &LvglUi::onSettingsLightModeSwitchChanged,
-                            this,
-                            &settingsColorModeSwitch_,
-                            &settingsColorModeValueLabel_);
-    createSettingsChoiceRow(lightsModeSection,
-                            "Rainbow",
-                            &LvglUi::onSettingsLightModeSwitchChanged,
-                            this,
-                            &settingsRainbowModeSwitch_,
-                            &settingsRainbowModeValueLabel_);
-    createSettingsChoiceRow(lightsModeSection,
-                            "Color value",
-                            &LvglUi::onSettingsColorStepClicked,
-                            this,
-                            nullptr,
-                            &settingsColorValueLabel_);
-    createSettingsChoiceRow(lightsModeSection,
-                            "Rainbow speed",
-                            &LvglUi::onSettingsRainbowSpeedStepClicked,
-                            this,
-                            nullptr,
-                            &settingsRainbowSpeedValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Lights",
+                              &LvglUi::onSettingsLightsSwitchChanged,
+                              this,
+                              &settingsLightsSwitch_,
+                              &settingsLightsValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Temperature",
+                              &LvglUi::onSettingsLightModeSwitchChanged,
+                              this,
+                              &settingsTemperatureModeSwitch_,
+                              &settingsTemperatureModeValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Color",
+                              &LvglUi::onSettingsLightModeSwitchChanged,
+                              this,
+                              &settingsColorModeSwitch_,
+                              &settingsColorModeValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Rainbow",
+                              &LvglUi::onSettingsLightModeSwitchChanged,
+                              this,
+                              &settingsRainbowModeSwitch_,
+                              &settingsRainbowModeValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Color value",
+                              &LvglUi::onSettingsColorStepClicked,
+                              this,
+                              nullptr,
+                              &settingsColorValueLabel_);
+    createSettingsPlainButton(lightsPage,
+                              "Rainbow speed",
+                              &LvglUi::onSettingsRainbowSpeedStepClicked,
+                              this,
+                              nullptr,
+                              &settingsRainbowSpeedValueLabel_);
 
     lv_obj_t* aboutPrimarySection = lv_menu_section_create(aboutPage);
     settingsAboutPrimaryLabel_ = lv_label_create(aboutPrimarySection);
@@ -2514,6 +2532,10 @@ void LvglUi::setActiveView(const View view) {
         } else {
             lv_obj_add_flag(settingsPanel_, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+
+    if (view == View::Main) {
+        updateStateLabels(lastState_);
     }
 
     if (initialized_ && commandBus_ != nullptr) {
@@ -3816,6 +3838,15 @@ void LvglUi::updateStateLabels(const AppState& state) {
         return;
     }
 
+    if (activeView_ == View::Settings) {
+        refreshActiveSettingsPage(state);
+        return;
+    }
+    if (activeView_ == View::Eq) {
+        refreshEqLabels(state);
+        return;
+    }
+
     char text[160] = {};
 
     refreshMainThermalStatus(state);
@@ -3888,12 +3919,6 @@ void LvglUi::updateStateLabels(const AppState& state) {
     refreshBtProgressLabels(state, nowMs);
     refreshBtTransportOverlay(state, nowMs);
 
-    if (activeView_ == View::Eq) {
-        refreshEqLabels(state);
-    }
-    if (activeView_ == View::Settings) {
-        refreshActiveSettingsPage(state);
-    }
 }
 
 void LvglUi::postCommand(const Command& command) {

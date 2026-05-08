@@ -50,6 +50,7 @@ constexpr uint32_t kFrontPanelLedPwmFrequencyHz = 5000;
 constexpr uint32_t kLinkedLightRefreshMs = 50;
 constexpr uint32_t kRainbowSlowCycleMs = 20000;
 constexpr uint32_t kRainbowFastCycleMs = 1500;
+constexpr bool kExternalArgbOutputEnabled = true;
 
 constexpr float kOvertempTripC = 85.0f;
 constexpr float kFanChannelDemandStartC = 45.0f;

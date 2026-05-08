@@ -77,6 +77,8 @@ Current TFT/LVGL performance baseline:
 - direct swapped-RGB565 rendering, so the UI no longer does a software byte-swap on every display flush
 - UI task sleep is now driven by LVGL's requested next wake time, clamped into a safe `5-16 ms` range instead of a permanently fixed loop delay
 - Main-screen slider/progress indicators use solid fills rather than LVGL background gradients. The gradient renderer proved too expensive under frequent tach/thermal state updates and could hold `ui_task` long enough to trip the task watchdog.
+- Settings -> Lights also stays on simple flat button rows and stepped solid-color controls. Testing showed nested LVGL menu rows plus rapid mode switching could stall the UI task even when the physical LED/ARGB outputs were disabled.
+- While Settings or EQ is open, hidden main-screen progress/fan animation work is paused and only the active page is refreshed. This keeps state updates from invalidating widgets the user cannot see.
 - FT6206 touch currently shares I2C on `GPIO1`/`GPIO2` with the relay expander and uses polling; `GPIO8` is reserved for optional IRQ assist if the interrupt wire is added later
 - FT6206 I2C touch timeouts are intentionally short enough that touch-bus hiccups do not stall the UI task for a visibly long period
 
@@ -350,6 +352,8 @@ The front-panel LED policy is controller-owned:
 - `Fault`: 500 ms blink
 - disabled when `settings.lightsEnabled` is off
 
+`GPIO9` remains PWM-driven for the front-panel LED policy. It was briefly isolated during the Lights-menu freeze investigation, then restored after the fault was traced to LVGL page rendering/update behavior rather than the LED driver.
+
 ## Current status
 - LVGL bring-up works
 - touchscreen works
@@ -393,6 +397,7 @@ The front-panel LED policy is controller-owned:
 - PCF8574AN relay-expander output control is implemented at `0x3F` for the active-low relay block, with one logical speaker-mute command driving two mute relay outputs
 - DS18B20-compatible temperature probes are implemented on the shared `GPIO11` 1-Wire bus
 - linked external ARGB on `GPIO14` and onboard RGB on `GPIO38` are implemented as one lighting output with temperature, fixed-color, and rainbow modes
+- the Settings -> Lights page is intentionally rendered with low-cost controls and active-page-only refreshes so mode changes do not starve the UI task
 - fan tach RPM is sampled from `GPIO12` and shown on the diagnostics page
 - fan PWM `GPIO13` is configured as a `25 kHz` open-drain output driven from thermal demand while the fan relay is on
 

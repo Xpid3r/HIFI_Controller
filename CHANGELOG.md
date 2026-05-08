@@ -7,6 +7,8 @@ The early entries below are reconstructed from git history for `0.1a` through `0
 ## Unreleased
 - Made clip protection continue reducing volume during sustained clipping and block UI volume increases while the clip warning is active.
 - Reworked Settings -> Display & lights into Settings -> Lights with persisted lights enable, mutually exclusive Temperature/Color/Rainbow modes, fixed-color hue/RGB display, and rainbow speed control.
+- Stabilized the Lights settings page by replacing heavier LVGL menu-row widgets with flat button rows, refreshing only the active settings page, and pausing hidden main-screen progress/fan animation work while Settings or EQ is open.
+- Re-enabled the front-panel LED PWM path and external ARGB output after testing showed the remaining Lights-menu freezes were caused by LVGL rendering/update churn rather than the GPIO9 PWM or GPIO14 ARGB drivers.
 
 ## 0.2.9 - 2026-05-06
 - Added the public README and MIT license for the project.
