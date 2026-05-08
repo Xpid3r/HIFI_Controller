@@ -5,6 +5,8 @@ This project is being developed incrementally on versioned branches.
 The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
+
+## 0.3.0 - 2026-05-08
 - Made clip protection continue reducing volume during sustained clipping and block UI volume increases while the clip warning is active.
 - Reworked Settings -> Display & lights into Settings -> Lights with persisted lights enable, mutually exclusive Temperature/Color/Rainbow modes, fixed-color hue/RGB display, and rainbow speed control.
 - Stabilized the Lights settings page by replacing heavier LVGL menu-row widgets with flat button rows, refreshing only the active settings page, and pausing hidden main-screen progress/fan animation work while Settings or EQ is open.
