@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "CommandBus.h"
 #include "board/ExternalArgbLed.h"
 #include "board/OnboardRgbLed.h"
@@ -114,10 +116,12 @@ private:
     TaskHandle_t btLinkTaskHandle_ {nullptr};
     RelaySequenceState relaySequenceState_ {RelaySequenceState::Idle};
     TickType_t relaySequenceDeadlineTicks_ {0};
+    std::array<TickType_t, kTemperatureSensorCount> temperatureInvalidSinceTicks_ {};
     AudioSource pendingSource_ {AudioSource::None};
     TickType_t frontPanelTapLastReleaseTicks_ {0};
     TickType_t lastLinkedAccentRefreshTicks_ {0};
     uint8_t frontPanelTapCount_ {0};
+    std::array<bool, kTemperatureSensorCount> temperatureInvalidSinceSet_ {};
     bool frontPanelPowerHoldArmedForStandby_ {false};
     bool frontPanelPowerLongPressTriggered_ {false};
     uint32_t lastHandledClipEventCount_ {0};

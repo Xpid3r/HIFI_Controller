@@ -5,6 +5,9 @@ This project is being developed incrementally on versioned branches.
 The early entries below are reconstructed from git history for `0.1a` through `0.2c`; later entries were kept as release checkpoints landed.
 
 ## Unreleased
+- Changed the main volume floor from `-80 dB` to `-50 dB`.
+- Latched fan cooling once the fan relay turns on: the fan now keeps at least `25%` PWM while active and only releases in `Standby` / `Off` after demand falls to `20%` or lower.
+- Added a `10 s` temperature-sensor grace window so one-off DS18B20 read misses keep showing and using the last good value; a sensor that stays missing beyond the grace window now shows `ERROR`, forces full fan duty, and latches a sensor fault.
 
 ## 0.3.0 - 2026-05-08
 - Made clip protection continue reducing volume during sustained clipping and block UI volume increases while the clip warning is active.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <limits>
 
 #include "board_pins.h"
 #include "config.h"
@@ -1732,17 +1733,57 @@ void App::updateTemperature(const uint8_t sensorIndex, const float temperatureC)
         return;
     }
 
+    const TickType_t nowTicks = xTaskGetTickCount();
+    const bool freshReading = std::isfinite(temperatureC);
+    bool triggerSensorFault = false;
     bool showLinkedAccent = false;
     RgbColor linkedAccentColor {};
 
+    if (freshReading) {
+        temperatureInvalidSinceSet_[sensorIndex] = false;
+    } else if (!temperatureInvalidSinceSet_[sensorIndex]) {
+        temperatureInvalidSinceTicks_[sensorIndex] = nowTicks;
+        temperatureInvalidSinceSet_[sensorIndex] = true;
+    }
+
+    const uint32_t invalidMs =
+        temperatureInvalidSinceSet_[sensorIndex]
+            ? static_cast<uint32_t>((nowTicks - temperatureInvalidSinceTicks_[sensorIndex]) * portTICK_PERIOD_MS)
+            : 0U;
+    const bool sensorTimedOut = !freshReading && invalidMs >= config::kTemperatureSensorGraceMs;
+
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        state_.temperatures.sensors[sensorIndex].celsius = temperatureC;
-        state_.temperatures.sensors[sensorIndex].valid = std::isfinite(temperatureC);
+        TemperatureReading& reading = state_.temperatures.sensors[sensorIndex];
+        if (!reading.sensorFault && freshReading) {
+            reading.celsius = temperatureC;
+            reading.valid = true;
+            reading.stale = false;
+        } else if (!reading.sensorFault && sensorTimedOut) {
+            reading.celsius = std::numeric_limits<float>::quiet_NaN();
+            reading.valid = false;
+            reading.stale = false;
+            reading.sensorFault = true;
+            triggerSensorFault = !state_.faults.has(FaultFlag::SensorFault);
+        } else if (!reading.sensorFault && !freshReading) {
+            reading.stale = reading.valid;
+        }
         showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
         xSemaphoreGive(stateMutex_);
     }
 
-    refreshFanControlFromState();
+    if (triggerSensorFault) {
+        ESP_LOGE(TAG,
+                 "Temperature sensor %u did not report for %lu ms",
+                 static_cast<unsigned>(sensorIndex),
+                 static_cast<unsigned long>(invalidMs));
+        enterFault(FaultFlag::SensorFault, "Temperature sensor fault");
+        if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
+            showLinkedAccent = desiredLinkedAccentColorLocked(&linkedAccentColor);
+            xSemaphoreGive(stateMutex_);
+        }
+    } else {
+        refreshFanControlFromState();
+    }
     applyLinkedAccentColor(showLinkedAccent, linkedAccentColor);
 }
 
@@ -1750,7 +1791,12 @@ void App::refreshFanControlFromState() {
     FanControlTarget target {};
 
     if (xSemaphoreTake(stateMutex_, portMAX_DELAY) == pdTRUE) {
-        if (state_.powerState == PowerState::Fault || state_.faults.any()) {
+        bool sensorFault = false;
+        for (const TemperatureReading& reading : state_.temperatures.sensors) {
+            sensorFault = sensorFault || reading.sensorFault;
+        }
+
+        if (state_.powerState == PowerState::Fault || state_.faults.any() || sensorFault) {
             target.state = FanState::ForcedOn;
             target.relayEnabled = true;
             target.demandDutyPercent = config::kFanFaultDutyPercent;
@@ -1766,10 +1812,18 @@ void App::refreshFanControlFromState() {
             }
 
             const bool fanWasEnabled = state_.fanState != FanState::Off || state_.relay.fanEnabled;
-            target.relayEnabled =
-                target.demandDutyPercent > config::kFanRelayOnDemandPercent ||
-                (fanWasEnabled && target.demandDutyPercent > config::kFanRelayOffDemandPercent);
-            target.pwmDutyPercent = target.relayEnabled ? target.demandDutyPercent : config::kFanOffPwmDutyPercent;
+            const bool standbyAllowsFanOff =
+                state_.powerState == PowerState::Standby || state_.powerState == PowerState::Off;
+            if (fanWasEnabled) {
+                target.relayEnabled =
+                    !(standbyAllowsFanOff && target.demandDutyPercent <= config::kFanRelayOffDemandPercent);
+            } else {
+                target.relayEnabled = target.demandDutyPercent > config::kFanRelayOnDemandPercent;
+            }
+            target.pwmDutyPercent =
+                target.relayEnabled
+                    ? std::max<uint8_t>(target.demandDutyPercent, config::kFanMinimumRunningDutyPercent)
+                    : config::kFanOffPwmDutyPercent;
             target.state = target.relayEnabled ? FanState::Cooling : FanState::Off;
         }
 

@@ -71,6 +71,8 @@ inline constexpr uint32_t toMask(const FaultFlag flag) {
 struct TemperatureReading {
     float celsius {std::numeric_limits<float>::quiet_NaN()};
     bool valid {false};
+    bool stale {false};
+    bool sensorFault {false};
 };
 
 inline std::array<TemperatureReading, kTemperatureSensorCount> makeDefaultTemperatureReadings() {

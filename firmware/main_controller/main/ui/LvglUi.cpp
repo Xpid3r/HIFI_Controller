@@ -168,7 +168,8 @@ bool floatEquals(const float left, const float right) {
 }
 
 bool temperatureReadingEquals(const TemperatureReading& left, const TemperatureReading& right) {
-    return left.valid == right.valid && floatEquals(left.celsius, right.celsius);
+    return left.valid == right.valid && left.stale == right.stale && left.sensorFault == right.sensorFault &&
+           floatEquals(left.celsius, right.celsius);
 }
 
 bool eqBandGainsEqual(const std::array<float, config::kEqBandCount>& left,
@@ -3060,7 +3061,9 @@ void LvglUi::refreshMainThermalStatus(const AppState& state) {
                                       const std::size_t bufferSize,
                                       const char* const label,
                                       const TemperatureReading& reading) {
-        if (reading.valid) {
+        if (reading.sensorFault) {
+            std::snprintf(buffer, bufferSize, "%sERROR", label);
+        } else if (reading.valid) {
             std::snprintf(buffer,
                           bufferSize,
                           "%s%d°C",
@@ -3080,6 +3083,11 @@ void LvglUi::refreshMainThermalStatus(const AppState& state) {
     formatTemperature(boxText, sizeof(boxText), "TB", state.temperatures.sensors[2]);
     std::snprintf(text, sizeof(text), "%s\n%s\n%s", leftText, rightText, boxText);
     setLabelTextIfChanged(mainTemperatureLabel_, text);
+    const bool sensorFault = state.temperatures.sensors[0].sensorFault || state.temperatures.sensors[1].sensorFault ||
+                             state.temperatures.sensors[2].sensorFault;
+    lv_obj_set_style_text_color(mainTemperatureLabel_,
+                                sensorFault ? lv_color_hex(0xFF3B30) : lv_color_hex(0xCBD9E6),
+                                0);
 
     const lv_color_t color = thermalColorForDemand(state.fanDemandDutyPercent);
     if (mainTemperatureColorValid_ && lv_color_eq(mainTemperatureColor_, color)) {
@@ -3472,13 +3480,19 @@ void LvglUi::refreshSettingsDiagnosticsPage(const AppState& state) {
     char fanTachText[16] = "--";
     char fanPwmText[16] = "--";
     char fanEstimatedDutyText[16] = "--";
-    if (sensors[0].valid) {
+    if (sensors[0].sensorFault) {
+        std::snprintf(sensor0, sizeof(sensor0), "ERROR");
+    } else if (sensors[0].valid) {
         std::snprintf(sensor0, sizeof(sensor0), "%.1f", static_cast<double>(sensors[0].celsius));
     }
-    if (sensors[1].valid) {
+    if (sensors[1].sensorFault) {
+        std::snprintf(sensor1, sizeof(sensor1), "ERROR");
+    } else if (sensors[1].valid) {
         std::snprintf(sensor1, sizeof(sensor1), "%.1f", static_cast<double>(sensors[1].celsius));
     }
-    if (sensors[2].valid) {
+    if (sensors[2].sensorFault) {
+        std::snprintf(sensor2, sizeof(sensor2), "ERROR");
+    } else if (sensors[2].valid) {
         std::snprintf(sensor2, sizeof(sensor2), "%.1f", static_cast<double>(sensors[2].celsius));
     }
     if (state.fanTachValid) {

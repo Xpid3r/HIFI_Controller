@@ -197,7 +197,7 @@ The repo now contains a stable step-1 wired audio path for the Digilent Pmod I2S
 - The BT module now applies a narrow burst-aware deglitcher immediately at BT ingress before transport, which cleans the rare short ingress bursts that remained after the callback fast-path cleanup.
 - Software mute now forces digital silence in the audio path, while the speaker-mute relay is reserved for transition and protection sequencing.
 - `Line In` source activation now keeps the speaker relay muted continuously until the stream is actually marked ready, then applies only a short final relay settle. That avoids the earlier unmute/remute relay churn during startup handoff.
-- The main volume control is now the only user-facing gain control. It persists in settings, spans `-80 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
+- The main volume control is now the only user-facing gain control. It persists in settings, spans `-50 dB` to `+12 dB`, updates live from the slider, and affects both the passthrough path and the `Tone 1s` DAC test tone.
 - The controller now supports a real DSP path when needed: it can read, process, and write audio blocks instead of only doing direct passthrough.
 - A controller-owned `7`-band EQ is now integrated on top of that path with standard centers at `63 Hz`, `160 Hz`, `400 Hz`, `1 kHz`, `2.5 kHz`, `6.3 kHz`, and `16 kHz`.
 - The EQ processor applies automatic preamp headroom based on active boost so strong positive curves do not immediately clip the path.
@@ -259,6 +259,7 @@ The Pmod is assumed to be strapped for `SLV` mode and powered from `3.3 V`.
 - The display/touch path now runs with `40 MHz` TFT SPI on `GPIO39`-`GPIO42`, synchronous flush, direct swapped-RGB565 render, LVGL-driven dynamic UI sleep, and FT6206 polling on the shared `GPIO1`/`GPIO2` I2C bus. The earlier fan-PWM-era display glitches disappeared after correcting the tach connection, and the high-speed display baseline tested clean again.
 - The complete current hardware map lives in `docs/main-controller-wiring.md`. In short: Pmod I2S2 uses `GPIO4`-`GPIO7` plus `GPIO15`, Bluetooth return/control uses `GPIO16`-`GPIO18`, TFT/touch uses `GPIO1`/`GPIO2` and `GPIO39`-`GPIO42`, thermometers use shared 1-Wire on `GPIO11`, fan data uses `GPIO12`/`GPIO13`, ARGB uses `GPIO14`, front panel uses `GPIO10`/`GPIO9`, and onboard RGB uses `GPIO38`.
 - Temperature sensing is now backed by DS18B20-compatible 1-Wire reads for up to three probes. A single linked-lighting resolver applies the same color to the external ARGB fan and onboard S3 RGB while the system is running and lights are enabled. The default mode maps the hottest valid reading to a blue-to-green-to-red accent; persisted fixed-color and rainbow modes are also available from Settings -> Lights.
+- Temperature readings tolerate brief DS18B20 misses by holding the last good value for up to `10 s`. A longer miss marks that sensor as `ERROR`, forces full fan duty, and latches a sensor fault so the amplifier power path shuts down.
 - The routine serial log is now intentionally quiet and release-friendly: active audio configuration, first-live transitions, key Bluetooth state changes, metadata/playback status, and rare fault/startup warnings.
 - The heavy seam probes, stack A/B scaffolding, direct-writer bypass experiments, and controller-side RX forensics used during the Apr 16-19 Bluetooth bughunt have been removed from the active runtime path.
 - If Bluetooth artifacts ever need to be investigated again, prefer deferred or silent capture over live spam logging because the hunt showed that intrusive real-time probes near the A2DP callback can create their own audible artifacts.
@@ -411,7 +412,7 @@ The repo now fits the target architecture well overall. The main remaining gaps 
 - Relay and power sequencing are centralized instead of scattered across UI callbacks.
 
 ### Remaining gaps
-- Closed-loop fan feedback still needs final implementation and validation; the current fan policy is open-loop temperature-to-duty control with relay-off below the useful fan demand threshold.
+- Closed-loop fan feedback still needs final implementation and validation; the current fan policy is open-loop temperature-to-duty control with relay-on above `25%` demand, a latched `25%` running floor, and relay release only in `Standby` / `Off` below `20%` demand.
 - Linked external ARGB/onboard RGB lighting now has persisted temperature, fixed-color, and rainbow behavior; direct RGB numeric entry is intentionally left for later.
 - The current screen is cleaner than the original bring-up layout, but it is still a control/debug UI rather than the final product presentation.
 - The Bluetooth sidecar control plane and audio handoff are now functioning in hardware and are clean enough for the current release baseline, but the deeper upstream vendor-stack root cause of the old rare ingress bursts is still not proven down to one internal ESP-IDF function.

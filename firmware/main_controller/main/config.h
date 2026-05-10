@@ -10,7 +10,7 @@ namespace config {
 constexpr std::size_t kCommandQueueLength = 16;
 
 constexpr float kDefaultVolumeDb = -24.0f;
-constexpr float kVolumeMinDb = -80.0f;
+constexpr float kVolumeMinDb = -50.0f;
 constexpr float kVolumeMaxDb = 12.0f;
 constexpr float kVolumeAutoReduceStepDb = 1.0f;
 constexpr std::size_t kEqBandCount = 7;
@@ -31,6 +31,7 @@ constexpr uint32_t kUiRefreshMinMs = 5;
 constexpr uint32_t kUiRefreshMaxMs = 16;
 constexpr uint32_t kBtPollMs = 250;
 constexpr uint32_t kThermalPollMs = 1000;
+constexpr uint32_t kTemperatureSensorGraceMs = 10000;
 
 constexpr uint32_t kSettingsSaveDelayMs = 2000;
 constexpr uint32_t kSoftStartDelayMs = 200;
@@ -59,6 +60,7 @@ constexpr float kFanBoxDemandStartC = 35.0f;
 constexpr float kFanBoxDemandFullC = 55.0f;
 constexpr uint8_t kFanRelayOnDemandPercent = 25;
 constexpr uint8_t kFanRelayOffDemandPercent = 20;
+constexpr uint8_t kFanMinimumRunningDutyPercent = 25;
 constexpr uint8_t kFanOffPwmDutyPercent = 100;
 constexpr uint8_t kFanFaultDutyPercent = 100;
 constexpr uint32_t kFanPwmFrequencyHz = 25000;
